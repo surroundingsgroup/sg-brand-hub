@@ -52,7 +52,7 @@ export function AccountsRunway({ data }: { data: RunwayData }) {
       </div>
 
       {/* Day header, lined up with each row's strip */}
-      <div className="hidden grid-cols-[minmax(0,1.35fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_auto] gap-4 md:grid">
+      <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-4 md:grid">
         <span />
         <div className="grid grid-cols-[repeat(14,minmax(0,1fr))]">
           {data.days.map((d, i) => (
@@ -62,9 +62,9 @@ export function AccountsRunway({ data }: { data: RunwayData }) {
             </span>
           ))}
         </div>
-        <div className="grid grid-cols-3 items-end text-center text-[9.5px] font-semibold uppercase leading-tight tracking-[0.08em] text-muted-foreground/70">
-          <span>Coming up</span>
-          <span>In progress</span>
+        <div className="grid grid-cols-3 items-end whitespace-nowrap text-center text-[9.5px] font-semibold uppercase leading-tight tracking-[0.05em] text-muted-foreground/70">
+          <span>Upcoming</span>
+          <span>Working</span>
           <span>In queue</span>
         </div>
         <span className="w-[132px]" />
@@ -102,14 +102,14 @@ function ClientRow({ c, days, open, onToggle }: { c: RunwayClient; days: RunwayD
     }
   }
   const counts = [
-    { n: c.upcoming.length, label: "coming up" },
-    { n: c.working.length, label: "in progress" },
+    { n: c.upcoming.length, label: "upcoming" },
+    { n: c.working.length, label: "working" },
     { n: c.queue.length, label: "in queue" },
   ];
 
   return (
     <li className="border-t border-border/60">
-      <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 py-3 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_auto]">
+      <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 py-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-center gap-3">
           <span className="relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-border/70 bg-secondary/50 text-[11px] font-bold tracking-wide text-foreground/75">
             {initials(c.name)}
