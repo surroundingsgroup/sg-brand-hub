@@ -30,7 +30,8 @@ import { NewDealWidget } from "@/components/my/new-deal-widget";
 import { TodosWidget } from "@/components/my/todos-widget";
 import { CaseStudyWidget } from "@/components/my/case-study-widget";
 import { ChatWidget } from "@/components/my/chat-widget";
-import { YourClients, type YourClient } from "@/components/my/your-clients";
+import { AccountsRunway } from "@/components/my/accounts-runway";
+import { loadAccountsRunway } from "@/lib/my/accounts-runway";
 import { fetchConversations } from "@/lib/chat/client";
 import { fetchMyDay, type DayEvent } from "@/lib/meetings/my-day";
 import { fetchMyTasks } from "@/lib/monday/my-tasks";
@@ -38,12 +39,7 @@ import { fetchMyL10Todos } from "@/lib/monday/l10";
 import { fetchMyPtoApprovals } from "@/lib/monday/pto";
 import { findAmByEmail } from "@/lib/monday/teams";
 import { findMondayPerson } from "@/lib/monday/deal-intake";
-import { bucketProjects, fetchProjectsForClient, isShootProject } from "@/lib/monday/projects";
-import { resolveClientBoardId } from "@/lib/monday/client-board";
 import { fetchShoutouts } from "@/lib/monday/shoutouts";
-import { loadAccountHealth, type AccountRow } from "@/lib/scope/accounts";
-import type { Level } from "@/lib/scope/summary";
-import { scopeHasContent, type BrandScope } from "@/lib/scope/types";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -258,178 +254,19 @@ export default async function MyHubPage() {
   );
 }
 
-// ── On your accounts: what is moving on the signed-in person's accounts
-// (shoots in the next two weeks, briefs still to write) and their clients,
-// most recently active first, one click from each client's page or Monday
-// board. Contract flags show on the client rows. Streams in on its own.
-
-const rank = (l: Level | null) => (l === "red" ? 0 : l === "yellow" ? 1 : l === "green" ? 2 : 3);
-
-type RosterRow = {
-  id: string;
-  business_name: string;
-  account_manager: string | null;
-  engagement_type: string | null;
-  status: string | null;
-  scope: BrandScope | null;
-  monday_board_id: string | number | null;
-};
-
-// "today", "yesterday", "3 days ago", then the date ("Nov 12"), in Eastern time.
-function ago(iso: string, today: string): string {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
-  const days = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 86400000);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 7) return `${days} days ago`;
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-}
-
-// One plain line on where the account stands, worded like the Account health page.
-function statusFor(row: AccountRow): string {
-  if (row.renewalStage === "overdue") return `Term ended ${shortDate(row.endDate ?? row.renewalDate ?? "", true)}`;
-  const light = [row.month, row.contract].filter((l): l is NonNullable<typeof l> => !!l).sort((a, b) => rank(a.level) - rank(b.level))[0];
-  if (light && light.level !== "green") return light.label;
-  if ((row.renewalStage === "this_week" || row.renewalStage === "this_month") && row.daysToRenewal != null) {
-    return row.daysToRenewal === 0 ? "Renews today" : `Renews in ${row.daysToRenewal} ${row.daysToRenewal === 1 ? "day" : "days"}`;
-  }
-  return light?.label ?? "On track";
-}
-
-// "Client | Project" on Monday: drop the client, it is shown on its own line.
-const projectTitle = (name: string, client: string) => {
-  const [head, ...rest] = name.split(/\s+\|\s+/);
-  const sq = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const same = rest.length > 0 && (head.slice(0, 5).toLowerCase() === client.slice(0, 5).toLowerCase() || sq(head) === sq(client));
-  return (same ? rest.join(" | ") : name).trim() || name;
-};
-
-type Shoot = { key: string; clientId: string; client: string; title: string; when: string };
-type BriefDue = { key: string; clientId: string; client: string; title: string; when: string | null };
-type Flag = { key: string; clientId: string; client: string; level: Level | null; note: string };
+// ── On your accounts: one row per client (next step, two-week strip, what is
+// coming up, in progress and in queue, shortcuts). See lib/my/accounts-runway.
 
 async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
-  const supabase = createSupabaseServerClient();
-  const mine = amName?.trim().toLowerCase() ?? null;
-
-  let roster: RosterRow[] = [];
-  if (mine) {
-    const { data } = await supabase
-      .from("brands")
-      .select("id, business_name, account_manager, engagement_type, status, scope, monday_board_id")
-      .order("business_name");
-    roster = ((data ?? []) as RosterRow[]).filter(
-      (b) => b.status === "approved" && b.engagement_type !== "inactive" && (b.account_manager ?? "").trim().toLowerCase() === mine
-    );
-  }
-
-  // Every client's Monday projects, all at once, while contract health is read.
-  const projectsPromise = Promise.all(roster.map((b) => fetchProjectsForClient(b.business_name).catch(() => null)));
-  // Each client's Monday board, found the same way the client page finds it.
-  const boardsPromise = Promise.all(roster.map((b) => resolveClientBoardId(b.business_name, b.monday_board_id).catch(() => null)));
-  // The latest meeting notes on each, for "most recently active".
-  const meetingsPromise = roster.length
-    ? Promise.resolve(
-        supabase
-          .from("meeting_notes")
-          .select("brand_id, created_at")
-          .in("brand_id", roster.map((b) => b.id))
-          .order("created_at", { ascending: false })
-          .limit(300)
-      )
-    : Promise.resolve({ data: [] as { brand_id: string; created_at: string }[] });
-
-  // Flags: contract health in red or yellow, and scope drafts waiting for a yes.
-  const flags: Flag[] = [];
-  if (roster.some((b) => scopeHasContent(b.scope))) {
-    try {
-      const health = await loadAccountHealth(supabase, undefined, { am: amName });
-      for (const r of health.rows) {
-        if (r.level === "red" || r.level === "yellow") flags.push({ key: `h-${r.id}`, clientId: r.id, client: r.name, level: r.level, note: statusFor(r) });
-      }
-    } catch {
-      // Health could not be read: the rest of the card still shows.
-    }
-  }
-  for (const b of roster) {
-    if (b.scope?.pending_draft) flags.push({ key: `d-${b.id}`, clientId: b.id, client: b.business_name, level: "yellow", note: "Scope drafted from the agreement, waiting for you to confirm" });
-  }
-  flags.sort((a, b) => rank(a.level) - rank(b.level) || a.client.localeCompare(b.client));
-
-  // Shoots in the next two weeks, and projects still waiting on a brief.
-  // Shoot dates on Monday are plain wall-clock values, so they are compared and
-  // shown as written, never shifted between time zones.
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
-  const horizon = new Date(new Date(`${today}T12:00:00Z`).getTime() + 14 * 86400000).toISOString().slice(0, 10);
-  const shoots: Shoot[] = [];
-  const briefs: BriefDue[] = [];
-  const allProjects = await projectsPromise;
-  roster.forEach((b, i) => {
-    const res = allProjects[i];
-    const { upcoming, inFlight } = bucketProjects(res?.projects ?? []);
-    for (const p of upcoming) {
-      if (!isShootProject(p)) continue; // edit and design requests carry a due date, not a shoot
-      const day = (p.shootDateIso ?? "").slice(0, 10);
-      if (day >= today && day <= horizon) shoots.push({ key: p.id, clientId: b.id, client: b.business_name, title: projectTitle(p.name, b.business_name), when: p.shootDateIso as string });
-    }
-    for (const p of [...upcoming, ...inFlight]) {
-      if (/needs?.*brief/i.test(p.status ?? "")) {
-        briefs.push({ key: p.id, clientId: b.id, client: b.business_name, title: projectTitle(p.name, b.business_name), when: p.shootDateIso });
-      }
-    }
-  });
-  shoots.sort((a, b) => a.when.localeCompare(b.when));
-  briefs.sort((a, b) => (a.when ?? "9999").localeCompare(b.when ?? "9999"));
-
-  // Your clients, most recently active first: the latest Monday update on any
-  // of their projects, or the latest meeting notes, whichever is newer.
-  const lastMeeting = new Map<string, string>();
-  for (const m of ((await meetingsPromise).data ?? []) as { brand_id: string; created_at: string }[]) {
-    if (!lastMeeting.has(m.brand_id)) lastMeeting.set(m.brand_id, m.created_at);
-  }
-  const boardIds = await boardsPromise;
-  const worst = new Map<string, Flag>();
-  for (const f of flags) if (!worst.has(f.clientId)) worst.set(f.clientId, f); // flags are sorted red first
-  const yourClients = roster
-    .map((b, i) => {
-      const latest = (allProjects[i]?.projects ?? []).reduce<{ name: string; updatedAt: string } | null>(
-        (top, p) => (p.updatedAt && (!top || p.updatedAt > top.updatedAt) ? p : top),
-        null
-      );
-      const met = lastMeeting.get(b.id) ?? null;
-      const fromMeeting = !!met && (!latest || met > latest.updatedAt);
-      const at = fromMeeting ? met : latest?.updatedAt ?? null;
-      const flag = worst.get(b.id);
-      const line = flag
-        ? flag.note
-        : !at
-          ? "No recent activity"
-          : fromMeeting
-            ? `Meeting notes ${ago(at, today)}`
-            : `${projectTitle(latest!.name, b.business_name)}, updated ${ago(at, today)}`;
-      return {
-        at: at ?? "",
-        client: {
-          id: b.id,
-          name: b.business_name,
-          boardUrl: boardIds[i] ? `https://nauticalnetwork.monday.com/boards/${boardIds[i]}` : null,
-          line,
-          flag: flag?.level === "red" || flag?.level === "yellow" ? flag.level : null,
-        } satisfies YourClient,
-      };
-    })
-    .sort((a, b) => b.at.localeCompare(a.at) || a.client.name.localeCompare(b.client.name))
-    .map((x) => x.client);
-
-  const sub = !roster.length
-    ? "Nothing under your name yet"
-    : [
-        `${shoots.length} ${shoots.length === 1 ? "shoot" : "shoots"} in the next two weeks`,
-        briefs.length ? `${briefs.length} ${briefs.length === 1 ? "brief" : "briefs"} to write` : "",
-        flags.length ? `${flags.length} to look at` : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
+  const data = await loadAccountsRunway(createSupabaseServerClient(), amName);
+  const t = data.totals;
+  const parts = [
+    t.shoots ? `${t.shoots} ${t.shoots === 1 ? "shoot" : "shoots"}` : "",
+    t.due ? `${t.due} due` : "",
+    t.meetings ? `${t.meetings} client ${t.meetings === 1 ? "meeting" : "meetings"}` : "",
+    t.ended ? `${t.ended} ${t.ended === 1 ? "contract" : "contracts"} ended` : "",
+  ].filter(Boolean);
+  const sub = !data.clients.length ? "Nothing under your name yet" : parts.length ? `Next two weeks: ${parts.join(", ")}` : "Quiet for the next two weeks";
 
   return (
     <Tile
@@ -437,85 +274,16 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
       icon={<Briefcase />}
       sublabel={sub}
       href="/dashboard?scope=mine"
-      hrefLabel={roster.length ? `All ${roster.length} clients` : "Clients"}
+      hrefLabel={data.clients.length ? `All ${data.clients.length} clients` : "Clients"}
       className="md:col-span-2 lg:col-span-6"
     >
-      {!roster.length ? (
+      {!data.clients.length ? (
         <Empty>No accounts are under your name yet. This fills in as soon as you are set as the account manager on a client.</Empty>
       ) : (
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-3">
-          <Column title="Shoots coming up" empty="No shoots in the next two weeks." count={shoots.length}>
-            {shoots.slice(0, 5).map((x) => (
-              <DigestRow key={x.key} href={`/client/${x.clientId}`} lead={<DateChip iso={x.when} />} title={x.title} sub={`${x.client}, ${shootTime(x.when)}`} />
-            ))}
-            <More n={shoots.length - 5} />
-          </Column>
-          <Column title="Briefs to write" empty="Every project has its brief." count={briefs.length}>
-            {briefs.slice(0, 5).map((x) => (
-              <DigestRow
-                key={x.key}
-                href={`/client/${x.clientId}`}
-                lead={x.when ? <DateChip iso={x.when} /> : <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-secondary text-[9px] font-semibold uppercase text-muted-foreground">No date</span>}
-                title={x.title}
-                sub={x.client}
-              />
-            ))}
-            <More n={briefs.length - 5} />
-          </Column>
-          <div className="min-w-0">
-            <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Your clients</div>
-            <YourClients clients={yourClients} />
-          </div>
-        </div>
+        <AccountsRunway data={data} />
       )}
     </Tile>
   );
-}
-
-function Column({ title, empty, count, children }: { title: string; empty: string; count: number; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{title}</div>
-      {count ? <ul className="divide-y divide-border/50">{children}</ul> : <p className="py-1.5 text-[12.5px] text-muted-foreground">{empty}</p>}
-    </div>
-  );
-}
-
-function DigestRow({ href, lead, title, sub }: { href: string; lead: React.ReactNode; title: string; sub: string }) {
-  return (
-    <li>
-      <Link href={href} className="group/row flex items-center gap-3 py-2">
-        {lead}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-semibold text-foreground group-hover/row:underline">{title}</span>
-          <span className="block truncate text-[11.5px] text-muted-foreground">{sub}</span>
-        </span>
-      </Link>
-    </li>
-  );
-}
-
-function DateChip({ iso }: { iso: string }) {
-  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
-  return (
-    <span className="flex h-9 w-9 flex-shrink-0 flex-col items-center justify-center rounded-lg border border-border/70 bg-secondary/50 leading-none">
-      <span className="text-[8px] font-bold uppercase tracking-[0.08em] text-muted-foreground">{d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" })}</span>
-      <span className="mt-0.5 text-[13px] font-bold tabular-nums text-foreground">{d.toLocaleDateString("en-US", { day: "numeric", timeZone: "UTC" })}</span>
-    </span>
-  );
-}
-
-function More({ n }: { n: number }) {
-  return n > 0 ? <li className="py-1.5 text-[11.5px] text-muted-foreground">{n} more</li> : null;
-}
-
-// "Thu at 5:30 PM"; just the weekday when the project has a date but no time.
-function shootTime(iso: string): string {
-  const day = new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
-  const m = /T(\d{2}):(\d{2})/.exec(iso);
-  if (!m || (m[1] === "00" && m[2] === "00")) return day;
-  const h = Number(m[1]);
-  return `${day} at ${h % 12 || 12}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
 }
 
 // ── My day: the signed-in person's own Google Calendar, today and tomorrow.

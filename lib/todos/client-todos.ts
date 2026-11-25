@@ -292,6 +292,19 @@ export async function socialdeskClients(): Promise<string[]> {
   }
 }
 
+/** SocialDesk's client ids by client name (for links straight to a calendar). */
+export async function socialdeskIds(): Promise<Record<string, string>> {
+  const sd = socialdesk();
+  if (!sd) return {};
+  try {
+    const res = await fetch(`${sd.base}/api/hub-notebook?list=1`, { headers: { Authorization: `Bearer ${sd.token}` }, next: { revalidate: 600 } });
+    const j = (await res.json()) as { ids?: Record<string, string> };
+    return j.ids && typeof j.ids === "object" ? j.ids : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function setNotebookDone(client: string, taskId: string, done: boolean): Promise<boolean> {
   const sd = socialdesk();
   if (!sd) return false;
