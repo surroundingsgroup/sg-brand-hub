@@ -75,7 +75,44 @@ export async function findClientBoardId(brandName: string): Promise<string | nul
   for (const [name, id] of index) {
     if (name.startsWith(n + " ") || name.startsWith(n + "-")) return id;
   }
-  return null;
+  // Looser: the same letters ignoring spaces, case and punctuation ("Fly
+  // Exclusive" for flyExclusive), or one letter apart on a longer name
+  // ("Campers & Nicholsons" for Camper & Nicholsons).
+  const want = squash(brandName);
+  if (want.length < 4) return null;
+  let close: string | null = null;
+  for (const [name, id] of index) {
+    if (name.startsWith("subitems of")) continue;
+    const got = squash(name.replace(/\(?\s*-?\s*(updated\s+)?client board\s*\)?$/, ""));
+    if (got === want) return id;
+    if (!close && want.length >= 8 && oneApart(got, want)) close = id;
+  }
+  return close;
+}
+
+const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// True when a and b differ by exactly one added, dropped or changed letter.
+function oneApart(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else {
+      i++;
+      j++;
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) === 1;
 }
 
 // ── Group-contents fetch ─────────────────────────────────────────────────
@@ -112,6 +149,13 @@ const EMPTY: ClientBoardData = {
 // Vollmer Real Estate), the board id saved on the client record is used, but
 // only when that board is plainly this client's: the two names start with
 // the same word. (A saved id can be wrong; some point at another client.)
+/** The client's Monday board, as the client page finds it: a board named
+ *  after the client, else the board linked on the client when its name
+ *  matches (a linked id can point at another client's board). */
+export async function resolveClientBoardId(brandName: string, linkedBoardId?: string | number | null): Promise<string | null> {
+  return (await findClientBoardId(brandName)) ?? (await linkedBoardIfSameClient(brandName, linkedBoardId));
+}
+
 async function linkedBoardIfSameClient(brandName: string, linkedBoardId: string | number | null | undefined): Promise<string | null> {
   const id = linkedBoardId ? String(linkedBoardId).trim() : "";
   if (!/^\d+$/.test(id)) return null;
@@ -128,7 +172,7 @@ async function linkedBoardIfSameClient(brandName: string, linkedBoardId: string 
 
 export async function fetchClientBoardData(brandName: string, linkedBoardId?: string | number | null): Promise<ClientBoardData> {
   try {
-    const boardId = (await findClientBoardId(brandName)) ?? (await linkedBoardIfSameClient(brandName, linkedBoardId));
+    const boardId = await resolveClientBoardId(brandName, linkedBoardId);
     if (!boardId) return { ...EMPTY, found: false };
 
     const data = await mondayFetch<{

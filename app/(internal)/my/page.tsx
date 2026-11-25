@@ -39,7 +39,7 @@ import { fetchMyPtoApprovals } from "@/lib/monday/pto";
 import { findAmByEmail } from "@/lib/monday/teams";
 import { findMondayPerson } from "@/lib/monday/deal-intake";
 import { bucketProjects, fetchProjectsForClient, isShootProject } from "@/lib/monday/projects";
-import { findClientBoardId } from "@/lib/monday/client-board";
+import { resolveClientBoardId } from "@/lib/monday/client-board";
 import { fetchShoutouts } from "@/lib/monday/shoutouts";
 import { loadAccountHealth, type AccountRow } from "@/lib/scope/accounts";
 import type { Level } from "@/lib/scope/summary";
@@ -299,7 +299,8 @@ function statusFor(row: AccountRow): string {
 // "Client | Project" on Monday: drop the client, it is shown on its own line.
 const projectTitle = (name: string, client: string) => {
   const [head, ...rest] = name.split(/\s+\|\s+/);
-  const same = rest.length > 0 && head.slice(0, 5).toLowerCase() === client.slice(0, 5).toLowerCase();
+  const sq = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const same = rest.length > 0 && (head.slice(0, 5).toLowerCase() === client.slice(0, 5).toLowerCase() || sq(head) === sq(client));
   return (same ? rest.join(" | ") : name).trim() || name;
 };
 
@@ -324,11 +325,8 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
 
   // Every client's Monday projects, all at once, while contract health is read.
   const projectsPromise = Promise.all(roster.map((b) => fetchProjectsForClient(b.business_name).catch(() => null)));
-  // Each client's Monday board, found the way the client page finds it: the
-  // board linked on the client, else a board named after them.
-  const boardsPromise = Promise.all(
-    roster.map((b) => (b.monday_board_id ? Promise.resolve(String(b.monday_board_id)) : findClientBoardId(b.business_name).catch(() => null)))
-  );
+  // Each client's Monday board, found the same way the client page finds it.
+  const boardsPromise = Promise.all(roster.map((b) => resolveClientBoardId(b.business_name, b.monday_board_id).catch(() => null)));
   // The latest meeting notes on each, for "most recently active".
   const meetingsPromise = roster.length
     ? Promise.resolve(
