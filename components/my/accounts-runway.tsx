@@ -62,7 +62,11 @@ export function AccountsRunway({ data }: { data: RunwayData }) {
             </span>
           ))}
         </div>
-        <span />
+        <div className="grid grid-cols-3 items-end text-center text-[9.5px] font-semibold uppercase leading-tight tracking-[0.08em] text-muted-foreground/70">
+          <span>Coming up</span>
+          <span>In progress</span>
+          <span>In queue</span>
+        </div>
         <span className="w-[132px]" />
       </div>
 
@@ -155,11 +159,13 @@ function ClientRow({ c, days, open, onToggle }: { c: RunwayClient; days: RunwayD
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-[11.5px] text-muted-foreground hover:text-foreground"
+          title="Show what's coming up, in progress and in queue"
+          className="grid grid-cols-3 items-center rounded-lg py-1 text-[11.5px] text-muted-foreground transition-colors hover:bg-secondary/60 md:text-center"
         >
           {counts.map((x) => (
-            <span key={x.label} className={cn("whitespace-nowrap", !x.n && "opacity-45")}>
-              <b className="font-semibold tabular-nums text-foreground">{x.n}</b> {x.label}
+            <span key={x.label} className={cn("whitespace-nowrap", !x.n && "opacity-40")}>
+              <b className="text-[14px] font-semibold tabular-nums text-foreground">{x.n}</b>
+              <span className="md:hidden"> {x.label}</span>
             </span>
           ))}
         </button>

@@ -297,7 +297,7 @@ export async function socialdeskIds(): Promise<Record<string, string>> {
   const sd = socialdesk();
   if (!sd) return {};
   try {
-    const res = await fetch(`${sd.base}/api/hub-notebook?list=1`, { headers: { Authorization: `Bearer ${sd.token}` }, next: { revalidate: 600 } });
+    const res = await fetch(`${sd.base}/api/hub-notebook?list=1&ids=1`, { headers: { Authorization: `Bearer ${sd.token}` }, next: { revalidate: 600 } });
     const j = (await res.json()) as { ids?: Record<string, string> };
     return j.ids && typeof j.ids === "object" ? j.ids : {};
   } catch {
