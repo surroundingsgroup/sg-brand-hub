@@ -4,8 +4,7 @@
 // Edit opens the composer on this meeting.
 
 import { notFound } from "next/navigation";
-import { EmailPreview } from "@/components/meetings/email-preview";
-import { OpenInGmail } from "@/components/meetings/open-in-gmail";
+import { SavedEmail } from "@/components/meetings/saved-email";
 import { RecapHero } from "@/components/meetings/recap-hero";
 import { RawNotesButton } from "@/components/meetings/raw-notes-button";
 import { type ActionToolItem } from "@/components/meetings/action-tool";
@@ -177,26 +176,17 @@ export default async function SavedMeetingPage({
             </Card>
 
             {(m.followup_email_subject || m.followup_email_body) ? (
-              <Card
-                title="Follow-up email"
-                icon={<Mail className="h-3.5 w-3.5" />}
-                trailing={
-                  m.followup_email_body ? (
-                    <OpenInGmail to={pocEmail} subject={m.followup_email_subject ?? ""} body={m.followup_email_body} />
-                  ) : null
-                }
-              >
-                <div className="space-y-2">
-                  {m.followup_email_subject ? (
-                    <div className="text-[12px]">
-                      <span className="font-medium text-foreground">Subject:</span>{" "}
-                      <span className="text-foreground/90">{m.followup_email_subject}</span>
-                    </div>
-                  ) : null}
-                  {m.followup_email_body ? (
-                    <EmailPreview body={m.followup_email_body} />
-                  ) : null}
-                </div>
+              <Card title="Follow-up email" icon={<Mail className="h-3.5 w-3.5" />}>
+                <SavedEmail
+                  brandId={params.id}
+                  meetingId={m.id}
+                  subject={m.followup_email_subject ?? ""}
+                  body={m.followup_email_body ?? ""}
+                  pocEmail={pocEmail}
+                  pocName={(brand.submitter_name as string | null) ?? null}
+                  clientName={clientName}
+                  rawNotes={m.raw_notes ?? ""}
+                />
               </Card>
             ) : null}
 

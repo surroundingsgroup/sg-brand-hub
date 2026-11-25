@@ -34,6 +34,7 @@ import { DictationPill } from "@/components/dictation/dictation-pill";
 import { SummaryList } from "@/components/meetings/summary-list";
 import { EmailEditor, copyEmail } from "@/components/meetings/email-preview";
 import { OpenInGmail } from "@/components/meetings/open-in-gmail";
+import { RefineEmail } from "@/components/meetings/refine-email";
 import { ActionTool, type ActionToolItem } from "@/components/meetings/action-tool";
 import { RecapHero } from "@/components/meetings/recap-hero";
 import { toast } from "sonner";
@@ -573,6 +574,17 @@ Examples:
                   <EmailEditor
                     body={analysis.followup_email_body}
                     onChange={(v) => setAnalysis((a) => ({ ...a, followup_email_body: v }))}
+                  />
+                  <RefineEmail
+                    brandId={brandId}
+                    subject={analysis.followup_email_subject}
+                    body={analysis.followup_email_body}
+                    rawNotes={rawNotes}
+                    clientName={brandName}
+                    pocName={pocName}
+                    onApply={(next) =>
+                      setAnalysis((a) => ({ ...a, followup_email_subject: next.subject, followup_email_body: next.body }))
+                    }
                   />
                 </div>
               </OutputCard>
