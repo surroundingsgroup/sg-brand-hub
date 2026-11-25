@@ -12,7 +12,7 @@
 // Whose chat it is comes from the session, never from the request.
 
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isEmailAllowed } from "@/lib/auth/domain";
 import { findMondayPerson } from "@/lib/monday/deal-intake";
@@ -33,13 +33,10 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-async function signedIn(): Promise<{ email: string; id: string } | null> {
-  const supabase = createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  const email = user?.email?.toLowerCase() ?? null;
-  return user && email && isEmailAllowed(email) ? { email, id: user.id } : null;
+async function signedIn(): Promise<{ email: string; id: string; name: string | null } | null> {
+  const user = await currentUser(createSupabaseServerClient());
+  const email = user?.email ?? null;
+  return user && email && isEmailAllowed(email) ? { email, id: user.id, name: user.name } : null;
 }
 
 export async function GET(request: Request) {
@@ -77,10 +74,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: true, people, everyone: false });
   }
 
-  // Their own name tells a direct message apart from the person on the other side.
-  const person = await findMondayPerson(me.email).catch(() => null);
+  // Their own name tells a direct message apart from the person on the other
+  // side. Their Google name (from sign-in) is what Chat shows; Monday only if
+  // it is missing.
+  const name = me.name || ((await findMondayPerson(me.email).catch(() => null))?.name ?? "");
   const limit = Math.min(60, Math.max(5, Number(q.get("limit")) || 14));
-  return NextResponse.json(await fetchConversations(me.email, person?.name ?? "", limit));
+  return NextResponse.json(await fetchConversations(me.email, name, limit));
 }
 
 export async function POST(request: Request) {
