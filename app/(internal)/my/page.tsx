@@ -117,7 +117,7 @@ export default async function MyHubPage() {
         </Suspense>
 
         {/* Row 2: what is moving on your accounts */}
-        <Suspense fallback={<WidgetLoading label="On your accounts" icon={<Briefcase />} sub="Reading your accounts" wide />}>
+        <Suspense fallback={<WidgetLoading label="Your clients" icon={<Briefcase />} sub="Reading your accounts" wide />}>
           <OnMyAccountsWidget amName={myName} />
         </Suspense>
 
@@ -254,33 +254,26 @@ export default async function MyHubPage() {
   );
 }
 
-// ── On your accounts: one row per client (next step, two-week strip, what is
-// coming up, in progress and in queue, shortcuts). See lib/my/accounts-runway.
+// ── Your clients: a quick way to get to each client, most active first, with
+// a few words on what's next (see lib/my/accounts-runway).
 
 async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
   const data = await loadAccountsRunway(createSupabaseServerClient(), amName);
-  const t = data.totals;
-  const parts = [
-    t.shoots ? `${t.shoots} ${t.shoots === 1 ? "shoot" : "shoots"}` : "",
-    t.due ? `${t.due} due` : "",
-    t.meetings ? `${t.meetings} client ${t.meetings === 1 ? "meeting" : "meetings"}` : "",
-    t.ended ? `${t.ended} ${t.ended === 1 ? "contract" : "contracts"} ended` : "",
-  ].filter(Boolean);
-  const sub = !data.clients.length ? "Nothing under your name yet" : parts.length ? `Next two weeks: ${parts.join(", ")}` : "Quiet for the next two weeks";
+  const clients = data.clients.map((c) => ({ id: c.id, name: c.name, flag: c.flag, short: c.short, board: c.links.board }));
 
   return (
     <Tile
-      label="On your accounts"
+      label="Your clients"
       icon={<Briefcase />}
-      sublabel={sub}
+      sublabel={clients.length ? "Most active first" : "Nothing under your name yet"}
       href="/dashboard?scope=mine"
-      hrefLabel={data.clients.length ? `All ${data.clients.length} clients` : "Clients"}
+      hrefLabel={clients.length ? `All ${clients.length} clients` : "Clients"}
       className="md:col-span-2 lg:col-span-6"
     >
-      {!data.clients.length ? (
+      {!clients.length ? (
         <Empty>No accounts are under your name yet. This fills in as soon as you are set as the account manager on a client.</Empty>
       ) : (
-        <AccountsRunway data={data} />
+        <AccountsRunway clients={clients} everyone={data.everyone} />
       )}
     </Tile>
   );

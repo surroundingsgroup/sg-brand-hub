@@ -39,6 +39,8 @@ export type RunwayClient = {
   name: string;
   flag: "red" | "yellow" | null;
   next: { text: string; tone: "warn" | "bad" | "plain" | "quiet" };
+  /** A few words for the client card: "Shoot Mon", "Brief needed", "Term ended". */
+  short: { text: string; tone: "warn" | "bad" | "plain" | "quiet" };
   strip: { day: number; kind: StripKind; title: string }[];
   upcoming: RunwayItem[];
   working: RunwayItem[];
@@ -176,7 +178,7 @@ export async function loadAccountsRunway(supabase: SupabaseClient, amName: strin
     const name = b.business_name;
     const all: HubProject[] = projects[i]?.projects ?? [];
     const open = all.filter((p) => !FINISHED.test(p.status ?? "") && p.group !== "Completed");
-    const upcoming: (RunwayItem & { day: string; order: string; line: string; shootWhen?: string })[] = [];
+    const upcoming: (RunwayItem & { day: string; order: string; line: string; shootWhen?: string; brief: string })[] = [];
     const strip: RunwayClient["strip"] = [];
     const working: RunwayItem[] = [];
     const queue: RunwayItem[] = [];
@@ -201,6 +203,7 @@ export async function loadAccountsRunway(supabase: SupabaseClient, amName: strin
           order: `${day}${p.shootDateIso?.slice(10) ?? ""}`,
           line: shoot ? `${title}, shooting ${whenLabel(day, today)}${time ? ` at ${time}` : ""}` : `${title} due ${whenLabel(day, today)}`,
           shootWhen: shoot ? whenLabel(day, today) : undefined,
+          brief: `${shoot ? "Shoot" : "Due"} ${whenLabel(day, today)}`,
         });
         strip.push({ day: days.findIndex((d) => d.iso === day), kind, title: `${title} (${shoot ? "shoot" : "due"})` });
         if (shoot) totals.shoots++;
@@ -236,6 +239,7 @@ export async function loadAccountsRunway(supabase: SupabaseClient, amName: strin
         day,
         order: `${day}T${new Date(m.start).toISOString().slice(11, 16)}`,
         line: `${m.with_client === false ? "Internal meeting" : "Meeting"} ${whenLabel(day, today)} at ${time}: ${m.title}`,
+        brief: `Meeting ${whenLabel(day, today)}`,
       });
       strip.push({ day: days.findIndex((d) => d.iso === day), kind: "meet", title: m.title });
       totals.meetings++;
@@ -244,7 +248,7 @@ export async function loadAccountsRunway(supabase: SupabaseClient, amName: strin
     const prefix = `${name}: `;
     for (const t of todos.filter((x) => x.brand_id === b.id)) {
       const text = t.text.startsWith(prefix) ? t.text.slice(prefix.length) : t.text;
-      upcoming.push({ key: `t-${t.id}`, title: text, sub: `To-do · due ${whenLabel(t.due_date, today)}`, href: `/client/${b.id}`, external: false, day: t.due_date, order: `${t.due_date}T23`, line: `${text}, due ${whenLabel(t.due_date, today)}` });
+      upcoming.push({ key: `t-${t.id}`, title: text, sub: `To-do · due ${whenLabel(t.due_date, today)}`, href: `/client/${b.id}`, external: false, day: t.due_date, order: `${t.due_date}T23`, line: `${text}, due ${whenLabel(t.due_date, today)}`, brief: `To-do ${whenLabel(t.due_date, today)}` });
       strip.push({ day: days.findIndex((d) => d.iso === t.due_date), kind: "todo", title: text });
     }
 
@@ -273,12 +277,28 @@ export async function loadAccountsRunway(supabase: SupabaseClient, amName: strin
       next = { text: "Quiet for the next two weeks", tone: "quiet" };
     }
 
+    const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+    const short: RunwayClient["short"] = briefFor
+      ? { text: "Brief needed", tone: "warn" }
+      : flag?.level === "red"
+        ? { text: flag.note, tone: "bad" }
+        : blocked
+          ? { text: blocked.says === "isn't sold yet" ? "Not sold yet" : cap(blocked.says.replace(/^is /, "")), tone: "warn" }
+          : upcoming[0]
+            ? { text: upcoming[0].brief, tone: "plain" }
+            : flag
+              ? { text: flag.note, tone: "warn" }
+              : working.length
+                ? { text: `${working.length} in progress`, tone: "quiet" }
+                : { text: "Quiet", tone: "quiet" };
+
     const sdId = sdByName.get(((b.scope as { socialdesk_client?: string } | null)?.socialdesk_client || name).trim().toLowerCase()) ?? null;
     const client: RunwayClient = {
       id: b.id,
       name,
       flag: flag?.level ?? null,
       next,
+      short,
       strip: strip.filter((s) => s.day >= 0),
       upcoming: upcoming.map((u) => ({ key: u.key, title: u.title, sub: u.sub, href: u.href, external: u.external })),
       working,
