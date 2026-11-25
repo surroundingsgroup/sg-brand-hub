@@ -39,6 +39,7 @@ import { fetchMyPtoApprovals } from "@/lib/monday/pto";
 import { findAmByEmail } from "@/lib/monday/teams";
 import { findMondayPerson } from "@/lib/monday/deal-intake";
 import { bucketProjects, fetchProjectsForClient, isShootProject } from "@/lib/monday/projects";
+import { findClientBoardId } from "@/lib/monday/client-board";
 import { fetchShoutouts } from "@/lib/monday/shoutouts";
 import { loadAccountHealth, type AccountRow } from "@/lib/scope/accounts";
 import type { Level } from "@/lib/scope/summary";
@@ -271,7 +272,7 @@ type RosterRow = {
   engagement_type: string | null;
   status: string | null;
   scope: BrandScope | null;
-  client_monday_board_url: string | null;
+  monday_board_id: string | number | null;
 };
 
 // "today", "yesterday", "3 days ago", then the date ("Nov 12"), in Eastern time.
@@ -314,7 +315,7 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
   if (mine) {
     const { data } = await supabase
       .from("brands")
-      .select("id, business_name, account_manager, engagement_type, status, scope, client_monday_board_url")
+      .select("id, business_name, account_manager, engagement_type, status, scope, monday_board_id")
       .order("business_name");
     roster = ((data ?? []) as RosterRow[]).filter(
       (b) => b.status === "approved" && b.engagement_type !== "inactive" && (b.account_manager ?? "").trim().toLowerCase() === mine
@@ -323,6 +324,11 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
 
   // Every client's Monday projects, all at once, while contract health is read.
   const projectsPromise = Promise.all(roster.map((b) => fetchProjectsForClient(b.business_name).catch(() => null)));
+  // Each client's Monday board, found the way the client page finds it: the
+  // board linked on the client, else a board named after them.
+  const boardsPromise = Promise.all(
+    roster.map((b) => (b.monday_board_id ? Promise.resolve(String(b.monday_board_id)) : findClientBoardId(b.business_name).catch(() => null)))
+  );
   // The latest meeting notes on each, for "most recently active".
   const meetingsPromise = roster.length
     ? Promise.resolve(
@@ -383,6 +389,7 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
   for (const m of ((await meetingsPromise).data ?? []) as { brand_id: string; created_at: string }[]) {
     if (!lastMeeting.has(m.brand_id)) lastMeeting.set(m.brand_id, m.created_at);
   }
+  const boardIds = await boardsPromise;
   const worst = new Map<string, Flag>();
   for (const f of flags) if (!worst.has(f.clientId)) worst.set(f.clientId, f); // flags are sorted red first
   const yourClients = roster
@@ -407,7 +414,7 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
         client: {
           id: b.id,
           name: b.business_name,
-          boardUrl: b.client_monday_board_url?.startsWith("http") ? b.client_monday_board_url : null,
+          boardUrl: boardIds[i] ? `https://nauticalnetwork.monday.com/boards/${boardIds[i]}` : null,
           line,
           flag: flag?.level === "red" || flag?.level === "yellow" ? flag.level : null,
         } satisfies YourClient,
