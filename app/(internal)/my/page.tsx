@@ -30,6 +30,7 @@ import { NewDealWidget } from "@/components/my/new-deal-widget";
 import { TodosWidget } from "@/components/my/todos-widget";
 import { CaseStudyWidget } from "@/components/my/case-study-widget";
 import { ChatWidget } from "@/components/my/chat-widget";
+import { YourClients, type YourClient } from "@/components/my/your-clients";
 import { fetchConversations } from "@/lib/chat/client";
 import { fetchMyDay, type DayEvent } from "@/lib/meetings/my-day";
 import { fetchMyTasks } from "@/lib/monday/my-tasks";
@@ -256,14 +257,32 @@ export default async function MyHubPage() {
   );
 }
 
-// ── On your accounts: not the list of clients (that is the Clients page), only
-// what is moving on the signed-in person's accounts: shoots in the next two
-// weeks, briefs still to write, and anything flagged. Streams in on its own.
+// ── On your accounts: what is moving on the signed-in person's accounts
+// (shoots in the next two weeks, briefs still to write) and their clients,
+// most recently active first, one click from each client's page or Monday
+// board. Contract flags show on the client rows. Streams in on its own.
 
-const DOT: Record<Level, string> = { green: "bg-emerald-500", yellow: "bg-amber-400", red: "bg-red-500" };
 const rank = (l: Level | null) => (l === "red" ? 0 : l === "yellow" ? 1 : l === "green" ? 2 : 3);
 
-type RosterRow = { id: string; business_name: string; account_manager: string | null; engagement_type: string | null; status: string | null; scope: BrandScope | null };
+type RosterRow = {
+  id: string;
+  business_name: string;
+  account_manager: string | null;
+  engagement_type: string | null;
+  status: string | null;
+  scope: BrandScope | null;
+  client_monday_board_url: string | null;
+};
+
+// "today", "yesterday", "3 days ago", then the date ("Nov 12"), in Eastern time.
+function ago(iso: string, today: string): string {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso));
+  const days = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 86400000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
 
 // One plain line on where the account stands, worded like the Account health page.
 function statusFor(row: AccountRow): string {
@@ -293,7 +312,10 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
 
   let roster: RosterRow[] = [];
   if (mine) {
-    const { data } = await supabase.from("brands").select("id, business_name, account_manager, engagement_type, status, scope").order("business_name");
+    const { data } = await supabase
+      .from("brands")
+      .select("id, business_name, account_manager, engagement_type, status, scope, client_monday_board_url")
+      .order("business_name");
     roster = ((data ?? []) as RosterRow[]).filter(
       (b) => b.status === "approved" && b.engagement_type !== "inactive" && (b.account_manager ?? "").trim().toLowerCase() === mine
     );
@@ -301,6 +323,17 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
 
   // Every client's Monday projects, all at once, while contract health is read.
   const projectsPromise = Promise.all(roster.map((b) => fetchProjectsForClient(b.business_name).catch(() => null)));
+  // The latest meeting notes on each, for "most recently active".
+  const meetingsPromise = roster.length
+    ? Promise.resolve(
+        supabase
+          .from("meeting_notes")
+          .select("brand_id, created_at")
+          .in("brand_id", roster.map((b) => b.id))
+          .order("created_at", { ascending: false })
+          .limit(300)
+      )
+    : Promise.resolve({ data: [] as { brand_id: string; created_at: string }[] });
 
   // Flags: contract health in red or yellow, and scope drafts waiting for a yes.
   const flags: Flag[] = [];
@@ -344,6 +377,45 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
   shoots.sort((a, b) => a.when.localeCompare(b.when));
   briefs.sort((a, b) => (a.when ?? "9999").localeCompare(b.when ?? "9999"));
 
+  // Your clients, most recently active first: the latest Monday update on any
+  // of their projects, or the latest meeting notes, whichever is newer.
+  const lastMeeting = new Map<string, string>();
+  for (const m of ((await meetingsPromise).data ?? []) as { brand_id: string; created_at: string }[]) {
+    if (!lastMeeting.has(m.brand_id)) lastMeeting.set(m.brand_id, m.created_at);
+  }
+  const worst = new Map<string, Flag>();
+  for (const f of flags) if (!worst.has(f.clientId)) worst.set(f.clientId, f); // flags are sorted red first
+  const yourClients = roster
+    .map((b, i) => {
+      const latest = (allProjects[i]?.projects ?? []).reduce<{ name: string; updatedAt: string } | null>(
+        (top, p) => (p.updatedAt && (!top || p.updatedAt > top.updatedAt) ? p : top),
+        null
+      );
+      const met = lastMeeting.get(b.id) ?? null;
+      const fromMeeting = !!met && (!latest || met > latest.updatedAt);
+      const at = fromMeeting ? met : latest?.updatedAt ?? null;
+      const flag = worst.get(b.id);
+      const line = flag
+        ? flag.note
+        : !at
+          ? "No recent activity"
+          : fromMeeting
+            ? `Meeting notes ${ago(at, today)}`
+            : `${projectTitle(latest!.name, b.business_name)}, updated ${ago(at, today)}`;
+      return {
+        at: at ?? "",
+        client: {
+          id: b.id,
+          name: b.business_name,
+          boardUrl: b.client_monday_board_url?.startsWith("http") ? b.client_monday_board_url : null,
+          line,
+          flag: flag?.level === "red" || flag?.level === "yellow" ? flag.level : null,
+        } satisfies YourClient,
+      };
+    })
+    .sort((a, b) => b.at.localeCompare(a.at) || a.client.name.localeCompare(b.client.name))
+    .map((x) => x.client);
+
   const sub = !roster.length
     ? "Nothing under your name yet"
     : [
@@ -385,22 +457,10 @@ async function OnMyAccountsWidget({ amName }: { amName: string | null }) {
             ))}
             <More n={briefs.length - 5} />
           </Column>
-          <Column title="Worth a look" empty="Nothing flagged on your accounts." count={flags.length}>
-            {flags.slice(0, 5).map((x) => (
-              <DigestRow
-                key={x.key}
-                href={`/client/${x.clientId}`}
-                lead={
-                  <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center">
-                    <span className={cn("h-2.5 w-2.5 rounded-full", x.level ? DOT[x.level] : "bg-foreground/15")} />
-                  </span>
-                }
-                title={x.client}
-                sub={x.note}
-              />
-            ))}
-            <More n={flags.length - 5} />
-          </Column>
+          <div className="min-w-0">
+            <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Your clients</div>
+            <YourClients clients={yourClients} />
+          </div>
         </div>
       )}
     </Tile>
