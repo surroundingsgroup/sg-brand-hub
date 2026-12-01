@@ -91,25 +91,6 @@ export function buildApprovalChecklist(
   const b = brand as Brand & { youtube?: string | null; tiktok?: string | null; linkedin?: string | null };
   const videoAssets: ChecklistItem[] = [
     {
-      key: "transparent_logo",
-      label: "Logo with a transparent background (PNG or SVG)",
-      tab: "logos",
-      done: imageLogos.some((l) => ["png", "svg"].includes(ext(l))),
-    },
-    {
-      key: "logo_versions",
-      label: "Logo versions for light and dark backgrounds",
-      hint: "Two or more image logos.",
-      tab: "logos",
-      done: imageLogos.length >= 2,
-    },
-    {
-      key: "vector_logo",
-      label: "Vector logo file (AI, EPS, SVG or PDF)",
-      tab: "logos",
-      done: logos.some((l) => ["ai", "eps", "svg", "pdf"].includes(ext(l))),
-    },
-    {
       key: "secondary_color",
       label: "Secondary color",
       tab: "visual",
@@ -156,7 +137,32 @@ export function buildApprovalChecklist(
     },
   ];
 
+  // Logo niceties — any single image logo (any format) is enough to approve and
+  // to complete the brand kit; these just help the video team when the client
+  // happens to have them. NOT required, NOT counted (Billy, 2026-11-30: not all
+  // clients have these formats and demanding them delays the process).
   const recommended: ChecklistItem[] = [
+    {
+      key: "transparent_logo",
+      label: "Logo with a transparent background (PNG or SVG)",
+      hint: "Nice for the video team's end cards — not required.",
+      tab: "logos",
+      done: imageLogos.some((l) => ["png", "svg"].includes(ext(l))),
+    },
+    {
+      key: "logo_versions",
+      label: "Logo versions for light and dark backgrounds",
+      hint: "Two or more image logos — nice to have, not required.",
+      tab: "logos",
+      done: imageLogos.length >= 2,
+    },
+    {
+      key: "vector_logo",
+      label: "Vector logo file (AI, EPS, SVG or PDF)",
+      hint: "Great when the client has it — not required.",
+      tab: "logos",
+      done: logos.some((l) => ["ai", "eps", "svg", "pdf"].includes(ext(l))),
+    },
     {
       key: "brand_voice",
       label: "Brand voice description",

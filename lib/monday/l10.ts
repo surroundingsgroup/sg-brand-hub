@@ -30,6 +30,7 @@ export type L10Todo = {
   due: string | null; // YYYY-MM-DD
   status: string | null;
   inReview: boolean; // ticked here, waiting for the L10 meeting
+  owners: string[]; // everyone on the item (names). >1 means it's shared.
   url: string;
 };
 
@@ -82,7 +83,7 @@ export async function fetchMyL10Todos(mondayPersonId: string): Promise<L10Todos>
       L10_BOARDS.map(async (board) => {
         const layout = await layoutOf(board.id);
         if (!layout) return [] as L10Todo[];
-        const cols = ["status", layout.dateCol].filter(Boolean) as string[];
+        const cols = ["status", layout.dateCol, layout.peopleCol].filter(Boolean) as string[];
         const data = await gql<{ boards: { groups: { items_page: { items: { id: string; name: string; column_values: { id: string; text: string | null }[] }[] } }[] }[] }>(
           `query($b:[ID!],$g:[String],$p:ItemsQuery,$c:[String!]){ boards(ids:$b){ groups(ids:$g){ items_page(limit:200, query_params:$p){ items{ id name column_values(ids:$c){ id text } } } } } }`,
           { b: [board.id], g: [layout.groupId], c: cols, p: { rules: [{ column_id: layout.peopleCol, compare_value: [`person-${mondayPersonId}`], operator: "any_of" }] } }
@@ -93,6 +94,8 @@ export async function fetchMyL10Todos(mondayPersonId: string): Promise<L10Todos>
             const val = (id: string | null) => (id ? (it.column_values.find((c) => c.id === id)?.text ?? "").trim() : "");
             const due = val(layout.dateCol).slice(0, 10);
             const status = val("status") || null;
+            const ownersText = val(layout.peopleCol);
+            const owners = ownersText ? ownersText.split(",").map((s) => s.trim()).filter(Boolean) : [];
             return {
               id: String(it.id),
               boardId: board.id,
@@ -101,6 +104,7 @@ export async function fetchMyL10Todos(mondayPersonId: string): Promise<L10Todos>
               due: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : null,
               status,
               inReview: !!status && REVIEW.test(status),
+              owners,
               url: `https://nauticalnetwork.monday.com/boards/${board.id}/pulses/${it.id}`,
             } satisfies L10Todo;
           })

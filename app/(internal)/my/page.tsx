@@ -1,6 +1,7 @@
-// My Surroundings: the personal dashboard. Every card is a working widget:
-// your day and your to-dos first, then what is moving on your accounts, a New
-// deal form that files straight to Monday, updates, shoutouts and case studies.
+// My Surroundings: the personal dashboard. Your day and your to-dos first,
+// then what is moving on your accounts, team updates, events and shoutouts.
+// Quick actions (new deal, case study, time off, expense…) are compact cards
+// at the bottom that open their own form page.
 
 import { Suspense } from "react";
 import Link from "next/link";
@@ -8,10 +9,8 @@ import {
   ArrowRight,
   BookOpen,
   Briefcase,
-  CalendarCheck,
   CalendarClock,
   CalendarDays,
-  GitBranch,
   Handshake,
   Heart,
   ListChecks,
@@ -22,16 +21,25 @@ import {
   User as UserIcon,
   Users,
   Video,
+  Receipt,
 } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { PageContainer } from "@/components/shell/page-container";
 import { Tile } from "@/components/client-profile/tile";
-import { NewDealWidget } from "@/components/my/new-deal-widget";
 import { TodosWidget } from "@/components/my/todos-widget";
-import { CaseStudyWidget } from "@/components/my/case-study-widget";
+import { ShareIntakeCard } from "@/components/my/share-intake-card";
+import { RevealOnScroll } from "@/components/shell/reveal-on-scroll";
 import { ChatWidget } from "@/components/my/chat-widget";
 import { AccountsRunway } from "@/components/my/accounts-runway";
 import { loadAccountsRunway } from "@/lib/my/accounts-runway";
+import { SalesPipelineCard } from "@/components/my/sales-pipeline-card";
+import { MobileJumpBar } from "@/components/my/mobile-jump-bar";
+import { CompanyAskBar } from "@/components/my/company-ask-bar";
+import { etNowParts } from "@/lib/my/now";
+import { loadSalesPipeline } from "@/lib/monday/sales-pipeline";
+import { loadSalesGoals } from "@/lib/monday/sales-goals";
+import { GrowthTracker } from "@/components/my/growth-tracker";
+import { loadGrowthStats } from "@/lib/monday/growth-stats";
 import { fetchConversations } from "@/lib/chat/client";
 import { fetchMyDay, type DayEvent } from "@/lib/meetings/my-day";
 import { fetchMyTasks } from "@/lib/monday/my-tasks";
@@ -55,7 +63,7 @@ export default async function MyHubPage() {
   // with one address and sit on Monday under another, hence the second lookup.
   const me = email ? ((await findAmByEmail(email)) ?? (await findMondayPerson(email).catch(() => null))) : null;
 
-  const [{ data: updates }, shoutoutsFromMonday, { data: upcomingEvents }, { data: myProfile }, { data: clientRows }] = await Promise.all([
+  const [{ data: updates }, shoutoutsFromMonday, { data: upcomingEvents }, { data: myProfile }] = await Promise.all([
     supabase
       .from("team_updates")
       .select("id, title, kind, pinned, created_at, created_by_name")
@@ -65,21 +73,31 @@ export default async function MyHubPage() {
     fetchShoutouts().catch(() => ({ items: [] as Awaited<ReturnType<typeof fetchShoutouts>>["items"] })),
     supabase
       .from("team_events")
-      .select("id, title, kind, starts_at, location")
+      .select("id, title, kind, starts_at, ends_at, location")
       .gte("starts_at", new Date().toISOString())
       .order("starts_at", { ascending: true })
       .limit(4),
     email
-      ? supabase.from("team_profiles").select("name, avatar_url").eq("email", email.toLowerCase()).maybeSingle()
-      : Promise.resolve({ data: null as { name: string | null; avatar_url: string | null } | null }),
-    supabase.from("brands").select("business_name").eq("status", "approved").order("business_name"),
+      ? supabase.from("team_profiles").select("name, avatar_url, department, title").eq("email", email.toLowerCase()).maybeSingle()
+      : Promise.resolve({ data: null as { name: string | null; avatar_url: string | null; department: string | null; title: string | null } | null }),
   ]);
-  const clientNames = (clientRows ?? []).map((b) => b.business_name as string).filter(Boolean);
   const recentShoutouts = shoutoutsFromMonday.items.slice(0, 3);
   const avatarUrl = myProfile?.avatar_url ?? null;
   const myName = me?.name ?? myProfile?.name?.trim() ?? null;
   const displayName = myName ?? (email ? email.split("@")[0] : "there");
-  const pinned = (updates ?? []).filter((u) => u.pinned).length;
+
+  // Sales command center — shown for the BD/sales team and leadership only.
+  const dept = (myProfile?.department ?? "").toLowerCase();
+  const roleTitle = (myProfile?.title ?? "").toLowerCase();
+  const leadership = !!email && ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(email.toLowerCase());
+  const salesRole =
+    leadership ||
+    dept === "strategy" ||
+    dept === "sales" ||
+    /business development|sales|account executive/.test(roleTitle);
+  const [salesPipeline, salesGoals] = salesRole
+    ? await Promise.all([loadSalesPipeline().catch(() => null), loadSalesGoals().catch(() => null)])
+    : [null, null];
 
   return (
     <PageContainer>
@@ -107,7 +125,35 @@ export default async function MyHubPage() {
         </Link>
       </header>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-6">
+      <MobileJumpBar
+        items={[
+          ...(salesRole ? [{ label: "Sales", href: "#sales" }] : []),
+          { label: "My day", href: "#myday" },
+          { label: "To-dos", href: "#todos" },
+          { label: "Chat", href: "#chat", chat: true },
+          { label: "Tools", href: "#forms" },
+        ]}
+      />
+
+      {leadership ? <CompanyAskBar /> : null}
+
+      <RevealOnScroll />
+
+      <div data-reveal-stagger className="contents">
+        {salesPipeline ? (
+          <>
+            <div id="sales" aria-hidden className="scroll-mt-24" />
+            <SalesPipelineCard data={salesPipeline} goals={salesGoals ?? undefined} canEditGoals={leadership} viewerName={myName ?? ""} nowParts={etNowParts()} />
+          </>
+        ) : null}
+        {salesRole ? (
+          <Suspense fallback={<div className="panel mb-6 h-[180px] animate-pulse md:mb-8" />}>
+            <GrowthSection />
+          </Suspense>
+        ) : null}
+      </div>
+
+      <div data-reveal-stagger className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-6">
         {/* Row 1: your day and your to-dos */}
         <Suspense fallback={<WidgetLoading label="My day" icon={<CalendarDays />} sub="Reading your calendar" />}>
           <MyDayWidget email={email} />
@@ -126,86 +172,70 @@ export default async function MyHubPage() {
           <ChatTile email={email} name={myName} />
         </Suspense>
 
-        {/* Row 3: add a deal, and what is going on */}
-        <Tile label="New deal or prospect" icon={<Handshake />} sublabel="Straight to Monday. Scan a card or a screenshot to fill it in." className="lg:col-span-3">
-          <NewDealWidget />
+        {/* Row 3: Company updates — one feed of company-wide news. Dated items
+            (holiday closures, boat shows, meetings — from team_events) show
+            their date; text announcements (team_updates) follow. */}
+        <Tile
+          label="Company updates"
+          icon={<Megaphone />}
+          sublabel="Closures, shows, meetings and news"
+          href="/my/updates"
+          hrefLabel="Manage"
+          className="lg:col-span-3"
+        >
+          {!upcomingEvents?.length && !updates?.length ? (
+            <Empty>Nothing posted yet. Holiday closures, boat shows, meetings and company news show here.</Empty>
+          ) : (
+            <ul className="divide-y divide-border/50">
+              {(upcomingEvents ?? []).slice(0, 4).map((e) => (
+                <li key={`e-${e.id}`}>
+                  <Link href="/my/events" className="group/row flex items-center gap-3 py-2.5 first:pt-0">
+                    <span className="flex h-11 w-11 flex-shrink-0 flex-col items-center justify-center rounded-xl border border-border/70 bg-secondary/50 leading-none">
+                      <span className="text-[9px] font-bold uppercase tracking-[0.1em] text-accent-foreground/80">
+                        {new Date(e.starts_at).toLocaleDateString("en-US", { month: "short", timeZone: TZ })}
+                      </span>
+                      <span className="mt-0.5 text-[15px] font-bold tabular-nums text-foreground">
+                        {new Date(e.starts_at).toLocaleDateString("en-US", { day: "numeric", timeZone: TZ })}
+                      </span>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium text-foreground group-hover/row:underline">{e.title}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {eventWhen(e)}
+                        {e.location ? `, ${e.location}` : ""}
+                      </span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+              {(updates ?? []).slice(0, upcomingEvents?.length ? 2 : 4).map((u) => (
+                <li key={`u-${u.id}`}>
+                  <Link href="/my/updates" className="group/row flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0">
+                    <span
+                      className={cn(
+                        "mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md",
+                        u.pinned ? "bg-accent-soft text-accent-foreground" : "bg-secondary text-foreground/45"
+                      )}
+                    >
+                      {u.pinned ? <Pin className="h-3 w-3" /> : <Megaphone className="h-3 w-3" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="line-clamp-2 text-[13px] font-medium leading-snug text-foreground group-hover/row:underline">{u.title}</span>
+                      <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                        {kindLabel(u.kind)}
+                        {u.created_by_name ? `, ${firstName(u.created_by_name)}` : ""}
+                        <span className="mx-1 text-foreground/25">/</span>
+                        {relative(u.created_at)}
+                      </span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </Tile>
 
-        <div className="flex flex-col gap-3 md:gap-5 lg:col-span-3">
-          <Tile
-            label="Updates"
-            icon={<Megaphone />}
-            sublabel={pinned ? `${pinned} pinned` : "From the team"}
-            href="/my/updates"
-            className="flex-1"
-          >
-            {!updates || updates.length === 0 ? (
-              <Empty>No team updates yet.</Empty>
-            ) : (
-              <ul className="divide-y divide-border/50">
-                {updates.slice(0, 4).map((u) => (
-                  <li key={u.id}>
-                    <Link href="/my/updates" className="group/row flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0">
-                      <span
-                        className={cn(
-                          "mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md",
-                          u.pinned ? "bg-accent-soft text-accent-foreground" : "bg-secondary text-foreground/45"
-                        )}
-                      >
-                        {u.pinned ? <Pin className="h-3 w-3" /> : <Megaphone className="h-3 w-3" />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2 text-[13px] font-medium leading-snug text-foreground group-hover/row:underline">{u.title}</span>
-                        <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                          {kindLabel(u.kind)}
-                          {u.created_by_name ? `, ${firstName(u.created_by_name)}` : ""}
-                          <span className="mx-1 text-foreground/25">/</span>
-                          {relative(u.created_at)}
-                        </span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Tile>
-
-          <Tile label="Coming up" icon={<CalendarCheck />} sublabel="Team events and meetings" href="/my/events" className="flex-1">
-            {!upcomingEvents || upcomingEvents.length === 0 ? (
-              <Empty>Nothing on the team calendar.</Empty>
-            ) : (
-              <ul className="space-y-2.5">
-                {upcomingEvents.map((e) => {
-                  const d = new Date(e.starts_at);
-                  return (
-                    <li key={e.id}>
-                      <Link href="/my/events" className="group/row flex items-center gap-3">
-                        <span className="flex h-11 w-11 flex-shrink-0 flex-col items-center justify-center rounded-xl border border-border/70 bg-secondary/50 leading-none">
-                          <span className="text-[9px] font-bold uppercase tracking-[0.1em] text-accent-foreground/80">
-                            {d.toLocaleDateString("en-US", { month: "short", timeZone: TZ })}
-                          </span>
-                          <span className="mt-0.5 text-[15px] font-bold tabular-nums text-foreground">
-                            {d.toLocaleDateString("en-US", { day: "numeric", timeZone: TZ })}
-                          </span>
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-medium text-foreground group-hover/row:underline">{e.title}</span>
-                          <span className="block truncate text-[11px] text-muted-foreground">
-                            {d.toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })},{" "}
-                            {d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ })}
-                            {e.location ? `, ${e.location}` : ""}
-                          </span>
-                        </span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Tile>
-        </div>
-
-        {/* Row 4: shoutouts, and sending in a case study */}
+        {/* Shoutouts from the team */}
         <Tile
           label="Shoutouts"
           icon={<Heart />}
@@ -237,21 +267,34 @@ export default async function MyHubPage() {
           )}
         </Tile>
 
-        <Tile label="Submit a case study" icon={<Trophy />} sublabel="Goes to Shout Outs & Showcases. The team is emailed when you submit." className="lg:col-span-3">
-          <CaseStudyWidget clients={clientNames} />
-        </Tile>
-
-        {/* Row 5: the rest of the building */}
-        <div className="grid grid-cols-2 gap-3 md:col-span-2 md:gap-5 lg:col-span-6 lg:grid-cols-5">
+        {/* Row 4: quick forms + the rest of the building. #forms is the jump
+            target from the Create (+) menu's "More". */}
+        <div
+          id="forms"
+          data-reveal-stagger
+          className="grid scroll-mt-[calc(6.75rem+env(safe-area-inset-top))] grid-cols-2 gap-3 md:col-span-2 md:scroll-mt-20 md:gap-5 lg:col-span-6 lg:grid-cols-4"
+        >
+          <Shortcut href="/my/deal" icon={<Handshake className="h-4 w-4" />} title="New deal" line="Log a deal or prospect" />
+          <Shortcut href="/my/case-study" icon={<Trophy className="h-4 w-4" />} title="Case study" line="Submit a win to showcase" />
+          <ShareIntakeCard />
           <Shortcut href="https://mail.google.com/chat/" external icon={<MessagesSquare className="h-4 w-4" />} title="Google Chat" line="Open team chat" />
-          <Shortcut href="/my/team" icon={<Users className="h-4 w-4" />} title="Team directory" line="Phones, titles, birthdays" />
-          <Shortcut href="/my/org" icon={<GitBranch className="h-4 w-4" />} title="Org chart" line="Who does what" />
+          <Shortcut href="/my/team" icon={<Users className="h-4 w-4" />} title="Team" line="Directory, org chart, birthdays" />
           <Shortcut href="/my/resources" icon={<BookOpen className="h-4 w-4" />} title="Resources" line="Handbook, SOPs, templates" soon />
           <Shortcut href="/my/pto" icon={<CalendarClock className="h-4 w-4" />} title="Time off" line="Request time off and see your requests" />
+          <Shortcut href="/my/expense" icon={<Receipt className="h-4 w-4" />} title="Expense report" line="Submit a reimbursement" />
         </div>
       </div>
     </PageContainer>
   );
+}
+
+// Growth tracker — new leads/prospects/contacts over time. Its own async
+// component so the heavier three-board scan streams in via Suspense instead
+// of blocking the rest of My Surroundings.
+async function GrowthSection() {
+  const stats = await loadGrowthStats().catch(() => null);
+  if (!stats) return null;
+  return <GrowthTracker stats={stats} />;
 }
 
 // ── Your clients: a quick way to get to each client, most active first, with
@@ -346,13 +389,14 @@ async function MyDayWidget({ email }: { email: string | null }) {
       : "Nothing on today";
   return (
     <Tile
+      id="myday"
       label="My day"
       icon={<CalendarDays />}
       sublabel={sub}
       href="https://calendar.google.com/calendar/r/day"
       hrefLabel="Open calendar"
       hrefExternal
-      className="lg:col-span-3"
+      className="scroll-mt-24 lg:col-span-3"
     >
       {!day?.ok ? (
         <Empty>Your Google Calendar could not be read just now. It is still one tap away with Open calendar.</Empty>
@@ -396,13 +440,14 @@ async function ChatTile({ email, name }: { email: string | null; name: string | 
   const unread = first.conversations.filter((c) => c.unread).length;
   return (
     <Tile
+      id="chat"
       label="Chat"
       icon={<MessagesSquare />}
       sublabel={unread ? `${unread} unread` : "Your Google Chat, right here"}
       href="https://mail.google.com/chat/"
       hrefLabel="Open Google Chat"
       hrefExternal
-      className="md:col-span-2 lg:col-span-6"
+      className="scroll-mt-24 md:col-span-2 lg:col-span-6"
     >
       <ChatWidget initial={first.conversations} />
     </Tile>
@@ -429,8 +474,8 @@ async function TodosTile({ email }: { email: string | null }) {
         ? `${dueToday} due today`
         : "Your own list, your L10s, and project tasks";
   return (
-    <Tile label="To-dos" icon={<ListChecks />} sublabel={sub} className="lg:col-span-3">
-      <TodosWidget tasks={mine.tasks} other={mine.other} mondayOk={mine.ok} today={today} l10={l10.todos} l10Ok={l10.ok} approvals={approvals.items} />
+    <Tile id="todos" label="To-dos" icon={<ListChecks />} sublabel={sub} className="scroll-mt-24 lg:col-span-3">
+      <TodosWidget tasks={mine.tasks} other={mine.other} mondayOk={mine.ok} today={today} l10={l10.todos} l10Ok={l10.ok} approvals={approvals.items} viewerName={person?.name ?? ""} />
     </Tile>
   );
 }
@@ -518,6 +563,19 @@ function shortDate(iso: string, yearIfOther = false): string {
   if (isNaN(d.getTime())) return iso;
   const otherYear = yearIfOther && d.getUTCFullYear() !== new Date().getUTCFullYear();
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(otherYear ? { year: "numeric" } : {}), timeZone: "UTC" });
+}
+
+// When a company event happens, in words: a date range for multi-day items
+// (a holiday closure, a boat show), the weekday alone for an all-day holiday,
+// otherwise the weekday and time (a meeting).
+function eventWhen(e: { starts_at: string; ends_at: string | null; kind: string | null }): string {
+  const d = new Date(e.starts_at);
+  const end = e.ends_at ? new Date(e.ends_at) : null;
+  const md = (dt: Date) => dt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: TZ });
+  const multiDay = !!end && end.toLocaleDateString("en-CA", { timeZone: TZ }) !== d.toLocaleDateString("en-CA", { timeZone: TZ });
+  if (multiDay) return `${md(d)} – ${md(end as Date)}`;
+  if (e.kind === "holiday") return d.toLocaleDateString("en-US", { weekday: "long", timeZone: TZ });
+  return `${d.toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ })}`;
 }
 
 function firstName(name: string): string {

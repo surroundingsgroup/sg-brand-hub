@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Outfit, Manrope } from "next/font/google";
 import { Toaster } from "@/components/ui/toaster";
+import { SG_MARK_AMBER } from "@/lib/pwa-mark";
 import "./globals.css";
 
 const inter = Inter({
@@ -9,12 +10,36 @@ const inter = Inter({
   display: "swap",
 });
 
+// LUXE skin fonts — used by the sales command card's forced-charcoal island
+// (Outfit = geometric display + figures, Manrope = body). Scoped there only.
+const outfit = Outfit({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  variable: "--font-outfit",
+  display: "swap",
+});
+const manrope = Manrope({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-manrope",
+  display: "swap",
+});
+
+// Icons point at versioned URLs we control (the real S-mark). Bump `?v=` to
+// force iOS/Safari to re-fetch — they cache the apple-touch-icon hard, so a new
+// URL is the only reliable way to update a home-screen icon.
+const ICON_VER = "amber1";
+
 export const metadata: Metadata = {
   title: "Surroundings",
   description: "The Surroundings Group workspace: your clients, your team, your processes.",
   // Add-to-Home-Screen: launch full-screen like an app.
   appleWebApp: { capable: true, title: "Surroundings", statusBarStyle: "default" },
   formatDetection: { telephone: false },
+  icons: {
+    icon: [{ url: `/pwa-icon/64?v=${ICON_VER}`, type: "image/png", sizes: "64x64" }],
+    apple: [{ url: `/pwa-icon/180?v=${ICON_VER}`, sizes: "180x180" }],
+  },
 };
 
 // viewport-fit=cover lets the layout run edge to edge; the shell pads itself
@@ -28,17 +53,38 @@ export const viewport: Viewport = {
 
 const THEME_SCRIPT = `(function(){try{if(/^\\/(intake|thanks|share|login)(\\/|$)/.test(location.pathname))return;if(localStorage.getItem("sg-theme")==="dark")document.documentElement.classList.add("dark")}catch(e){}})();`;
 
+// Client-facing pages (intake forms, share links, thank-you) skip the branded
+// launch splash — set before first paint so it never flashes there.
+const NOSPLASH_SCRIPT = `(function(){try{if(/^\\/(intake|thanks|share)(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-nosplash","1")}catch(e){}})();`;
+
+// Fade the splash out once the app is up — after a short minimum so the grow +
+// fill + pulse actually plays, and no later than a hard cap. Removed only after
+// hydration has settled, so React never fights it.
+const SPLASH_FADE = `(function(){var el=document.getElementById("sg-splash");if(!el)return;if(document.documentElement.hasAttribute("data-nosplash"))return;var MIN=950,MAX=3200,start=Date.now(),done=false;function hide(){if(done)return;done=true;el.classList.add("is-hiding");setTimeout(function(){if(el&&el.parentNode)el.parentNode.removeChild(el)},600)}function go(){setTimeout(hide,Math.max(0,MIN-(Date.now()-start)))}if(document.readyState!=="loading")go();else document.addEventListener("DOMContentLoaded",go,{once:true});setTimeout(hide,MAX)})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${outfit.variable} ${manrope.variable}`} suppressHydrationWarning>
       <head>
         {/* Apply the saved dark theme before the page paints. Team pages only:
             client-facing pages (intake, share links, sign-in) stay light. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: NOSPLASH_SCRIPT }} />
       </head>
       <body>
+        {/* Branded launch splash — paints on first load, fades out by SPLASH_FADE. */}
+        <div id="sg-splash" aria-hidden="true" style={{ ["--sgsp-mark" as string]: `url(${SG_MARK_AMBER})` } as React.CSSProperties}>
+          <span className="sgsp-glow" />
+          <span className="sgsp-mark">
+            <span className="sgsp-inner">
+              <span className="sgsp-base" />
+              <span className="sgsp-fill" />
+            </span>
+          </span>
+        </div>
         {children}
         <Toaster />
+        <script dangerouslySetInnerHTML={{ __html: SPLASH_FADE }} />
       </body>
     </html>
   );

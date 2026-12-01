@@ -1,8 +1,9 @@
 import { ImageResponse } from "next/og";
+import { SG_MARK_AMBER } from "./pwa-mark";
 
-// One drawing for every app-icon size: charcoal tile, ivory "S" (Surroundings),
-// amber rule (SG brand kit: #0F0F0F / #F7F4F0 / #FFBD83). Content stays inside
-// the middle ~60% so Android's maskable crop never clips it.
+// One drawing for every app-icon size: charcoal tile (SG brand kit #0F0F0F)
+// with the Surroundings Group S-mark in amber (S-ribbon + two triangles),
+// centered inside the safe zone so Android's maskable crop never clips it.
 export function hubIcon(size: number): ImageResponse {
   return new ImageResponse(
     (
@@ -11,24 +12,13 @@ export function hubIcon(size: number): ImageResponse {
           width: "100%",
           height: "100%",
           display: "flex",
-          flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
           background: "#0F0F0F",
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            color: "#F7F4F0",
-            fontSize: size * 0.52,
-            fontWeight: 700,
-            lineHeight: 1,
-          }}
-        >
-          S
-        </div>
-        <div style={{ display: "flex", width: size * 0.3, height: Math.max(2, size * 0.035), marginTop: size * 0.03, borderRadius: size, background: "#FFBD83" }} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={SG_MARK_AMBER} width={size * 0.72} height={size * 0.72} style={{ objectFit: "contain" }} alt="" />
       </div>
     ),
     { width: size, height: size }

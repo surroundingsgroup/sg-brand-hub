@@ -27,6 +27,21 @@ function chipClass(label: string | null): string {
   return "bg-accent-soft text-accent-foreground";
 }
 
+// Read-only status chip. The Projects tile shows this: production owns the
+// Monday "Project Status" on the board itself — account managers read it here
+// and weigh in with a comment, they don't change it from the Hub.
+export function StatusChip({ status }: { status: string | null }) {
+  if (!status) return null;
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${chipClass(status)}`}
+      title="Status is set by the production team on the Monday board"
+    >
+      {status}
+    </span>
+  );
+}
+
 export function ProjectStatusPicker({
   brandId,
   projectId,

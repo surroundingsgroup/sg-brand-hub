@@ -9,6 +9,7 @@ import type { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Brand, BrandLogo } from "@/types/brand";
 import { brandKitStatus } from "@/lib/brands/approval-readiness";
 import type { ClientLifecycle, LifecycleKey } from "@/lib/meetings/calendar";
+import { intakePath, intakeUrl } from "@/lib/intake/link";
 
 const MONDAY_API_URL = "https://api.monday.com/v2";
 const SLUG = "nauticalnetwork";
@@ -26,6 +27,8 @@ export type OnboardingItem = {
   manual?: boolean;
   /** Sub-parts shown as small checks under the label (lifecycle meetings). */
   parts?: { label: string; done: boolean }[];
+  /** An absolute URL the team can copy to send the client (intake link). */
+  copyUrl?: string;
 };
 
 export type OnboardingChecklist = { items: OnboardingItem[]; done: number; total: number; social: boolean };
@@ -102,6 +105,21 @@ export async function loadOnboardingChecklist(opts: {
   const kit = brandKitStatus(b, opts.logos as BrandLogo[]);
   const kitDone = kit.done === kit.total;
 
+  // Brand intake form — "sent / filled out / completed." Done when the client's
+  // own intake content is on the record (they filled the form, before or after
+  // signing) or the team hand-ticked it. A Won-build record that never went
+  // through intake reads as not done, with a link to send the form.
+  const bx = b as unknown as Record<string, unknown>;
+  const intakeText = (f: string) => String(bx[f] ?? "").trim().length > 0;
+  const intakeFilled =
+    intakeText("submitter_email") ||
+    intakeText("overview_client_raw") ||
+    intakeText("look_and_feel") ||
+    intakeText("what_to_avoid") ||
+    intakeText("inspiration_references") ||
+    intakeText("audience_type") ||
+    manual("intake");
+
   const items: OnboardingItem[] = [
     {
       key: "am",
@@ -124,6 +142,17 @@ export async function loadOnboardingChecklist(opts: {
       href: opts.clientBoardId ? `https://${SLUG}.monday.com/boards/${opts.clientBoardId}` : undefined,
       hrefLabel: "Open board",
       hint: opts.clientBoardId ? undefined : "Made when the deal is Won",
+    },
+    {
+      key: "intake",
+      label: "Brand intake form",
+      done: intakeFilled,
+      href: intakeFilled ? brandPage : intakePath(b.id),
+      hrefLabel: intakeFilled ? "View" : "Open form",
+      copyUrl: intakeFilled ? undefined : intakeUrl(b.id),
+      hint: intakeFilled
+        ? undefined
+        : "Copy this client's intake link and send it to them — the logos and details they fill in land on this record (no duplicate), whether you send it before or after they sign.",
     },
     {
       key: "branding",
@@ -171,9 +200,11 @@ export async function loadOnboardingChecklist(opts: {
       hint: "From the brand profile, once it is approved",
     },
     ...(social ? [metaItem(opts.connections, opts.socialdeskUrl)] : []),
-    ...meetingItems(b, opts.lifecycle),
+    // Kickoff + the recurring lifecycle meetings (monthly sync, QBR, annual
+    // audit) only apply to retainer clients. One-off / non-retainer projects
+    // don't get a standing meeting cadence (Billy, 2026-11-30).
+    ...(b.engagement_type === "retainer" ? meetingItems(b, opts.lifecycle) : []),
   ];
-  void manual; // hand-ticked items read through this when there are any
   // Video assets: the link only helps while it is still to do.
   for (const it of items) if (it.key === "video_assets" && it.done) it.href = undefined;
 

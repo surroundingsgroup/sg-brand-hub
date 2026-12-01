@@ -4,7 +4,9 @@ import { isEmailAllowed } from "@/lib/auth/domain";
 import { TopNav } from "@/components/shell/top-nav";
 import { ProfileNudge } from "@/components/shell/profile-nudge";
 import { MobileTabBar } from "@/components/shell/mobile-shell";
+import { LeftRail } from "@/components/shell/left-rail";
 import { getViewer } from "@/lib/access";
+import { shellMode } from "@/lib/shell/mode";
 
 export default async function InternalLayout({ children }: { children: React.ReactNode }) {
   const supabase = createSupabaseServerClient();
@@ -34,12 +36,20 @@ export default async function InternalLayout({ children }: { children: React.Rea
   // Account health (and what sits under it) only shows for admins.
   const admin = viewer.everyone;
 
+  // Which shell this browser is set to. "rail" swaps the desktop top-nav for
+  // the charcoal left icon rail; phones keep the bottom tab bar either way.
+  const mode = shellMode();
+
   return (
     <div className="min-h-screen bg-canvas">
-      <TopNav email={email ?? ""} admin={admin} />
+      {mode === "rail" ? <LeftRail email={email ?? ""} admin={admin} /> : null}
+      <TopNav email={email ?? ""} admin={admin} mode={mode} />
       <ProfileNudge email={email} needs={needs} />
-      {/* On phones, leave room for the fixed bottom tab bar (+ home indicator). */}
-      <main className="pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
+      {/* On phones, leave room for the fixed bottom tab bar (+ home indicator).
+          On desktop in rail mode, clear the fixed left rail. */}
+      <main className={mode === "rail" ? "overflow-x-clip pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-[72px]" : "overflow-x-clip pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0"}>
+        {children}
+      </main>
       <MobileTabBar email={email ?? ""} admin={admin} />
     </div>
   );

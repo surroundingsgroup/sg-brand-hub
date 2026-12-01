@@ -23,6 +23,16 @@ const DEAL_COMPANY = "text_mm969c83";
 const DEAL_BD = "person";
 const DEAL_CREATED_BY = "multiple_person_mm911kap";
 const DEAL_NEEDS_PHONE = "boolean_mm98jm1w"; // ticked when the contact has no phone on file
+const DEAL_TYPE = "dropdown_mm96v0nb"; // the seven universal company types
+const DEAL_PROPERTY = "text_mm97cf0x"; // specific property/project (Company = the management firm)
+const DEAL_SERVICE = "dropdown_mm3y4f8n"; // what is being sold (multi)
+const DEAL_DEALTYPE = "color_mkv5rf69"; // One Time / Recurring / Mix / Renewal
+const DEAL_VALUE = "numeric_mkv5d5ew"; // deal value in dollars
+const DEAL_CLOSE = "date4"; // expected close date
+const DEAL_LOCATION = "text_mm9ezp2b"; // where the project/shoot takes place (city/address)
+const DEAL_RANK = "color_mm3a5n1x"; // triage tier
+const DEAL_PROB = "numeric_mkv5gspy"; // close probability (%)
+const DEAL_IDENTIFIER = "multiple_person_mkv5drtd"; // who sourced/identified the deal
 // Contacts board columns
 const C_COMPANY = "text_mkv57sgh";
 const C_EMAIL = "email_mkv5w7sz";
@@ -46,6 +56,7 @@ const P_BD = "person";
 const P_IDENTIFIER = "multiple_person_mm5ejpb2"; // doubles as "who added it"
 const P_LASTTOUCH = "date4";
 const P_TITLE = "text_mm97np35";
+const P_TYPE = "dropdown_mm96qprr"; // the seven universal company types
 
 export { DEAL_BRANDS, DEAL_SOURCES, DEAL_VERTICALS } from "./deal-options";
 
@@ -94,9 +105,7 @@ async function findContactByEmail(email: string): Promise<{ id: string; hasPhone
 // address is never sent to Monday.
 let people: { at: number; list: { id: string; name: string; email: string }[] } | null = null;
 
-export async function findMondayPerson(email: string): Promise<{ id: string; name: string } | null> {
-  const want = email.trim().toLowerCase();
-  if (!want.includes("@")) return null;
+async function loadPeople(): Promise<{ id: string; name: string; email: string }[]> {
   if (!people || Date.now() - people.at > 5 * 60 * 1000) {
     const data = await gql<{ users: { id: string; name: string; email: string | null; enabled: boolean }[] }>(
       `query { users(limit: 500, kind: non_guests){ id name email enabled } }`,
@@ -107,11 +116,24 @@ export async function findMondayPerson(email: string): Promise<{ id: string; nam
       list: (data.users ?? []).filter((u) => u.enabled && u.email).map((u) => ({ id: String(u.id), name: u.name, email: (u.email as string).trim().toLowerCase() })),
     };
   }
-  const exact = people.list.find((u) => u.email === want);
+  return people.list;
+}
+
+export async function findMondayPerson(email: string): Promise<{ id: string; name: string } | null> {
+  const want = email.trim().toLowerCase();
+  if (!want.includes("@")) return null;
+  const list = await loadPeople();
+  const exact = list.find((u) => u.email === want);
   if (exact) return { id: exact.id, name: exact.name };
   const local = want.split("@")[0];
-  const sameName = people.list.filter((u) => u.email.split("@")[0] === local);
+  const sameName = list.filter((u) => u.email.split("@")[0] === local);
   return sameName.length === 1 ? { id: sameName[0].id, name: sameName[0].name } : null;
+}
+
+/** The team roster (non-guest Monday users), name-sorted, for the BD/AM and Deal Identifier pickers. */
+export async function listMondayPeople(): Promise<{ id: string; name: string }[]> {
+  const list = await loadPeople();
+  return list.map((u) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // The note, as the item's first update. A failure here never loses the item.
@@ -130,6 +152,8 @@ export type NewProspect = {
   email?: string;
   phone?: string;
   source?: string | null;
+  companyType?: string | null; // one of the seven universal types
+  status?: string | null; // prospect pipeline status; defaults to New Prospect
   what?: string; // what it could be for, kept as the prospect's deal name
   note?: string;
   ownerMondayId: string | null;
@@ -140,7 +164,7 @@ export async function addProspect(p: NewProspect): Promise<{ prospectId: string;
   const cols: Record<string, unknown> = {
     [P_COMPANY]: p.company,
     [P_VERTICAL]: { label: p.vertical },
-    [P_STATUS]: { label: "New Prospect" },
+    [P_STATUS]: { label: p.status || "New Prospect" },
     [P_LASTTOUCH]: { date: today() },
   };
   if (p.name?.trim()) cols[P_FULLNAME] = p.name.trim().slice(0, 160);
@@ -149,14 +173,17 @@ export async function addProspect(p: NewProspect): Promise<{ prospectId: string;
   const phone = phoneValue(p.phone ?? "");
   if (phone) cols[P_PHONE] = phone;
   if (p.source) cols[P_SOURCE] = { label: p.source };
+  if (p.companyType) cols[P_TYPE] = { labels: [p.companyType] };
   if (p.what?.trim()) cols[P_DEALNAME] = `${p.company} | ${p.what.trim()}`.slice(0, 255);
   if (p.ownerMondayId && /^\d+$/.test(p.ownerMondayId)) {
     const me = { personsAndTeams: [{ id: Number(p.ownerMondayId), kind: "person" }] };
     cols[P_BD] = me;
     cols[P_IDENTIFIER] = me;
   }
+  // Company type may be a canonical label the board doesn't carry yet; it is
+  // validated against the fixed list in the API, so creating it is safe.
   const made = await gql<{ create_item: { id: string } }>(
-    `mutation($b:ID!,$g:String!,$n:String!,$c:JSON!){ create_item(board_id:$b, group_id:$g, item_name:$n, column_values:$c, create_labels_if_missing:false){ id } }`,
+    `mutation($b:ID!,$g:String!,$n:String!,$c:JSON!){ create_item(board_id:$b, group_id:$g, item_name:$n, column_values:$c, create_labels_if_missing:true){ id } }`,
     { b: String(PROSPECTS_BOARD), g: PROSPECT_INTAKE_GROUP, n: p.company.slice(0, 255), c: JSON.stringify(cols) }
   );
   const prospectId = String(made.create_item.id);
@@ -172,7 +199,20 @@ export type NewDeal = {
   vertical: string;
   contact: { name: string; email: string; phone: string; title?: string };
   note?: string; // posted on the deal as its first update
-  ownerMondayId: string | null; // the team member adding it: BD/AM and Created By
+  ownerMondayId: string | null; // who is adding it: Created By, and the default BD/AM
+  // Dashboard-shaping fields (all optional). Validated against fixed lists in the API.
+  stage?: string | null; // defaults to Discovery Set
+  value?: number | null; // dollars
+  dealType?: string | null; // One Time / Recurring / Mix / Renewal
+  services?: string[]; // what is being sold
+  companyType?: string | null; // one of the seven universal types
+  property?: string | null; // specific property/project when Company is the parent firm
+  location?: string | null; // where the project/shoot takes place
+  rank?: string | null; // triage tier
+  probability?: number | null; // close probability %
+  closeDate?: string | null; // YYYY-MM-DD
+  bdMondayId?: string | null; // BD/AM override; falls back to ownerMondayId
+  identifierMondayIds?: string[]; // Deal Identifier people
 };
 
 export type NewDealResult = { dealId: string; dealUrl: string; contactId: string; contactWasOnFile: boolean; needsPhone: boolean };
@@ -215,20 +255,37 @@ export async function addDeal(d: NewDeal): Promise<NewDealResult> {
   const cols: Record<string, unknown> = {
     [DEAL_BRAND]: { label: d.brand },
     [DEAL_SOURCE]: { label: d.source },
-    [DEAL_STAGE]: { label: "Discovery Set" },
+    [DEAL_STAGE]: { label: d.stage || "Discovery Set" },
     [DEAL_CREATED_DATE]: { date: today() },
     [DEAL_PRIMARY_CONTACT]: { item_ids: [parseInt(contactId, 10)] },
     [DEAL_VERTICAL]: { label: d.vertical },
     [DEAL_COMPANY]: d.company,
   };
   if (needsPhone) cols[DEAL_NEEDS_PHONE] = { checked: "true" };
+  if (d.companyType) cols[DEAL_TYPE] = { labels: [d.companyType] };
+  if (d.property?.trim()) cols[DEAL_PROPERTY] = d.property.trim().slice(0, 160);
+  if (d.services?.length) cols[DEAL_SERVICE] = { labels: d.services };
+  if (d.dealType) cols[DEAL_DEALTYPE] = { label: d.dealType };
+  if (typeof d.value === "number" && isFinite(d.value) && d.value > 0) cols[DEAL_VALUE] = String(Math.round(d.value));
+  if (d.location?.trim()) cols[DEAL_LOCATION] = d.location.trim().slice(0, 255);
+  if (d.rank) cols[DEAL_RANK] = { label: d.rank };
+  if (typeof d.probability === "number" && isFinite(d.probability)) cols[DEAL_PROB] = String(Math.max(0, Math.min(100, Math.round(d.probability))));
+  if (d.closeDate && /^\d{4}-\d{2}-\d{2}$/.test(d.closeDate)) cols[DEAL_CLOSE] = { date: d.closeDate };
+  // Created By is always the person adding it; BD/AM defaults to them but can be reassigned.
   if (d.ownerMondayId && /^\d+$/.test(d.ownerMondayId)) {
-    const me = { personsAndTeams: [{ id: Number(d.ownerMondayId), kind: "person" }] };
-    cols[DEAL_BD] = me;
-    cols[DEAL_CREATED_BY] = me;
+    cols[DEAL_CREATED_BY] = { personsAndTeams: [{ id: Number(d.ownerMondayId), kind: "person" }] };
   }
+  const bdId = d.bdMondayId && /^\d+$/.test(d.bdMondayId) ? d.bdMondayId : d.ownerMondayId;
+  if (bdId && /^\d+$/.test(bdId)) {
+    cols[DEAL_BD] = { personsAndTeams: [{ id: Number(bdId), kind: "person" }] };
+  }
+  const idPeople = (d.identifierMondayIds ?? []).filter((x) => /^\d+$/.test(x)).map((x) => ({ id: Number(x), kind: "person" }));
+  if (idPeople.length) cols[DEAL_IDENTIFIER] = { personsAndTeams: idPeople };
+  // Labels are all validated against fixed lists in the API, so creating a
+  // missing one can only ever add a canonical label (e.g. a company type the
+  // board doesn't carry yet) — never a stray value.
   const deal = await gql<{ create_item: { id: string } }>(
-    `mutation($b:ID!,$g:String!,$n:String!,$c:JSON!){ create_item(board_id:$b, group_id:$g, item_name:$n, column_values:$c, create_labels_if_missing:false){ id } }`,
+    `mutation($b:ID!,$g:String!,$n:String!,$c:JSON!){ create_item(board_id:$b, group_id:$g, item_name:$n, column_values:$c, create_labels_if_missing:true){ id } }`,
     { b: String(DEALS_BOARD), g: DEAL_INTAKE_GROUP, n: d.name.slice(0, 255), c: JSON.stringify(cols) }
   );
   const dealId = String(deal.create_item.id);

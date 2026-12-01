@@ -1,7 +1,7 @@
 // A single row in the team directory. Pulled into its own file so the
 // interactive search layer can reuse it.
 
-import { Mail, Phone } from "lucide-react";
+import { Mail, Phone, MessageSquare } from "lucide-react";
 import type { TeamProfile } from "@/lib/team/profile";
 
 export type DirectoryRow = {
@@ -104,6 +104,49 @@ export function PersonRow({
             ))}
           </div>
         ) : null}
+      </div>
+
+      {/* Quick access: call · email · Google Chat. The call icon stays even with
+          no number on file yet (shown as a placeholder). */}
+      <div className="flex flex-none items-center gap-1.5">
+        {p?.phone ? (
+          <a
+            href={`tel:${p.phone.replace(/[^+\d]/g, "")}`}
+            title={`Call ${display}`}
+            aria-label={`Call ${display}`}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-panel text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+          >
+            <Phone className="h-[15px] w-[15px]" />
+          </a>
+        ) : (
+          <span
+            title="No number on file yet"
+            aria-label="No phone number on file yet"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground/40"
+          >
+            <Phone className="h-[15px] w-[15px]" />
+          </span>
+        )}
+        <a
+          href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(r.email)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Email ${display}`}
+          aria-label={`Email ${display}`}
+          className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-panel text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+        >
+          <Mail className="h-[15px] w-[15px]" />
+        </a>
+        <a
+          href="https://mail.google.com/chat/"
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Message ${display} on Google Chat`}
+          aria-label={`Message ${display} on Google Chat`}
+          className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-panel text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+        >
+          <MessageSquare className="h-[15px] w-[15px]" />
+        </a>
       </div>
     </li>
   );

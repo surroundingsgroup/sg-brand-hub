@@ -18,14 +18,17 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
-  FileText,
   FolderOpen,
   ChevronLeft,
 } from "lucide-react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { Tile, TileEmpty } from "@/components/client-profile/tile";
+import { MergeDuplicateBanner } from "@/components/brand/merge-duplicate-banner";
+import { findDuplicateBrands } from "@/lib/brands/duplicates";
+import { Tile } from "@/components/client-profile/tile";
 import { ProjectsTile } from "@/components/client-profile/projects-tile";
 import { SocialDeskTile } from "@/components/client-profile/socialdesk-tile";
+import { MonthlyCadence } from "@/components/client-profile/monthly-cadence";
+import { cadenceStatus } from "@/lib/todos/client-todos";
 import { ScopeTile } from "@/components/client-profile/scope-tile";
 import { SectionNav } from "@/components/client-profile/section-nav";
 import { fetchAccountManagers } from "@/lib/monday/teams";
@@ -45,8 +48,8 @@ import { IndustryUpdateTile } from "@/components/client-profile/industry-update-
 import { ClientHero } from "@/components/client-profile/client-hero";
 import { fetchClientBoardData, fetchAllocationSetup } from "@/lib/monday/client-board";
 import { RequestVideoAssetsButton } from "@/components/brand/request-video-assets-button";
-import { fetchBoardRecordsFrom, fetchProjectsForClient } from "@/lib/monday/projects";
-import { fetchProjectStatusLabels } from "@/lib/monday/projects-mutate";
+import { fetchBoardRecordsFrom, fetchProjectsForClient, fetchProjectClientLabels, matchProjectClientName } from "@/lib/monday/projects";
+import { MatchCheck, type MatchIssue } from "@/components/client-profile/match-check";
 import { fetchContentPulse } from "@/lib/socialdesk/fetch";
 import { fetchBriefsForClient } from "@/lib/briefs/fetch";
 import { fetchClientMeetings } from "@/lib/meetings/calendar";
@@ -110,6 +113,9 @@ export default async function ClientProfilePage({
   const boardAllocationsPromise = fetchBoardAllocations();
   // Invoices for this client, from the Monday Invoicing board.
   const invoicesPromise = fetchInvoices();
+  // The client names the All Projects board actually knows (cached) — used to
+  // tell a real empty Projects tile from a client whose name doesn't line up.
+  const projectLabelsPromise = fetchProjectClientLabels().catch(() => [] as string[]);
   const viewerPromise = getViewer(supabase);
   const [{ data: brand }, { data: logos }] = await Promise.all([
     supabase.from("brands").select("*").eq("id", params.id).single(),
@@ -122,6 +128,16 @@ export default async function ClientProfilePage({
   if (!brand) notFound();
   const b = brand as Brand;
   const logoCount = (logos ?? []).length;
+
+  // A still-in-review intake that looks like a client we already have (e.g. the
+  // client filled the public intake AFTER the deal closed and the Won build had
+  // already made the real record) gets a one-click merge, so it never lingers
+  // as a duplicate. Only the intake-like record offers this, never the
+  // approved working record (which would merge the wrong way).
+  const duplicates =
+    b.status === "submitted" || b.status === "draft" || b.status === "in_review"
+      ? await findDuplicateBrands(supabase, { id: b.id, business_name: b.business_name })
+      : [];
 
   // AM options for the hero's inline picker — the Monday "Account Managers"
   // team (cached). Never let a Monday hiccup break the client page.
@@ -137,7 +153,7 @@ export default async function ClientProfilePage({
   // Lifecycle meetings for the onboarding checklist (calendar, ~a year ahead);
   // started now so it runs alongside everything else.
   const lifecyclePromise = fetchClientLifecycle(b.business_name);
-  const [projectsData, pulseData, briefsData, statusLabels, clientBoardData, recordsFrom, calendarMeetings] = await Promise.all([
+  const [projectsData, pulseData, briefsData, clientBoardData, recordsFrom, calendarMeetings] = await Promise.all([
     fetchProjectsForClient(b.business_name, { withSubitems: true }),
     // SocialDesk may know this client by another name (kept on the scope).
     // With a contract on file, also ask for the posts approved each month
@@ -146,7 +162,6 @@ export default async function ClientProfilePage({
       since: typedScope?.start_date ? effectiveScope(typedScope).start_date : null,
     }),
     fetchBriefsForClient(b.business_name),
-    fetchProjectStatusLabels(),
     fetchClientBoardData(b.business_name, (b as unknown as { monday_board_id?: string | number | null }).monday_board_id),
     // How far back the All Projects board goes (earlier contract periods are not judged).
     fetchBoardRecordsFrom(),
@@ -292,6 +307,43 @@ export default async function ClientProfilePage({
     name: x.business_name as string,
   }));
 
+  // Name-match check: these tiles read from a Monday board matched to the
+  // client by name. When that match fails, the tile goes empty or wrong with
+  // no sign — so surface it instead of leaving a silent blank.
+  const matchIssues: MatchIssue[] = [];
+  const projectLabels = await projectLabelsPromise;
+  const projMatch = matchProjectClientName(b.business_name, projectLabels);
+  if (projectsData.ok && projectsData.projects.length === 0) {
+    if (projMatch.kind === "drifted" && projMatch.boardLabel) {
+      matchIssues.push({
+        system: "Monday All Projects",
+        detail: `This client is on the board as “${projMatch.boardLabel}”, not “${b.business_name}”, so their projects don’t show here. Rename one to match.`,
+      });
+    } else if (projMatch.kind === "missing") {
+      matchIssues.push({
+        system: "Monday All Projects",
+        detail: `No client named “${b.business_name}” on the board. If they have projects, they’re filed under a different name.`,
+      });
+    }
+  }
+  // Social-media retainer: show the standing monthly cadence (calendar + report
+  // non-negotiables) with its done/owed status for the current cycle.
+  const smmRetainer =
+    b.engagement_type === "retainer" &&
+    (pulseData.found ||
+      (Array.isArray((scope as unknown as { services?: unknown })?.services) && ((scope as unknown as { services: string[] }).services).includes("social_media")));
+  const cadence = smmRetainer ? await cadenceStatus(b.id, easternToday()).catch(() => null) : null;
+
+  // A client board is linked on the record but the resolver rejected it (it
+  // doesn't look like this client's) — so the board-backed tiles stay empty.
+  const linkedBoardId = (b as unknown as { monday_board_id?: string | number | null }).monday_board_id;
+  if (clientBoardData.ok && !clientBoardData.found && linkedBoardId) {
+    matchIssues.push({
+      system: "Monday client board",
+      detail: `A client board is linked on this record but doesn’t look like ${b.business_name}’s, so meeting-cadence and allocation-setup tiles stay empty.`,
+    });
+  }
+
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-4 md:px-6 md:py-10">
       {/* Breadcrumb back (desktop — phones have Back in the top bar) */}
@@ -302,6 +354,10 @@ export default async function ClientProfilePage({
         <ChevronLeft className="h-3 w-3" />
         All clients
       </Link>
+
+      {/* Post-sale duplicate: this intake matches a client we already have —
+          one click folds it in so we work off a single record. */}
+      <MergeDuplicateBanner intakeId={b.id} candidates={duplicates} />
 
       {/* Hero — client name, ops chips, inline contact strip, actions.
           Compact and editorial, not a brand gallery. */}
@@ -326,9 +382,11 @@ export default async function ClientProfilePage({
         }
       />
 
-      {/* Tile grid — narrative for a monthly sync. Even 2-column
-          rhythm, Internal Notes wide at the bottom so there's room
-          to actually write. */}
+      {/* Name-match check — only shows when a board-backed tile couldn't be
+          lined up with this client, so an empty tile is never a mystery. */}
+      <MatchCheck issues={matchIssues} />
+
+      {/* Tile grid — narrative for a monthly sync. Even 2-column rhythm. */}
       <SectionNav />
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5">
         {/* Onboarding — is everything set up for this client? (full width) */}
@@ -341,10 +399,14 @@ export default async function ClientProfilePage({
 
         {/* Row 2 — work in motion: each Monday project with its brief and
             deliverables in one row (full width) */}
-        <ProjectsTile data={projectsData} brandId={b.id} brandName={b.business_name} statusLabels={statusLabels} briefs={briefsData} />
+        <ProjectsTile data={projectsData} brandId={b.id} brandName={b.business_name} briefs={briefsData} />
 
         {/* Row 3 — social: this month and next (full width) */}
         <SocialDeskTile pulse={pulseData} contractChannels={scope?.channels} />
+
+        {/* Standing monthly cadence — the three social-retainer non-negotiables,
+            as a countdown with done/owed status, shown only for social-media retainers. */}
+        {smmRetainer ? <MonthlyCadence today={easternToday()} status={cadence ?? undefined} /> : null}
 
         {/* Row 4 — contract health (full width) */}
         <ScopeTile
@@ -458,21 +520,6 @@ export default async function ClientProfilePage({
           </div>
         </Tile>
 
-        {/* Scratchpad: half width, beside Files & Documents (the industry notes above take the full row) */}
-        <Tile
-          label="Internal notes"
-          icon={<FileText className="h-3.5 w-3.5" />}
-        >
-          {b.internal_notes ? (
-            <p className="whitespace-pre-wrap text-sm text-foreground">
-              {b.internal_notes}
-            </p>
-          ) : (
-            <TileEmpty>
-              Scratchpad for the AM — history, call notes, context.
-            </TileEmpty>
-          )}
-        </Tile>
         {/* Older clients: the onboarding checklist, folded, to check anytime. */}
         {!newClient ? <OnboardingTile brandId={b.id} checklist={onboarding} collapsed /> : null}
       </div>

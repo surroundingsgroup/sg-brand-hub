@@ -8,8 +8,8 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isEmailAllowed } from "@/lib/auth/domain";
-import { addDeal, addProspect, findMondayPerson } from "@/lib/monday/deal-intake";
-import { DEAL_BRANDS, DEAL_SOURCES, DEAL_VERTICALS } from "@/lib/monday/deal-options";
+import { addDeal, addProspect, findMondayPerson, listMondayPeople } from "@/lib/monday/deal-intake";
+import { DEAL_BRANDS, DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -17,6 +17,22 @@ export const maxDuration = 30;
 const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 const pick = <T extends readonly string[]>(v: unknown, list: T): T[number] | null => (list as readonly string[]).includes(v as string) ? (v as T[number]) : null;
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+
+// The team roster + who the signed-in person is on Monday, for the BD/AM and
+// Deal Identifier pickers (the form defaults BD/AM to "me").
+export async function GET() {
+  const supabase = createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user || !isEmailAllowed(user.email)) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  try {
+    const [people, me] = await Promise.all([listMondayPeople().catch(() => []), findMondayPerson(user.email ?? "").catch(() => null)]);
+    return NextResponse.json({ ok: true, people, me });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 502 });
+  }
+}
 
 export async function POST(request: Request) {
   const supabase = createSupabaseServerClient();
@@ -29,6 +45,8 @@ export async function POST(request: Request) {
   const mode = body?.mode === "prospect" ? "prospect" : "deal";
   const company = clean(body?.company, 160);
   const what = clean(body?.what, 120);
+  const dealName = clean(body?.dealName, 255);
+  const status = pick(body?.status, PROSPECT_STATUSES);
   const contactName = clean(body?.contactName, 120);
   const title = clean(body?.title, 120);
   const email = clean(body?.email, 160).toLowerCase();
@@ -36,6 +54,25 @@ export async function POST(request: Request) {
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 5000) : "";
   const source = pick(body?.source, DEAL_SOURCES);
   const vertical = pick(body?.vertical, DEAL_VERTICALS);
+  // Deal-only detail fields (all optional). Each is validated against a fixed list.
+  const stage = pick(body?.stage, DEAL_STAGES);
+  const dealType = pick(body?.dealType, DEAL_TYPES);
+  const companyType = pick(body?.companyType, DEAL_COMPANY_TYPES);
+  const rank = pick(body?.rank, DEAL_RANKS);
+  const property = clean(body?.property, 160);
+  const location = clean(body?.location, 255);
+  const closeDate = typeof body?.closeDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.closeDate) ? body.closeDate : null;
+  const rawValue = typeof body?.value === "number" ? body.value : typeof body?.value === "string" ? Number(body.value.replace(/[^0-9.]/g, "")) : NaN;
+  const value = isFinite(rawValue) && rawValue > 0 ? rawValue : null;
+  const rawProb = typeof body?.probability === "number" ? body.probability : typeof body?.probability === "string" && body.probability.trim() ? Number(body.probability.replace(/[^0-9.]/g, "")) : NaN;
+  const probability = isFinite(rawProb) ? rawProb : null;
+  const services = Array.isArray(body?.services)
+    ? (body.services as unknown[]).filter((s): s is string => typeof s === "string" && (DEAL_SERVICES as readonly string[]).includes(s))
+    : [];
+  const bdMondayId = typeof body?.bdMondayId === "string" && /^\d+$/.test(body.bdMondayId) ? body.bdMondayId : null;
+  const identifierMondayIds = Array.isArray(body?.identifierMondayIds)
+    ? (body.identifierMondayIds as unknown[]).filter((x): x is string => typeof x === "string" && /^\d+$/.test(x)).slice(0, 10)
+    : [];
 
   if (!company) return NextResponse.json({ error: "Add the company." }, { status: 400 });
   if (!vertical) return NextResponse.json({ error: "Pick the vertical." }, { status: 400 });
@@ -51,11 +88,11 @@ export async function POST(request: Request) {
 
   try {
     if (mode === "prospect") {
-      const result = await addProspect({ company, vertical, name: contactName, title, email, phone, source, what, note, ownerMondayId: owner?.id ?? null });
+      const result = await addProspect({ company, vertical, name: contactName, title, email, phone, source, companyType, status, what, note, ownerMondayId: owner?.id ?? null });
       return NextResponse.json({ ok: true, mode, url: result.prospectUrl, ownerName: owner?.name ?? null });
     }
     const result = await addDeal({
-      name: what ? `${company} | ${what}` : company,
+      name: dealName || (what ? `${company} | ${what}` : company),
       company,
       brand: DEAL_BRANDS[0], // one brand for every deal, as on the website form
       source: source as string,
@@ -63,6 +100,18 @@ export async function POST(request: Request) {
       contact: { name: contactName, email, phone, title },
       note,
       ownerMondayId: owner?.id ?? null,
+      stage,
+      value,
+      dealType,
+      services,
+      companyType,
+      property,
+      location,
+      rank,
+      probability,
+      closeDate,
+      bdMondayId,
+      identifierMondayIds,
     });
     return NextResponse.json({
       ok: true,

@@ -21,24 +21,31 @@ const MAX_FILE = 50 * 1024 * 1024; // the same caps the server applies
 const MAX_FILES = 5;
 
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+// Chat times render in the team's timezone (Eastern) on both the server and the
+// client, so SSR and hydration produce identical text. The server runs on UTC;
+// without a pinned zone a "today" message showed the UTC clock at SSR and the ET
+// clock after hydration — a text mismatch (React #425) on every load.
+const TZ = "America/New_York";
+const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ });
+// Eastern calendar day (YYYY-MM-DD) — the same string whether read on the UTC
+// server or the ET client, so "same day" / Today / Yesterday agree at hydration.
+const etDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
+const etYear = (d: Date) => etDay(d).slice(0, 4);
+const sameDay = (a: Date, b: Date) => etDay(a) === etDay(b);
 
 function listTime(iso: string | null) {
   if (!iso) return "";
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "";
-  return sameDay(d, new Date()) ? clock(iso) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return sameDay(d, new Date()) ? clock(iso) : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: TZ });
 }
 
 function dayLabel(iso: string) {
   const d = new Date(iso);
   const now = new Date();
   if (sameDay(d, now)) return "Today";
-  const y = new Date(now);
-  y.setDate(now.getDate() - 1);
-  if (sameDay(d, y)) return "Yesterday";
-  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+  if (sameDay(d, new Date(Date.now() - 86_400_000))) return "Yesterday";
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: TZ, ...(etYear(d) !== etYear(now) ? { year: "numeric" } : {}) });
 }
 
 const initials = (name: string) =>

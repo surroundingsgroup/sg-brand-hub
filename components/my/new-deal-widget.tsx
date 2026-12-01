@@ -6,9 +6,9 @@
 // nobody has to open a board. A photo of a business card or any screenshot
 // with someone's details can fill the form in.
 
-import { useRef, useState } from "react";
-import { ArrowUpRight, Check, Loader2, Plus, ScanLine } from "lucide-react";
-import { DEAL_SOURCES, DEAL_VERTICALS } from "@/lib/monday/deal-options";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Check, Loader2, Plus, ScanLine, X } from "lucide-react";
+import { DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
 import { cn } from "@/lib/utils";
 
 type Mode = "deal" | "prospect";
@@ -22,7 +22,15 @@ const LABEL = "mb-1 block text-[10.5px] font-semibold uppercase tracking-[0.1em]
 // The board's own labels use a long dash; show them plainly, send them as they are.
 const plain = (label: string) => label.replace(/\s+[—–]\s+/g, ": ");
 
-const BLANK = { company: "", what: "", contactName: "", title: "", email: "", phone: "", source: "", vertical: "", note: "" };
+const BLANK = {
+  company: "", what: "", contactName: "", title: "", email: "", phone: "", source: "", vertical: "", companyType: "", note: "",
+  // prospect-only
+  status: "",
+  // deal-only detail fields
+  dealName: "", value: "", dealType: "", stage: "", property: "", location: "", rank: "", probability: "", closeDate: "",
+};
+
+type Person = { id: string; name: string };
 
 // Shrink a photo in the browser before it is sent: phone photos are far larger
 // than reading a card needs. Falls back to the file as it is.
@@ -49,6 +57,11 @@ async function toDataUrl(file: File): Promise<string> {
 export function NewDealWidget() {
   const [mode, setMode] = useState<Mode>("deal");
   const [f, setF] = useState(BLANK);
+  const [services, setServices] = useState<string[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [me, setMe] = useState<Person | null>(null);
+  const [bd, setBd] = useState("");
+  const [identifiers, setIdentifiers] = useState<string[]>([]);
   const [noteOpen, setNoteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -57,7 +70,27 @@ export function NewDealWidget() {
   const [done, setDone] = useState<Done | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // The team roster for the BD/AM + Deal Identifier pickers. BD/AM defaults to
+  // whoever is signed in; they can reassign it.
+  useEffect(() => {
+    let live = true;
+    fetch("/api/my/deal")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { people?: Person[]; me?: Person | null } | null) => {
+        if (!live || !j) return;
+        setPeople(j.people ?? []);
+        setMe(j.me ?? null);
+        if (j.me?.id) setBd((cur) => cur || j.me!.id);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const deal = mode === "deal";
+  // Suggested board name, shown as the Deal name placeholder (the API falls back to this).
+  const autoName = f.company.trim() && f.what.trim() ? `${f.company.trim()} | ${f.what.trim()}` : f.company.trim();
   const set = (k: keyof typeof BLANK) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((cur) => ({ ...cur, [k]: e.target.value }));
 
@@ -106,7 +139,11 @@ export function NewDealWidget() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/my/deal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, mode }) });
+      const res = await fetch("/api/my/deal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...f, services, bdMondayId: bd, identifierMondayIds: identifiers, mode }),
+      });
       const json = (await res.json().catch(() => null)) as
         | { ok?: boolean; error?: string; url?: string; contactWasOnFile?: boolean; needsPhone?: boolean; ownerName?: string | null }
         | null;
@@ -116,13 +153,18 @@ export function NewDealWidget() {
       }
       setDone({
         mode,
-        name: deal && f.what.trim() ? `${f.company.trim()} | ${f.what.trim()}` : f.company.trim(),
+        name: deal
+          ? f.dealName.trim() || (f.what.trim() ? `${f.company.trim()} | ${f.what.trim()}` : f.company.trim())
+          : f.company.trim(),
         url: json.url,
         contactWasOnFile: !!json.contactWasOnFile,
         needsPhone: !!json.needsPhone,
         ownerName: json.ownerName ?? null,
       });
       setF(BLANK);
+      setServices([]);
+      setIdentifiers([]);
+      setBd(me?.id ?? "");
       setNoteOpen(false);
       setScanNote(null);
     } catch {
@@ -304,6 +346,221 @@ export function NewDealWidget() {
           ))}
         </select>
       </label>
+
+      {!deal ? (
+        <>
+          <label className="block">
+            <span className={LABEL}>Company type</span>
+            <select className={FIELD} value={f.companyType} onChange={set("companyType")}>
+              <option value="">Not sure yet</option>
+              {DEAL_COMPANY_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className={LABEL}>Status</span>
+            <select className={FIELD} value={f.status} onChange={set("status")}>
+              <option value="">New Prospect</option>
+              {PROSPECT_STATUSES.filter((s) => s !== "New Prospect").map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : null}
+
+      {deal ? (
+        <>
+          <label className="block sm:col-span-2">
+            <span className={LABEL}>Deal name</span>
+            <input
+              className={FIELD}
+              value={f.dealName}
+              onChange={set("dealName")}
+              maxLength={255}
+              placeholder={autoName || "Company | what it's for"}
+              autoComplete="off"
+            />
+          </label>
+          <label className="block">
+            <span className={LABEL}>Value</span>
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-muted-foreground">$</span>
+              <input
+                className={`${FIELD} pl-6`}
+                inputMode="numeric"
+                value={f.value}
+                onChange={set("value")}
+                maxLength={12}
+                placeholder="Estimate is fine"
+                autoComplete="off"
+              />
+            </div>
+          </label>
+          <label className="block">
+            <span className={LABEL}>Deal type</span>
+            <select className={FIELD} value={f.dealType} onChange={set("dealType")}>
+              <option value="">Not sure yet</option>
+              {DEAL_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className={LABEL}>Stage</span>
+            <select className={FIELD} value={f.stage} onChange={set("stage")}>
+              <option value="">Discovery Set</option>
+              {DEAL_STAGES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className={LABEL}>Expected close</span>
+            <input className={FIELD} type="date" value={f.closeDate} onChange={set("closeDate")} />
+          </label>
+          <label className="block">
+            <span className={LABEL}>Company type</span>
+            <select className={FIELD} value={f.companyType} onChange={set("companyType")}>
+              <option value="">Not sure yet</option>
+              {DEAL_COMPANY_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className={LABEL}>Property / project</span>
+            <input
+              className={FIELD}
+              value={f.property}
+              onChange={set("property")}
+              maxLength={160}
+              placeholder="If the company owns several"
+              autoComplete="off"
+            />
+          </label>
+          <div className="block sm:col-span-2">
+            <span className={LABEL}>Service type</span>
+            <div className="flex flex-wrap gap-1.5">
+              {DEAL_SERVICES.map((s) => {
+                const on = services.includes(s);
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setServices((cur) => (on ? cur.filter((x) => x !== s) : [...cur, s]))}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                      on ? "border-foreground bg-foreground text-background" : "border-border bg-panel text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {s}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <label className="block">
+            <span className={LABEL}>Deal rank</span>
+            <select className={FIELD} value={f.rank} onChange={set("rank")}>
+              <option value="">Not ranked</option>
+              {DEAL_RANKS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className={LABEL}>Close probability</span>
+            <div className="relative">
+              <input
+                className={`${FIELD} pr-7`}
+                inputMode="numeric"
+                value={f.probability}
+                onChange={set("probability")}
+                maxLength={3}
+                placeholder="0–100"
+                autoComplete="off"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-muted-foreground">%</span>
+            </div>
+          </label>
+          <label className="block sm:col-span-2">
+            <span className={LABEL}>Project location</span>
+            <input
+              className={FIELD}
+              value={f.location}
+              onChange={set("location")}
+              maxLength={200}
+              placeholder="Where the shoot / project happens — city or address"
+              autoComplete="off"
+            />
+          </label>
+          <label className="block">
+            <span className={LABEL}>BD / AM</span>
+            <select className={FIELD} value={bd} onChange={(e) => setBd(e.target.value)}>
+              {!people.length ? <option value="">Loading…</option> : <option value="">Unassigned</option>}
+              {people.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {me && p.id === me.id ? " (you)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="block">
+            <span className={LABEL}>Deal identifier</span>
+            <select
+              className={FIELD}
+              value=""
+              onChange={(e) => {
+                const id = e.target.value;
+                if (id) setIdentifiers((cur) => (cur.includes(id) ? cur : [...cur, id]));
+              }}
+            >
+              <option value="">{people.length ? "Add someone…" : "Loading…"}</option>
+              {people
+                .filter((p) => !identifiers.includes(p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+            {identifiers.length ? (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {identifiers.map((id) => {
+                  const p = people.find((x) => x.id === id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setIdentifiers((cur) => cur.filter((x) => x !== id))}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-panel"
+                    >
+                      {p?.name ?? id}
+                      <X className="h-3 w-3 opacity-60" />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        </>
+      ) : null}
 
       {noteOpen ? (
         <label className="block sm:col-span-2">

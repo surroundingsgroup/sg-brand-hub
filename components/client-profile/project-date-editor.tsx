@@ -11,7 +11,7 @@ import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { changeProjectShootDateAction } from "@/app/(internal)/client/[id]/project-actions";
 
-function formatShoot(dateIso: string | null): string {
+export function formatShoot(dateIso: string | null): string {
   if (!dateIso) return "Set date";
   // A date with no time ("2026-10-16") is a calendar day. Read plainly it
   // means midnight UTC, which is the evening BEFORE in US time zones: the
@@ -24,6 +24,17 @@ function formatShoot(dateIso: string | null): string {
   if (!hasTime) return date;
   const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   return `${date} · ${time}`;
+}
+
+// Read-only shoot date for the Projects tile. Account managers don't change
+// the Monday shoot date from the Hub — that's the project coordinator's call.
+// They request a change by commenting on the project. This just shows the date.
+export function ShootDateText({ iso }: { iso: string | null }) {
+  return (
+    <span title="Shoot date is set by the project coordinator on Monday">
+      {iso ? formatShoot(iso) : "No date set"}
+    </span>
+  );
 }
 
 export function ProjectDateEditor({

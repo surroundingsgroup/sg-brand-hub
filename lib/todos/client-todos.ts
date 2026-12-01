@@ -86,10 +86,6 @@ const iso = (y: number, m0: number, d: number) => {
 };
 const daysIn = (y: number, m0: number) => new Date(Date.UTC(y, m0 + 1, 0)).getUTCDate();
 const dayOf = (y: number, m0: number, d: number) => iso(y, m0, Math.min(Math.max(1, d), daysIn(y, m0)));
-function firstMonday(y: number, m0: number): string {
-  const dow = new Date(Date.UTC(y, m0, 1)).getUTCDay(); // 0 = Sunday
-  return iso(y, m0, 1 + ((8 - dow) % 7));
-}
 const monthName = (y: number, m0: number) => new Date(Date.UTC(y, m0, 15)).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
 const ym = (y: number, m0: number) => {
   const d = new Date(Date.UTC(y, m0, 15));
@@ -109,30 +105,75 @@ export function parseSchedule(raw: unknown): TodoSchedule | null {
   };
 }
 
-/** The recurring to-dos due in the next `lead` days for this schedule. */
-export function upcomingRecurring(s: TodoSchedule, today: string, client: string, contactFirst: string | null, lead = 30) {
+// ── Monthly cadence: the social-retainer non-negotiables ─────────────────────
+// Three standing deliverables each month, each owned by a role:
+//   cal_am     SMM builds next month's content calendar, sends it to the AM  (20th)
+//   cal_client AM reviews and sends that calendar to the client              (24th)
+//   report     SMM produces last month's report; AM presents it on the sync  (2nd)
+// Days are the standard defaults; they can vary per client later.
+export type CadenceRole = "smm" | "am";
+export type CadenceKey = "cal_am" | "cal_client" | "report";
+export const CADENCE_STEPS: { key: CadenceKey; dom: number; role: CadenceRole; target: "next" | "prev" }[] = [
+  { key: "cal_am", dom: 20, role: "smm", target: "next" },
+  { key: "cal_client", dom: 24, role: "am", target: "next" },
+  { key: "report", dom: 2, role: "smm", target: "prev" },
+];
+
+type CadenceDue = { key: CadenceKey; ref: string; role: CadenceRole; due_date: string; text: string };
+
+function stepText(key: CadenceKey, client: string, forMonth: string, who: string, am: string): string {
+  if (key === "cal_am") return `${prefixFor(client)}Build the ${forMonth} content calendar and send it to ${am} for review`;
+  if (key === "cal_client") return `${prefixFor(client)}Review and send the ${forMonth} content calendar to ${who}`;
+  return `${prefixFor(client)}Send the ${forMonth} report (present it on the monthly sync)`;
+}
+
+/** The cadence deliverables whose due date falls in the next `lead` days. */
+export function cadenceDue(today: string, client: string, contactFirst: string | null, amName: string | null, lead = 35): CadenceDue[] {
   const [ty, tm] = today.split("-").map(Number);
-  const out: { ref: string; text: string; due_date: string }[] = [];
   const who = contactFirst || "the client";
-  for (const k of [0, 1]) {
-    const y = ty;
-    const m0 = tm - 1 + k;
-    if (s.calendar_day) {
-      const due = dayOf(y, m0, s.calendar_day);
+  const am = amName || "the AM";
+  const out: CadenceDue[] = [];
+  for (const s of CADENCE_STEPS) {
+    for (const k of [0, 1]) {
+      const y = ty;
+      const m0 = tm - 1 + k;
+      const due = dayOf(y, m0, s.dom);
       const gap = daysBetween(today, due);
-      if (gap >= 0 && gap <= lead) {
-        out.push({ ref: `calendar:${ym(y, m0 + 1)}`, due_date: due, text: `${prefixFor(client)}Send the ${monthName(y, m0 + 1)} content calendar to ${who} for review` });
-      }
-    }
-    if (s.report) {
-      const yy = new Date(Date.UTC(y, m0, 15));
-      const due = s.report === "first_monday" ? firstMonday(yy.getUTCFullYear(), yy.getUTCMonth()) : dayOf(y, m0, s.report);
-      const gap = daysBetween(today, due);
-      if (gap >= 0 && gap <= lead) {
-        out.push({ ref: `report:${ym(y, m0 - 1)}`, due_date: due, text: `${prefixFor(client)}Send the ${monthName(y, m0 - 1)} report to ${who}` });
-      }
+      if (gap < 0 || gap > lead) continue;
+      const forMonth = monthName(y, s.target === "next" ? m0 + 1 : m0 - 1);
+      out.push({ key: s.key, ref: `${s.key}:${ym(y, m0)}`, role: s.role, due_date: due, text: stepText(s.key, client, forMonth, who, am) });
     }
   }
+  return out;
+}
+
+/** The current (next-occurrence) ref + due date for each cadence step. */
+export function currentCadenceRefs(today: string): Record<CadenceKey, { ref: string; due: string }> {
+  const [ty, tm] = today.split("-").map(Number);
+  const out = {} as Record<CadenceKey, { ref: string; due: string }>;
+  for (const s of CADENCE_STEPS) {
+    let m0 = tm - 1;
+    let due = dayOf(ty, m0, s.dom);
+    if (daysBetween(today, due) < 0) {
+      m0 += 1;
+      due = dayOf(ty, m0, s.dom);
+    }
+    out[s.key] = { ref: `${s.key}:${ym(ty, m0)}`, due };
+  }
+  return out;
+}
+
+export type CadenceStatus = Record<CadenceKey, { done: boolean; due: string }>;
+
+/** This cycle's done/owed state for each cadence step, for the cadence tile. */
+export async function cadenceStatus(brandId: string, today: string): Promise<CadenceStatus> {
+  const current = currentCadenceRefs(today);
+  const refs = Object.values(current).map((c) => c.ref);
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin.from("my_todos").select("source_ref, done").eq("brand_id", brandId).eq("source", "recurring").in("source_ref", refs);
+  const doneByRef = new Map(((data ?? []) as { source_ref: string; done: boolean }[]).map((r) => [r.source_ref, !!r.done]));
+  const out = {} as CadenceStatus;
+  for (const s of CADENCE_STEPS) out[s.key] = { done: doneByRef.get(current[s.key].ref) ?? false, due: current[s.key].due };
   return out;
 }
 
@@ -165,30 +206,27 @@ export async function ensureRecurring(input: {
   brandId: string;
   client: string;
   contactFirst: string | null;
-  schedule: TodoSchedule;
-  ownerEmail: string | null;
+  amName: string | null;
+  amEmail: string | null;
+  smmEmail: string | null;
+  ownerOverride?: string | null; // a saved schedule owner routes every step here
   today?: string;
 }): Promise<number> {
-  const owner = input.schedule.owner_email || input.ownerEmail;
-  if (!owner) return 0;
-  const due = upcomingRecurring(input.schedule, input.today ?? easternToday(), input.client, input.contactFirst);
+  const due = cadenceDue(input.today ?? easternToday(), input.client, input.contactFirst, input.amName);
   if (!due.length) return 0;
+  // SMM steps go to the SMM, the AM step to the AM, unless a single owner is set.
+  const ownerFor = (role: CadenceRole) => input.ownerOverride || (role === "smm" ? input.smmEmail : input.amEmail);
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin
-    .from("my_todos")
-    .select("source_ref")
-    .eq("brand_id", input.brandId)
-    .eq("source", "recurring")
-    .in(
-      "source_ref",
-      due.map((d) => d.ref)
-    );
+  const { data, error } = await admin.from("my_todos").select("source_ref").eq("brand_id", input.brandId).eq("source", "recurring").in(
+    "source_ref",
+    due.map((d) => d.ref)
+  );
   if (error) return 0; // migration not run yet: nothing to track them by
   const have = new Set(((data ?? []) as { source_ref: string }[]).map((r) => r.source_ref));
-  const fresh = due.filter((d) => !have.has(d.ref));
+  const fresh = due.filter((d) => !have.has(d.ref) && ownerFor(d.role));
   if (!fresh.length) return 0;
   const { count } = await insertTodos(
-    fresh.map((d) => ({ owner_email: owner, text: d.text, brand_id: input.brandId, due_date: d.due_date, source: "recurring", source_ref: d.ref }))
+    fresh.map((d) => ({ owner_email: ownerFor(d.role)!, text: d.text, brand_id: input.brandId, due_date: d.due_date, source: "recurring", source_ref: d.ref }))
   );
   return count;
 }
@@ -364,12 +402,15 @@ export async function ensureRecurringForPerson(email: string): Promise<void> {
       const saved = parseSchedule(b.todo_schedule);
       const amEmail = emailForName(team, (b.account_manager as string | null) ?? (b.am as string | null));
       const owner = saved?.owner_email || amEmail;
-      if (owner !== me.email) return;
+      if (owner !== me.email) return; // only clients this person is the AM of
       const client = String(b.business_name ?? "");
-      const schedule = saved ?? (hasSocialdesk(names, client) ? DEFAULT_SCHEDULE : null);
-      if (!schedule) return;
+      const on = !!saved || hasSocialdesk(names, client);
+      if (!on) return;
       const first = String(b.submitter_name ?? "").trim().split(/\s+/)[0] || null;
-      await ensureRecurring({ brandId: String(b.id), client, contactFirst: first, schedule, ownerEmail: amEmail, today }).catch(() => 0);
+      const amName = String((b.account_manager as string | null) ?? (b.am as string | null) ?? "").trim() || null;
+      // The SMM steps need the SMM's email (from the client's SocialDesk notebook).
+      const nb = await clientNotebook(client).catch(() => null);
+      await ensureRecurring({ brandId: String(b.id), client, contactFirst: first, amName, amEmail, smmEmail: nb?.smm?.email ?? null, ownerOverride: saved?.owner_email ?? null, today }).catch(() => 0);
     })
   );
 }

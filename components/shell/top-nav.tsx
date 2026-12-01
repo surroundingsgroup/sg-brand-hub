@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, Users, Briefcase, ChevronLeft, Activity } from "lucide-react";
+import { LogOut, Users, Briefcase, ChevronLeft, Activity, Columns2 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
+import { toggleShellMode } from "@/app/(internal)/shell-mode-actions";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
 import {
   DropdownMenu,
@@ -66,6 +67,11 @@ const MY_TITLES: Record<string, string> = {
   resources: "Resources",
   pto: "PTO",
   signature: "Email signature",
+  expense: "Expense report",
+  deal: "New deal",
+  "case-study": "Case study",
+  request: "New project request",
+  pipeline: "Pipeline board",
   profile: "Your profile",
   org: "Org chart",
   updates: "Updates",
@@ -93,7 +99,7 @@ function mobileHeader(pathname: string): {
   return { title: "Clients" };
 }
 
-export function TopNav({ email, admin = false }: { email: string; admin?: boolean }) {
+export function TopNav({ email, admin = false, mode = "classic" }: { email: string; admin?: boolean; mode?: "rail" | "classic" }) {
   const pathname = usePathname();
   const router = useRouter();
   const mobile = mobileHeader(pathname);
@@ -126,8 +132,14 @@ export function TopNav({ email, admin = false }: { email: string; admin?: boolea
         </div>
       </div>
 
-      {/* Desktop bar */}
-      <div className="mx-auto hidden h-14 w-full max-w-[1280px] items-center justify-between gap-6 px-6 md:flex">
+      {/* Desktop bar. In rail mode the left rail owns desktop nav, so this
+          bar stays hidden on every width (the phone bar above still shows). */}
+      <div
+        className={cn(
+          "mx-auto h-14 w-full max-w-[1280px] items-center justify-between gap-6 px-6",
+          mode === "rail" ? "hidden" : "hidden md:flex"
+        )}
+      >
         {/* Left: brand + primary tabs */}
         <div className="flex items-center gap-6">
           <Link
@@ -213,6 +225,19 @@ export function TopNav({ email, admin = false }: { email: string; admin?: boolea
                 My Surroundings
               </Link>
             </DropdownMenuItem>
+            {admin ? (
+              <>
+                <DropdownMenuSeparator />
+                <form action={toggleShellMode}>
+                  <DropdownMenuItem asChild>
+                    <button type="submit" className="w-full justify-start">
+                      <Columns2 className="h-4 w-4" />
+                      Try the new layout
+                    </button>
+                  </DropdownMenuItem>
+                </form>
+              </>
+            ) : null}
             <DropdownMenuSeparator />
             <form action="/auth/signout" method="post">
               <DropdownMenuItem asChild>

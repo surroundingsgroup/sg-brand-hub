@@ -9,6 +9,7 @@ import type { BrandLite } from "@/lib/brands/create-from-deal";
 import { alertError } from "@/lib/notifications/alert";
 import { isEnumRejection, verticalFallback } from "@/types/brand";
 import { isEmailAllowed } from "@/lib/auth/domain";
+import { verifyIntakeToken } from "@/lib/intake/link";
 
 export async function POST(request: Request) {
   let raw: unknown;
@@ -58,6 +59,74 @@ export async function POST(request: Request) {
 
   const supabase = createSupabaseAdminClient();
 
+  // Tied intake — a per-client link (/intake?t=…) carries a signed token for an
+  // existing brand. Fill that record's empty fields and return its id so the
+  // client's logos attach to it, instead of creating a second record for a
+  // client we already have (the post-sale duplicate). Never overwrites anything
+  // already filled in.
+  const tiedBrandId = verifyIntakeToken(v.brand_token);
+  if (tiedBrandId) {
+    const { data: target } = await supabase.from("brands").select("*").eq("id", tiedBrandId).single();
+    if (!target) {
+      return NextResponse.json({ error: "This intake link points to a client record that no longer exists." }, { status: 404 });
+    }
+    const t = target as Record<string, unknown>;
+    const isEmpty = (x: unknown) => x === null || x === undefined || x === "" || (Array.isArray(x) && x.length === 0);
+    const patch: Record<string, unknown> = {};
+    const fill = (k: string, val: unknown) => {
+      if (!isEmpty(val) && isEmpty(t[k])) patch[k] = val;
+    };
+    fill("website", v.website || null);
+    fill("tagline", v.tagline || null);
+    fill("vertical", v.vertical || null);
+    fill("vertical_other", v.vertical === "other" ? v.vertical_other || null : null);
+    fill("overview_client_raw", v.overview_client_raw || null);
+    fill("look_and_feel", v.look_and_feel || null);
+    fill("what_to_avoid", v.what_to_avoid || null);
+    fill("inspiration_references", v.inspiration_references || null);
+    fill("audience_gender", v.audience_gender || null);
+    fill("audience_age", v.audience_age || null);
+    fill("audience_type", v.audience_type || null);
+    fill("music_notes", v.music_notes || null);
+    fill("client_asset_folder_url", v.client_asset_folder_url || null);
+    fill("instagram", v.instagram || null);
+    fill("facebook", v.facebook || null);
+    fill("youtube", v.youtube || null);
+    fill("tiktok", v.tiktok || null);
+    fill("linkedin", v.linkedin || null);
+    if (colors.length && isEmpty(t.colors)) patch.colors = colors;
+    if (fonts.length && isEmpty(t.fonts)) patch.fonts = fonts;
+    // The client's own contact (never a team member's) when the record has none.
+    if (!isEmailAllowed(v.submitter_email) && isEmpty(t.poc_name) && isEmpty(t.submitter_name)) {
+      patch.submitter_name = v.submitter_name;
+      patch.submitter_email = v.submitter_email;
+      patch.submitter_phone = v.submitter_phone || null;
+    }
+    if (Object.keys(patch).length) {
+      let { error: upErr } = await supabase.from("brands").update(patch).eq("id", tiedBrandId);
+      // A vertical the enum doesn't know yet: store Other + label, like insert.
+      if (upErr && isEnumRejection(upErr.message)) {
+        const fallback = verticalFallback(v.vertical);
+        if (fallback) {
+          Object.assign(patch, fallback);
+          ({ error: upErr } = await supabase.from("brands").update(patch).eq("id", tiedBrandId));
+        }
+      }
+      if (upErr) {
+        alertError({ flow: "intake.tied-update", brandName: String(t.business_name ?? v.business_name), error: upErr.message, extras: { brand: tiedBrandId } });
+        return NextResponse.json({ error: upErr.message }, { status: 500 });
+      }
+    }
+    await supabase.from("brand_activity_log").insert({
+      brand_id: tiedBrandId,
+      event_type: "submitted",
+      metadata: { source: "tied_intake_link", submitter: v.submitter_email, filled: Object.keys(patch) },
+    });
+    // Logos upload client-side to this same id; the record already exists, so
+    // there's no new row, no Dropbox folder to make, and no dupe to flag.
+    return NextResponse.json({ id: tiedBrandId, updated: true }, { status: 200 });
+  }
+
   // Duplicate detection — a client submitting the public form can't be asked,
   // so the submission always goes through, but if the business name looks like
   // an existing brand (exact ignoring case/punctuation, or a short/long variant
@@ -90,12 +159,8 @@ export async function POST(request: Request) {
   // Someone on our team filling the form in for the client (common after a
   // deal closes) is not the client's contact. The submitter columns double as
   // the brand's POC (a database trigger keeps them in step), so leave them
-  // empty and note who filled it in; the AM sets the real contact.
+  // empty; the AM sets the real client contact during review.
   const filledByTeam = isEmailAllowed(v.submitter_email);
-  const notes = [
-    dupeNote,
-    filledByTeam ? `Brand intake filled out by ${v.submitter_name} (${v.submitter_email}) on the client's behalf. Add the client's contact.` : null,
-  ].filter(Boolean).join("\n\n");
 
   const intakeRow = {
       ...(filledByTeam
@@ -105,7 +170,10 @@ export async function POST(request: Request) {
             submitter_email: v.submitter_email,
             submitter_phone: v.submitter_phone || null,
           }),
-      ...(notes ? { internal_notes: notes } : {}),
+      // Internal notes stay a manual AM scratchpad — no routine auto-note is
+      // written. The only exception is a genuine possible-duplicate, surfaced
+      // once on the review page so the AM merges instead of adding a second row.
+      ...(dupeNote ? { internal_notes: dupeNote } : {}),
 
       business_name: v.business_name,
       website: v.website || null,

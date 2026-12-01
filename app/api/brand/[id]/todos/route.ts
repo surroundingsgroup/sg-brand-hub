@@ -52,7 +52,17 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   // Clients with a SocialDesk calendar get the monthly ones unless turned off.
   const schedule: TodoSchedule | null = saved ?? (notebook.found ? DEFAULT_SCHEDULE : null);
   const contactFirst = String(b.submitter_name ?? "").trim().split(/\s+/)[0] || null;
-  if (schedule) await ensureRecurring({ brandId: params.id, client, contactFirst, schedule, ownerEmail: amEmail }).catch(() => 0);
+  const amName = String((b.account_manager as string | null) ?? (b.am as string | null) ?? "").trim() || null;
+  if (schedule)
+    await ensureRecurring({
+      brandId: params.id,
+      client,
+      contactFirst,
+      amName,
+      amEmail,
+      smmEmail: notebook.smm?.email ?? null,
+      ownerOverride: saved?.owner_email ?? null,
+    }).catch(() => 0);
   const { ready, todos } = await listClientTodos(params.id, client, team);
   return NextResponse.json({
     ready,

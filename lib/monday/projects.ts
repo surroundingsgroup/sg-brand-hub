@@ -10,6 +10,8 @@
 // Fails soft: network error / Monday down / missing env all return an
 // empty list so the rest of the profile page still renders.
 
+import { unstable_cache } from "next/cache";
+
 const MONDAY_API_URL = "https://api.monday.com/v2";
 const CACHE_TTL_SECONDS = 60; // Next's fetch revalidation, mirrors the Brief Tool tile.
 
@@ -296,4 +298,66 @@ export function isShootProject(p: Pick<HubProject, "projectType" | "subitems">):
     return !p.subitems?.length || p.subitems.some((s) => /shoot|session|coverage|filming/i.test(s.taskType ?? ""));
   }
   return true;
+}
+
+// ── Client names the board actually knows ────────────────────────────────────
+// The Projects filter above matches the board's "Client" dropdown by exact
+// label. When a client's Hub name has drifted from the label on the board
+// (e.g. "Global Jet Sales LLC" vs "Global Jet Sales"), the filter returns
+// nothing and the Projects tile looks empty for no visible reason. The client
+// page reads this label set to tell a real empty from a name that just doesn't
+// line up. Cached an hour — the client list moves a few times a day at most.
+async function readProjectClientLabels(): Promise<string[]> {
+  const token = process.env.MONDAY_API_TOKEN;
+  const boardId = process.env.MONDAY_BOARD_ID_ALL_PROJECTS;
+  if (!token || !boardId) return [];
+  try {
+    const res = await fetch(MONDAY_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: token, "API-Version": "2024-10" },
+      body: JSON.stringify({
+        query: `query ClientLabels($b: [ID!]) { boards(ids: $b) { columns(ids: ["dropdown"]) { settings_str } } }`,
+        variables: { b: [String(boardId)] },
+      }),
+      next: { revalidate: 3600 },
+    });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { data?: { boards?: { columns?: { settings_str?: string | null }[] }[] } };
+    const settings = body.data?.boards?.[0]?.columns?.[0]?.settings_str;
+    if (!settings) return [];
+    const parsed = JSON.parse(settings) as { labels?: Array<{ name?: string; label?: string }> | Record<string, string> };
+    const raw = parsed.labels;
+    const out = Array.isArray(raw)
+      ? raw.map((l) => (typeof l === "string" ? l : l.name ?? l.label ?? ""))
+      : raw && typeof raw === "object"
+        ? Object.values(raw)
+        : [];
+    return out.map((s) => String(s).trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export const fetchProjectClientLabels = unstable_cache(() => readProjectClientLabels(), ["monday-project-client-labels"], {
+  revalidate: 3600,
+});
+
+// How the Hub resolved a client's name against the All Projects board.
+//   exact   — the board has this exact Client label
+//   drifted — the board lists this client under a slightly different label
+//             (same squashed letters), so the exact-match filter misses it
+//   missing — no label on the board looks like this client
+//   unknown — labels couldn't be read (don't warn on a lookup failure)
+export type ProjectNameMatch = { kind: "exact" | "drifted" | "missing" | "unknown"; boardLabel: string | null };
+
+const squashName = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+export function matchProjectClientName(brandName: string, labels: string[]): ProjectNameMatch {
+  if (!labels.length) return { kind: "unknown", boardLabel: null };
+  if (labels.includes(brandName)) return { kind: "exact", boardLabel: brandName };
+  const want = squashName(brandName);
+  if (want.length < 3) return { kind: "missing", boardLabel: null };
+  const drift = labels.find((l) => squashName(l) === want);
+  if (drift) return { kind: "drifted", boardLabel: drift };
+  return { kind: "missing", boardLabel: null };
 }

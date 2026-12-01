@@ -6,7 +6,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Check, ClipboardCheck, Loader2 } from "lucide-react";
+import { ArrowUpRight, Check, ClipboardCheck, Link2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Tile } from "./tile";
 import { setOnboardingCheck } from "@/app/(internal)/client/[id]/onboarding-actions";
@@ -111,7 +111,10 @@ export function OnboardingTile({
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className={cn("text-[13px] font-medium", i.done ? "text-foreground/60" : "text-foreground")}>{i.label}</span>
-                  {link}
+                  <div className="flex items-center gap-3">
+                    {i.copyUrl ? <CopyLinkButton url={i.copyUrl} /> : null}
+                    {link}
+                  </div>
                 </div>
                 {i.parts?.length ? (
                   <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
@@ -134,5 +137,41 @@ export function OnboardingTile({
       </ul>
       ) : null}
     </Tile>
+  );
+}
+
+// Copy a client's intake link so the team can paste it into an email/text.
+function CopyLinkButton({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = url;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        /* ignore */
+      }
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    toast.success("Intake link copied — send it to the client.");
+    setTimeout(() => setCopied(false), 2000);
+  }
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] font-medium text-accent-foreground hover:text-foreground"
+    >
+      {copied ? <Check className="h-3 w-3" /> : <Link2 className="h-3 w-3" />}
+      {copied ? "Copied" : "Copy link"}
+    </button>
   );
 }

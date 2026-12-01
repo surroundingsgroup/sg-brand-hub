@@ -2,10 +2,11 @@
 // + who's-out-today strip (placeholder until PTO ships).
 
 import Link from "next/link";
-import { Cake, PartyPopper, Edit3, Umbrella } from "lucide-react";
+import { Cake, PartyPopper, Edit3, Umbrella, GitBranch } from "lucide-react";
 import { PageContainer } from "@/components/shell/page-container";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { fetchAllTeamMembers, fetchAccountManagers } from "@/lib/monday/teams";
+import { fetchOutToday } from "@/lib/pto/team";
 import {
   type TeamProfile,
   fmtMMDD,
@@ -17,14 +18,19 @@ import type { DirectoryRow } from "./person-row";
 
 export const dynamic = "force-dynamic";
 
-export default async function TeamDirectoryPage() {
+export default async function TeamDirectoryPage({ searchParams }: { searchParams?: { as_of?: string } }) {
   const supabase = createSupabaseServerClient();
 
-  const [all, amsRes, profilesRes, signedInRes] = await Promise.all([
+  // Optional date preview (e.g. ?as_of=2026-12-28) to see the strip on a day
+  // someone is off; defaults to today.
+  const asOf = typeof searchParams?.as_of === "string" && /^\d{4}-\d{2}-\d{2}$/.test(searchParams.as_of) ? searchParams.as_of : undefined;
+
+  const [all, amsRes, profilesRes, signedInRes, outToday] = await Promise.all([
     fetchAllTeamMembers().catch(() => []),
     fetchAccountManagers().catch(() => []),
     supabase.from("team_profiles").select("*"),
     supabase.auth.getUser(),
+    fetchOutToday(asOf).catch(() => ({ ok: false as const, today: "", people: [] })),
   ]);
 
   const amIds = amsRes.map((a) => a.id);
@@ -33,7 +39,7 @@ export default async function TeamDirectoryPage() {
   const profileByEmail = new Map(profiles.map((p) => [p.email.toLowerCase(), p]));
   const signedInEmail = signedInRes.data.user?.email?.toLowerCase() ?? null;
 
-  const rows: DirectoryRow[] = all
+  let rows: DirectoryRow[] = all
     .filter((m) => m.email)
     .map((m) => {
       const em = m.email!.toLowerCase();
@@ -54,6 +60,30 @@ export default async function TeamDirectoryPage() {
       profile: p,
     });
   }
+  // Collapse the same person appearing under two Monday identities — e.g. a
+  // brand email (arial@nautical.network, used for an AM role, no profile) plus
+  // their @surroundingsgroup.com profile. Key by name: keep the richest record
+  // (a self-written profile, else the @surroundingsgroup.com address) and carry
+  // the AM badge over from whichever identity holds it.
+  const normName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const byName = new Map<string, DirectoryRow[]>();
+  for (const r of rows) {
+    const key = normName(r.profile?.name ?? r.name);
+    const g = byName.get(key);
+    if (g) g.push(r);
+    else byName.set(key, [r]);
+  }
+  rows = [...byName.values()].map((group) => {
+    if (group.length === 1) return group[0];
+    const survivor =
+      group.find((r) => r.profile) ??
+      group.find((r) => r.email.endsWith("@surroundingsgroup.com")) ??
+      group[0];
+    const survivorIsAm = !!survivor.monday_id && amIdSet.has(survivor.monday_id);
+    const amRow = group.find((r) => !!r.monday_id && amIdSet.has(r.monday_id));
+    return amRow && !survivorIsAm ? { ...survivor, monday_id: amRow.monday_id } : survivor;
+  });
+
   rows.sort((a, b) =>
     (a.profile?.name ?? a.name).localeCompare(b.profile?.name ?? b.name)
   );
@@ -92,7 +122,7 @@ export default async function TeamDirectoryPage() {
 
   return (
     <PageContainer>
-      <header className="mb-8 flex items-end justify-between gap-4 border-b border-border/70 pb-6">
+      <header className="mb-8 flex flex-col items-start gap-4 border-b border-border/70 pb-6 md:flex-row md:items-end md:justify-between">
         <div>
           <div className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
             My Surroundings · Team Directory
@@ -101,26 +131,50 @@ export default async function TeamDirectoryPage() {
             The team
           </h1>
           <p className="mt-2.5 max-w-prose text-[13px] leading-relaxed text-muted-foreground">
-            Everyone at Surroundings Group. Names and emails come from Monday. Everything else is self-written — fill out your profile so your teammates can find you.
+            Everyone at Surroundings Group. Your name and email are already here — fill out the rest of your profile so your teammates can find you.
           </p>
         </div>
-        <Link
-          href="/my/profile"
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-panel px-3 py-1.5 text-[12px] font-medium text-foreground transition-colors hover:bg-secondary"
-        >
-          <Edit3 className="h-3.5 w-3.5" />
-          Edit your profile
-        </Link>
+        <div className="flex w-full flex-shrink-0 items-center gap-2 md:w-auto">
+          <Link
+            href="/my/org"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-panel px-3 py-1.5 text-[12px] font-medium text-foreground transition-colors hover:bg-secondary md:flex-none md:justify-start"
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            Org chart
+          </Link>
+          <Link
+            href="/my/profile"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-panel px-3 py-1.5 text-[12px] font-medium text-foreground transition-colors hover:bg-secondary md:flex-none md:justify-start"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            Edit your profile
+          </Link>
+        </div>
       </header>
 
-      {/* Who's out today — stub until PTO ships */}
-      <div className="mb-5 flex items-center gap-3 rounded-xl border border-border/70 bg-panel px-4 py-3 text-[12.5px]">
-        <Umbrella className="h-4 w-4 text-muted-foreground" />
+      {/* Who's out today — live from the Time Off Request board. */}
+      <div className="mb-5 flex items-start gap-3 rounded-xl border border-border/70 bg-panel px-4 py-3 text-[12.5px]">
+        <Umbrella className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" />
         <span className="text-foreground">
-          <span className="font-medium">Out today:</span>
-          <span className="ml-1 italic text-muted-foreground">
-            Lights up once PTO is wired. For now, check Slack #out-of-office.
-          </span>
+          <span className="font-medium">Out today:</span>{" "}
+          {!outToday.ok ? (
+            <span className="italic text-muted-foreground">{"Couldn't load time off right now."}</span>
+          ) : outToday.people.length === 0 ? (
+            <span className="text-muted-foreground">{"Everyone's in."}</span>
+          ) : (
+            outToday.people.map((p, i) => (
+              <span key={`${p.name}-${i}`}>
+                {i > 0 ? <span className="text-muted-foreground">, </span> : null}
+                <span className="text-foreground">{p.name}</span>
+                {p.multiDay ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    (back {new Date(`${p.returns}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric" })})
+                  </span>
+                ) : null}
+              </span>
+            ))
+          )}
         </span>
       </div>
 

@@ -89,7 +89,8 @@ export function TodosTile({ brandId, brandName }: { brandId: string; brandName: 
   const { open, done } = useMemo(() => {
     if (!data) return { open: [] as Row[], done: [] as Row[] };
     const rows: Row[] = [
-      ...data.todos.map((t) => ({ kind: "todo" as const, key: t.id, t })),
+      // The monthly cadence (recurring) shows in the Monthly cadence tile, not here.
+      ...data.todos.filter((t) => t.source !== "recurring").map((t) => ({ kind: "todo" as const, key: t.id, t })),
       ...data.notebook.tasks.map((n) => ({ kind: "notebook" as const, key: `nb-${n.id}`, n })),
     ];
     const isDone = (r: Row) => (r.kind === "todo" ? r.t.done : r.n.done);
@@ -387,34 +388,22 @@ function ScheduleLine({
   const [rep, setRep] = useState<string>(s.report === "first_monday" ? "first_monday" : s.report ? String(s.report) : "off");
   const [own, setOwn] = useState<string>(s.owner_email ?? "");
   const [saving, setSaving] = useState(false);
-  const ownerName = (() => {
-    const e = s.owner_email ?? data.amEmail;
-    const m = data.team.find((x) => x.email === e);
-    return m ? first(m.name, m.email) : null;
-  })();
+  // The cadence (calendar by the 20th → 24th, report by the 2nd) is shown with
+  // its countdown in the Monthly cadence tile; this line just reflects whether
+  // it's on for the client and lets you turn it off.
+  const on = s.calendar_day != null || s.report != null;
   const days = Array.from({ length: 28 }, (_, i) => i + 1);
-  const parts = [
-    s.calendar_day ? `content calendar to the client by the ${ordinal(s.calendar_day)}` : null,
-    s.report === "first_monday" ? "report by the first Monday" : s.report ? `report by the ${ordinal(s.report)}` : null,
-  ].filter(Boolean);
 
   if (!editing) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-[11.5px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <Repeat className="h-3 w-3" />
-          {parts.length ? (
-            <>
-              Monthly: {parts.join(" · ")}
-              {ownerName ? ` · ${ownerName}` : ""}
-            </>
-          ) : (
-            "No monthly to-dos for this client"
-          )}
+          {on ? "Monthly cadence on — see the Monthly cadence tile" : "No monthly cadence for this client"}
         </span>
         <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-1 transition-colors hover:text-foreground">
           <Settings2 className="h-3 w-3" />
-          {parts.length ? "Change" : "Set up"}
+          {on ? "Change" : "Set up"}
         </button>
       </div>
     );

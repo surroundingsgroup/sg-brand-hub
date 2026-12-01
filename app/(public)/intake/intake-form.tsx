@@ -211,9 +211,15 @@ export type IntakePrefill = {
 
 export function IntakeForm({
   dealId = null,
+  brandToken = null,
+  tiedClientName = null,
   prefill = {},
 }: {
   dealId?: string | null;
+  /** Signed token from a per-client link — ties the submission to an existing record. */
+  brandToken?: string | null;
+  /** The client whose existing profile this fills (when it's a tied link). */
+  tiedClientName?: string | null;
   prefill?: IntakePrefill;
 } = {}) {
   const router = useRouter();
@@ -494,6 +500,9 @@ export function IntakeForm({
       // If the BD sent a pre-stamped link with ?deal_id=, carry it through so
       // the server can tie the resulting brand row to the Monday deal.
       source_deal_id: dealId ?? undefined,
+      // A per-client link (/intake?t=…) ties this to an existing record so it
+      // fills that client in instead of creating a duplicate.
+      brand_token: brandToken ?? undefined,
       // Include the honeypot value so the server can detect bot submissions.
       // Real human users never see / fill the hidden field.
       website_alt: honeypotRef.current?.value ?? "",
@@ -612,6 +621,11 @@ export function IntakeForm({
         <p className="mt-3 text-sm text-muted-foreground">
           Help us bring your brand to life. Fill in what you have.
         </p>
+        {tiedClientName ? (
+          <p className="mx-auto mt-4 max-w-md rounded-lg border border-accent/40 bg-accent-soft/50 px-3 py-2 text-xs text-foreground">
+            Updating <span className="font-semibold">{tiedClientName}</span>&rsquo;s profile — your details and logos go straight onto your existing record with us.
+          </p>
+        ) : null}
         <p className="mt-4 text-xs text-muted-foreground">
           Prefer to fill this out offline?{" "}
           <a

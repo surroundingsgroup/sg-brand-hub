@@ -68,6 +68,11 @@ export const intakeSchema = z.object({
   // (e.g. /intake?deal_id=12345 after Closed Won). Optional; missing for
   // organic intakes that come in through the open form.
   source_deal_id: z.string().optional(),
+
+  // Tied intake: a signed token from a per-client link (/intake?t=…). When
+  // present and valid, the submission fills an EXISTING brand record instead
+  // of creating a new one, so an already-known client never duplicates.
+  brand_token: z.string().optional(),
 });
 
 export type IntakeInput = z.infer<typeof intakeSchema>;

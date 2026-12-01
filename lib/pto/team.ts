@@ -178,6 +178,100 @@ export async function fetchPtoEntries(): Promise<{ ok: boolean; entries: PtoEntr
 export const countsAsUsed = (r: PtoEntry) => /^(approved|complete)$/i.test(r.status) && !r.unpaid && !r.notTimeOff;
 export const isOpenRequest = (r: PtoEntry) => /new request/i.test(r.status) || (r.unpaid && !/rejected/i.test(r.status));
 
+/** Today in America/New_York as YYYY-MM-DD (the board stores plain local dates). */
+export function todayET(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+/** The next weekday strictly after a YYYY-MM-DD date. */
+function nextWeekday(ymd: string): string {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  do {
+    d.setUTCDate(d.getUTCDate() + 1);
+  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  return d.toISOString().slice(0, 10);
+}
+
+export type OutToday = { name: string; from: string; to: string; multiDay: boolean; returns: string; url: string };
+
+// "Out today" only needs the active board — the legacy boards hold old history,
+// never a request that spans today. One columns call + one items call keeps this
+// light enough to run alongside the directory's other Monday fetches.
+const OUT_BOARD = "9612850479";
+
+type ActiveEntry = { name: string; from: string; to: string; id: string };
+
+/** One read of the active board → approved, real time-off entries (working from
+ *  home / remote and former team removed). Used by the directory strip and the
+ *  company assistant. */
+async function readActiveApproved(): Promise<ActiveEntry[]> {
+  const meta = (await call<{ boards: { columns: Col[] }[] }>("query($b:[ID!]){ boards(ids:$b){ columns{ id title type } } }", { b: [OUT_BOARD] })).boards[0];
+  const col = (re: RegExp) => meta.columns.find((c) => re.test(c.title));
+  const cStatus = meta.columns.find((c) => c.id === "status") ?? col(/^status$/i);
+  const cTimeline = col(/time off dates/i);
+  const cStart = col(/^start date$/i);
+  const cEnd = col(/^end date$/i);
+  const cAway = col(/status while away/i);
+  const page = (await call<{ boards: { items_page: { items: Item[] } }[] }>("query($b:[ID!]){ boards(ids:$b){ items_page(limit:200){ items{ id name column_values{ id text } } } } }", { b: [OUT_BOARD] })).boards[0].items_page;
+  const v = (it: Item, c: Col | undefined) => (c ? (it.column_values.find((x) => x.id === c.id)?.text ?? "").trim() : "");
+  const out: ActiveEntry[] = [];
+  for (const it of page.items) {
+    if (/test/i.test(it.name)) continue;
+    if (!/^(approved|complete)$/i.test(v(it, cStatus))) continue;
+    if (/working (from home|remote)/i.test(v(it, cAway))) continue; // working, not off
+    if (isFormerTeam(it.name)) continue;
+    const tl = v(it, cTimeline).match(/(\d{4}-\d{2}-\d{2})\s*-\s*(\d{4}-\d{2}-\d{2})/);
+    const from = tl?.[1] ?? v(it, cStart).slice(0, 10);
+    if (!from) continue;
+    const to = tl?.[2] ?? (v(it, cEnd).slice(0, 10) || from);
+    out.push({ name: it.name.trim(), from, to, id: it.id });
+  }
+  return out;
+}
+
+/** Who's off today — approved time-off requests that span today. */
+export async function fetchOutToday(asOf?: string): Promise<{ ok: boolean; today: string; people: OutToday[] }> {
+  const today = asOf ?? todayET();
+  try {
+    const byPerson = new Map<string, OutToday>();
+    for (const e of await readActiveApproved()) {
+      if (!(e.from <= today && today <= e.to)) continue;
+      const row: OutToday = { name: e.name, from: e.from, to: e.to, multiDay: e.to > e.from, returns: nextWeekday(e.to), url: `https://nauticalnetwork.monday.com/boards/${OUT_BOARD}/pulses/${e.id}` };
+      const ex = byPerson.get(normName(e.name));
+      if (!ex || row.to > ex.to) byPerson.set(normName(e.name), row);
+    }
+    return { ok: true, today, people: [...byPerson.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+  } catch {
+    return { ok: false, today, people: [] };
+  }
+}
+
+/** Out today plus approved time off starting within the next `days` days. */
+export async function fetchTimeOffSoon(days = 45, asOf?: string): Promise<{ ok: boolean; today: string; outToday: OutToday[]; upcoming: { name: string; from: string; to: string }[] }> {
+  const today = asOf ?? todayET();
+  const horizon = new Date(`${today}T12:00:00Z`);
+  horizon.setUTCDate(horizon.getUTCDate() + days);
+  const until = horizon.toISOString().slice(0, 10);
+  try {
+    const entries = await readActiveApproved();
+    const outMap = new Map<string, OutToday>();
+    const upcoming: { name: string; from: string; to: string }[] = [];
+    for (const e of entries) {
+      if (e.from <= today && today <= e.to) {
+        const row: OutToday = { name: e.name, from: e.from, to: e.to, multiDay: e.to > e.from, returns: nextWeekday(e.to), url: `https://nauticalnetwork.monday.com/boards/${OUT_BOARD}/pulses/${e.id}` };
+        const ex = outMap.get(normName(e.name));
+        if (!ex || row.to > ex.to) outMap.set(normName(e.name), row);
+      } else if (e.from > today && e.from <= until) {
+        upcoming.push({ name: e.name, from: e.from, to: e.to });
+      }
+    }
+    upcoming.sort((a, b) => (a.from === b.from ? a.name.localeCompare(b.name) : a.from < b.from ? -1 : 1));
+    return { ok: true, today, outToday: [...outMap.values()].sort((a, b) => a.name.localeCompare(b.name)), upcoming };
+  } catch {
+    return { ok: false, today, outToday: [], upcoming: [] };
+  }
+}
+
 export type ProfileRow = { name: string | null; email: string; start_date: string | null; manager_email: string | null };
 
 /**

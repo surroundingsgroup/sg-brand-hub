@@ -15,7 +15,7 @@
 
 import { isShootProject } from "@/lib/monday/projects";
 import Link from "next/link";
-import { CalendarCheck, Instagram, Sparkles, AlarmClock, CheckCircle2, Receipt, Users } from "lucide-react";
+import { CalendarCheck, Instagram, AlarmClock, CheckCircle2, Receipt, Users } from "lucide-react";
 import { UpdateInviteButton } from "./update-invite-button";
 import { firstNames, inviteNeedsUpdate, recentCreatorChange, shootAhead } from "@/lib/briefs/invite";
 import { easternToday } from "@/lib/scope/summary";
@@ -134,18 +134,9 @@ export function NeedsYouBar({
     });
   }
 
-  // Briefs in a "ready" status
-  const readyBriefs = briefs.filter((b) => /ready/i.test(b.status));
-  if (readyBriefs.length > 0) {
-    callouts.push({
-      tone: "info",
-      icon: <Sparkles className="h-3.5 w-3.5" />,
-      label: `${readyBriefs.length} brief${readyBriefs.length === 1 ? "" : "s"} ready`,
-      detail: readyBriefs[0].project,
-      href: readyBriefs[0].url,
-      external: true,
-    });
-  }
+  // "Ready" briefs are complete and queued, not waiting on the AM, so they
+  // don't belong in Needs You (Billy, 2026-11-25). They still show on the
+  // Projects & briefs tile.
 
   // Renewal within 60 days
   if (scope?.renewal_date) {

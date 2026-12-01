@@ -24,8 +24,9 @@ import { Tile, TileEmpty } from "./tile";
 import { bucketProjects, type HubProject, type HubSubitem, type ProjectsForClient } from "@/lib/monday/projects";
 import type { BriefsForClient, HubBrief, HubBriefDeliverable } from "@/lib/briefs/fetch";
 import { easternToday } from "@/lib/scope/summary";
-import { ProjectStatusPicker } from "./project-status-picker";
-import { ProjectDateEditor } from "./project-date-editor";
+import { StatusChip } from "./project-status-picker";
+import { ProjectComment } from "./project-comment";
+import { ShootDateRequest } from "./shoot-date-request";
 import { UpdateInviteButton } from "./update-invite-button";
 import { inviteNeedsUpdate, shootAhead } from "@/lib/briefs/invite";
 
@@ -275,23 +276,30 @@ function Deliverables({
             const reviseId = sub.ids.find((id) => links.reviseBySubitem.has(id));
             const revise = reviseId ? links.reviseBySubitem.get(reviseId) : undefined;
             return (
-              <li key={sub.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-2 text-xs">
-                {sub.deliverableUrl ? (
-                  // The name opens the deliverable itself (the link kept on Monday).
-                  <a
-                    href={sub.deliverableUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Open the deliverable"
-                    className="group/deliv inline-flex min-w-0 flex-1 items-center gap-1 font-medium text-foreground underline decoration-border underline-offset-2 transition-colors hover:decoration-foreground"
-                  >
-                    <span className="truncate">{sub.name}</span>
-                    <ExternalLink className="h-3 w-3 flex-shrink-0 text-muted-foreground group-hover/deliv:text-foreground" />
-                  </a>
-                ) : (
-                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">{sub.name}</span>
-                )}
-                <span className="flex flex-shrink-0 flex-wrap items-center gap-x-3 text-[11px] text-muted-foreground">
+              <li key={sub.id} className="flex flex-col gap-1.5 px-2.5 py-2 text-xs">
+                <div className="flex items-start gap-2">
+                  {sub.deliverableUrl ? (
+                    // The name opens the deliverable itself (the link kept on Monday).
+                    <a
+                      href={sub.deliverableUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open the deliverable"
+                      className="group/deliv inline-flex min-w-0 flex-1 items-center gap-1 font-medium text-foreground underline decoration-border underline-offset-2 transition-colors hover:decoration-foreground"
+                    >
+                      <span className="truncate">{sub.name}</span>
+                      <ExternalLink className="h-3 w-3 flex-shrink-0 text-muted-foreground group-hover/deliv:text-foreground" />
+                    </a>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">{sub.name}</span>
+                  )}
+                  {revise ? (
+                    <span className="flex-shrink-0">
+                      <RevisionLink url={revise.url} revisions={revise.revisions} />
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
                   {sub.revision > 0 ? (
                     <span className="rounded-full border border-border px-1.5 py-px text-[10px] text-foreground/80" title="Showing the newest version of this deliverable">
                       Revision {sub.revision}
@@ -301,8 +309,7 @@ function Deliverables({
                   {sub.owner ? <span>{sub.owner}</span> : null}
                   {shortDate(sub.due) ? <span>Due {shortDate(sub.due)}</span> : null}
                   <span className={statusTone(sub.status)}>{sub.status ?? "No status"}</span>
-                  {revise ? <RevisionLink url={revise.url} revisions={revise.revisions} /> : null}
-                </span>
+                </div>
               </li>
             );
           })}
@@ -359,13 +366,11 @@ function WorkRow({
   work,
   brandId,
   brandName,
-  statusLabels,
   links,
 }: {
   work: Work;
   brandId: string;
   brandName: string;
-  statusLabels: string[];
   links: BriefLinks;
 }) {
   const subitems = work.p?.subitems ?? [];
@@ -373,7 +378,7 @@ function WorkRow({
   // Counted the way they are listed: one per deliverable, housekeeping left out.
   const count = shownSubitems(subitems).length || onBrief;
   const line = work.p ? (
-    <ProjectLine p={work.p} brief={work.brief} brandId={brandId} statusLabels={statusLabels} count={count} />
+    <ProjectLine p={work.p} brief={work.brief} brandId={brandId} count={count} />
   ) : (
     <BriefLine brief={work.brief} count={count} />
   );
@@ -436,13 +441,11 @@ function ProjectLine({
   p,
   brief,
   brandId,
-  statusLabels,
   count,
 }: {
   p: HubProject;
   brief: HubBrief | undefined;
   brandId: string;
-  statusLabels: string[];
   count: number;
 }) {
   // The Brief Tool's own link when we have it; the link typed on Monday otherwise.
@@ -472,7 +475,7 @@ function ProjectLine({
           {p.projectType ? <span>{p.projectType}</span> : null}
           <span className="inline-flex items-center gap-1">
             <span aria-hidden>·</span>
-            <ProjectDateEditor brandId={brandId} projectId={p.id} projectName={p.name} currentIso={p.shootDateIso} />
+            <ShootDateRequest brandId={brandId} projectId={p.id} projectName={p.name} iso={p.shootDateIso} />
           </span>
           {p.am ? <span>· {p.am}</span> : null}
           {creators && p.shootDateIso ? (
@@ -499,8 +502,9 @@ function ProjectLine({
         </div>
       </div>
       <div className="flex flex-shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-        <span className="order-1 sm:order-2">
-          <ProjectStatusPicker brandId={brandId} projectId={p.id} projectName={p.name} currentStatus={p.status} labels={statusLabels} />
+        <span className="order-1 flex items-center gap-1.5 sm:order-2">
+          <StatusChip status={p.status} />
+          <ProjectComment brandId={brandId} projectId={p.id} projectName={p.name} />
         </span>
         {briefHref ? (
           <span className="order-2 sm:order-1">
@@ -559,14 +563,12 @@ function WorkSection({
   items,
   brandId,
   brandName,
-  statusLabels,
   links,
 }: {
   label: string;
   items: Work[];
   brandId: string;
   brandName: string;
-  statusLabels: string[];
   links: BriefLinks;
 }) {
   if (items.length === 0) return null;
@@ -578,7 +580,7 @@ function WorkSection({
       </div>
       <ul className="divide-y divide-border rounded-md border border-border bg-secondary/20">
         {items.map((w) => (
-          <WorkRow key={w.key} work={w} brandId={brandId} brandName={brandName} statusLabels={statusLabels} links={links} />
+          <WorkRow key={w.key} work={w} brandId={brandId} brandName={brandName} links={links} />
         ))}
       </ul>
     </div>
@@ -589,13 +591,11 @@ export function ProjectsTile({
   data,
   brandId,
   brandName,
-  statusLabels,
   briefs,
 }: {
   data: ProjectsForClient;
   brandId: string;
   brandName: string;
-  statusLabels: string[];
   // This client's briefs from the Brief Tool.
   briefs: BriefsForClient;
 }) {
@@ -677,8 +677,8 @@ export function ProjectsTile({
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          <WorkSection links={links} label="Upcoming" items={upcomingWork} brandId={brandId} brandName={brandName} statusLabels={statusLabels} />
-          <WorkSection links={links} label="In progress" items={openWork} brandId={brandId} brandName={brandName} statusLabels={statusLabels} />
+          <WorkSection links={links} label="Upcoming" items={upcomingWork} brandId={brandId} brandName={brandName} />
+          <WorkSection links={links} label="In progress" items={openWork} brandId={brandId} brandName={brandName} />
           {recent.length > 0 ? (
             // Folded away while there is open work; shown when this is all there is.
             <details className="group/recent" open={nothingOpen}>
@@ -689,7 +689,7 @@ export function ProjectsTile({
               <div className="mt-2">
                 <ul className="divide-y divide-border rounded-md border border-border bg-secondary/20">
                   {recent.map((p) => (
-                    <WorkRow key={p.id} work={asWork(p)} brandId={brandId} brandName={brandName} statusLabels={statusLabels} links={links} />
+                    <WorkRow key={p.id} work={asWork(p)} brandId={brandId} brandName={brandName} links={links} />
                   ))}
                 </ul>
               </div>

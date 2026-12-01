@@ -20,7 +20,7 @@ import { isEmailAllowed } from "@/lib/auth/domain";
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
-  const next = url.searchParams.get("next") ?? "/dashboard";
+  const next = url.searchParams.get("next") ?? "/my";
   const origin = url.origin;
 
   if (!code) {

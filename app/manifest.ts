@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Surroundings",
     short_name: "Surroundings",
     description: "The Surroundings Group workspace: your clients, your team, your processes.",
-    start_url: "/dashboard",
+    start_url: "/my",
     scope: "/",
     display: "standalone",
     orientation: "portrait",

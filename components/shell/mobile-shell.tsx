@@ -18,10 +18,15 @@ import {
   ChevronRight,
   FilePlus2,
   Handshake,
+  HeartHandshake,
+  MessagesSquare,
+  Check,
+  ListTodo,
+  Loader2,
   LogOut,
+  MoreHorizontal,
   Plus,
   Search,
-  Send,
   UserRound,
   Users,
   X,
@@ -33,8 +38,6 @@ import { ThemeRow } from "@/components/shell/theme-toggle";
 import { ENGAGEMENT_LABELS, type EngagementType } from "@/types/brand";
 import { listClientIndex, type ClientIndexRow } from "@/app/(internal)/shell-actions";
 
-const BRIEF_TOOL_URL = "https://briefs.surroundingsgroup.com";
-const DEAL_FORM_URL = process.env.NEXT_PUBLIC_DEAL_FORM_URL ?? "https://surroundingsgroup.com/deal";
 
 // ── Bottom sheet ──────────────────────────────────────────────────────────────
 function Sheet({
@@ -151,6 +154,44 @@ function SheetRow({
   }
   return (
     <button type="button" onClick={onClick} className={cls}>
+      {inner}
+    </button>
+  );
+}
+
+// A single floating action that springs up from the "+" (speed-dial). With an
+// href it navigates; without one it just runs onClick (e.g. the quick to-do).
+function FabItem({
+  icon,
+  label,
+  href,
+  onClick,
+  delay,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  href?: string;
+  onClick: () => void;
+  delay: number;
+}) {
+  const cls =
+    "sg-fab-pop pointer-events-auto flex items-center gap-2.5 rounded-full border border-border bg-panel py-2 pl-2 pr-4 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.3)] active:scale-95";
+  const style = { "--sg-fd": `${delay}ms` } as React.CSSProperties;
+  const inner = (
+    <>
+      <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-foreground">{icon}</span>
+      <span className="text-[14.5px] font-semibold text-foreground">{label}</span>
+    </>
+  );
+  if (href) {
+    return (
+      <Link href={href} onClick={onClick} style={style} className={cls}>
+        {inner}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" onClick={onClick} style={style} className={cls}>
       {inner}
     </button>
   );
@@ -286,11 +327,45 @@ function Tab({
 export function MobileTabBar({ email, admin = false }: { email: string; admin?: boolean }) {
   const pathname = usePathname();
   const [sheet, setSheet] = useState<null | "search" | "create" | "me">(null);
-  const close = () => setSheet(null);
+  // Quick "add a to-do" from the Create (+) menu — files straight to the
+  // signed-in person's My Surroundings to-do list without leaving the page.
+  const [todoMode, setTodoMode] = useState(false);
+  const [todoText, setTodoText] = useState("");
+  const [todoBusy, setTodoBusy] = useState(false);
+  const [todoDone, setTodoDone] = useState(false);
+  const close = () => {
+    setSheet(null);
+    setTodoMode(false);
+    setTodoText("");
+    setTodoDone(false);
+  };
+
+  async function addTodo(e: React.FormEvent) {
+    e.preventDefault();
+    const text = todoText.replace(/\s+/g, " ").trim();
+    if (!text || todoBusy) return;
+    setTodoBusy(true);
+    try {
+      const res = await fetch("/api/my/todos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !json?.ok) {
+        toast.error(json?.error ?? "Could not add that. Try again.");
+        return;
+      }
+      setTodoText("");
+      setTodoDone(true);
+      window.setTimeout(() => setTodoDone(false), 1600);
+    } catch {
+      toast.error("Could not reach the server.");
+    } finally {
+      setTodoBusy(false);
+    }
+  }
 
   // Any navigation closes whatever sheet is open.
   useEffect(() => {
     setSheet(null);
+    setTodoMode(false);
   }, [pathname]);
 
   const onClients = ["/dashboard", "/client", "/brand", "/import"].some(
@@ -298,21 +373,6 @@ export function MobileTabBar({ email, admin = false }: { email: string; admin?: 
   );
   const onMy = pathname === "/my" || pathname.startsWith("/my/");
   const name = email.split("@")[0] || "?";
-
-  async function shareIntake() {
-    const url = `${window.location.origin}/intake`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: "Brand intake — Surroundings Group", url });
-      } else {
-        await navigator.clipboard.writeText(url);
-        toast.success("Intake form link copied");
-      }
-    } catch {
-      /* share sheet dismissed */
-    }
-    close();
-  }
 
   return (
     <>
@@ -327,11 +387,12 @@ export function MobileTabBar({ email, admin = false }: { email: string; admin?: 
           <div className="flex items-center justify-center">
             <button
               type="button"
-              onClick={() => setSheet("create")}
+              onClick={() => setSheet(sheet === "create" ? null : "create")}
               aria-label="Create"
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-foreground text-background shadow-[0_6px_16px_rgba(0,0,0,0.22)] transition-transform active:scale-95"
+              aria-expanded={sheet === "create"}
+              className="relative z-50 flex h-12 w-12 items-center justify-center rounded-full bg-foreground text-background shadow-[0_6px_16px_rgba(0,0,0,0.22)] transition-transform active:scale-95"
             >
-              <Plus className="h-6 w-6" />
+              <Plus className={cn("h-6 w-6 transition-transform duration-200", sheet === "create" && "rotate-45")} />
             </button>
           </div>
           <Tab label="Me" icon={<UserRound className="h-[22px] w-[22px]" />} href="/my" active={onMy && !sheet} />
@@ -350,33 +411,68 @@ export function MobileTabBar({ email, admin = false }: { email: string; admin?: 
 
       <SearchSheet open={sheet === "search"} onClose={close} />
 
-      <Sheet open={sheet === "create"} onClose={close} title="Create">
-        <div className="pb-3">
-          <SheetRow
-            icon={<FilePlus2 className="h-5 w-5" />}
-            label="New project request"
-            hint="Opens the Brief tool"
-            href={`${BRIEF_TOOL_URL}/?request=1`}
-            external
+      {sheet === "create" ? (
+        <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-label="Create">
+          <button
+            type="button"
+            aria-label="Close menu"
             onClick={close}
+            className="sg-scrim-in absolute inset-0 h-full w-full bg-foreground/25 backdrop-blur-[2px]"
           />
-          <SheetRow
-            icon={<Handshake className="h-5 w-5" />}
-            label="New deal"
-            hint="Log a prospect or add a deal"
-            href={DEAL_FORM_URL}
-            external
-            onClick={close}
-          />
-          <SheetRow
-            icon={<Send className="h-5 w-5" />}
-            label="Share intake form"
-            hint="Send a client the brand intake link"
-            onClick={shareIntake}
-          />
-          <SheetRow icon={<Plus className="h-5 w-5" />} label="New brand" hint="Start a blank client record" href="/brand/new" onClick={close} />
+          {todoMode ? (
+            <div className="pointer-events-none absolute inset-x-0 top-[26%] flex justify-center px-6">
+              <form
+                onSubmit={addTodo}
+                className="sg-fab-pop pointer-events-auto w-full max-w-sm rounded-2xl border border-border bg-panel p-4 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.4)]"
+              >
+                <div className="mb-3 flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent-foreground">
+                    <ListTodo className="h-[18px] w-[18px]" />
+                  </span>
+                  <span className="text-[15px] font-semibold text-foreground">Quick to-do</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    autoFocus
+                    value={todoText}
+                    onChange={(e) => setTodoText(e.target.value)}
+                    maxLength={300}
+                    placeholder="What do you need to do?"
+                    enterKeyHint="done"
+                    className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2.5 text-[15px] text-foreground outline-none transition-colors focus:border-foreground/50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={todoBusy || !todoText.trim()}
+                    className="flex h-[42px] items-center gap-1 rounded-xl bg-foreground px-4 text-[13px] font-semibold text-background transition-opacity disabled:opacity-50"
+                  >
+                    {todoBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add"}
+                  </button>
+                </div>
+                <p className="mt-2 text-[12px] leading-relaxed">
+                  {todoDone ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-emerald-600">
+                      <Check className="h-3.5 w-3.5" /> Added — add another, or close.
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">Saved to your To-dos on My Surroundings.</span>
+                  )}
+                </p>
+              </form>
+            </div>
+          ) : (
+            <div
+              className="pointer-events-none absolute inset-x-0 flex flex-col items-center gap-2.5 px-6"
+              style={{ bottom: "calc(60px + env(safe-area-inset-bottom) + 14px)" }}
+            >
+              <FabItem icon={<FilePlus2 className="h-[18px] w-[18px]" />} label="New project request" href="/my/request" onClick={close} delay={180} />
+              <FabItem icon={<Handshake className="h-[18px] w-[18px]" />} label="New deal" href="/my/deal" onClick={close} delay={120} />
+              <FabItem icon={<ListTodo className="h-[18px] w-[18px]" />} label="New to-do" onClick={() => setTodoMode(true)} delay={60} />
+              <FabItem icon={<MoreHorizontal className="h-[18px] w-[18px]" />} label="More" href="/my#forms" onClick={close} delay={0} />
+            </div>
+          )}
         </div>
-      </Sheet>
+      ) : null}
 
       <Sheet open={sheet === "me"} onClose={close} title="Account">
         <div className="pb-3">
@@ -389,7 +485,9 @@ export function MobileTabBar({ email, admin = false }: { email: string; admin?: 
               <span className="block truncate text-[12px] text-muted-foreground">{email}</span>
             </span>
           </div>
+          <SheetRow icon={<MessagesSquare className="h-5 w-5" />} label="Chat" hint="Jump to your Google Chat" href="/my#chat" onClick={close} />
           <SheetRow icon={<UserRound className="h-5 w-5" />} label="Edit your profile" href="/my/profile" onClick={close} />
+          <SheetRow icon={<HeartHandshake className="h-5 w-5" />} label="Retention" hint="Renewals & upsell across the retainer book" href="/my/retention" onClick={close} />
           {admin ? (
             <SheetRow icon={<Activity className="h-5 w-5" />} label="Account health" hint="Contract pace and renewals, all clients" href="/accounts" onClick={close} />
           ) : null}

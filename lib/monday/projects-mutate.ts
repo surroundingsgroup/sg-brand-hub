@@ -122,3 +122,37 @@ async function readProjectStatusLabels(): Promise<string[]> {
     return [];
   }
 }
+
+// ── AM request fail-safe ─────────────────────────────────────────────────────
+// When an account manager requests a date change from the Hub, we raise a
+// visible flag on the All Projects board (a separate column, so it never
+// overwrites the real production status) and notify the coordinator + creative
+// lead directly. Labels are created on the board the first time they're used.
+const AM_REQUEST_COL = "color_mm9e9c9g";
+
+/** Set the "AM Request" flag on an All Projects item (creates the label if the
+ *  board doesn't have it yet). Pass "" to clear it. */
+export async function setAmRequestFlag(itemId: string, label: string): Promise<void> {
+  const boardId = process.env.MONDAY_BOARD_ID_ALL_PROJECTS;
+  if (!boardId) throw new Error("MONDAY_BOARD_ID_ALL_PROJECTS is not set");
+  await mondayFetch(
+    `mutation ($boardId: ID!, $itemId: ID!, $columnId: String!, $val: String!) {
+      change_simple_column_value(board_id: $boardId, item_id: $itemId, column_id: $columnId, value: $val, create_labels_if_missing: true) { id }
+    }`,
+    { boardId: String(boardId), itemId: String(itemId), columnId: AM_REQUEST_COL, val: label }
+  );
+}
+
+/** Send a Monday bell notification to each user, pointed at the given item. */
+export async function notifyUsersOnItem(userIds: string[], itemId: string, text: string): Promise<void> {
+  await Promise.all(
+    userIds.map((uid) =>
+      mondayFetch(
+        `mutation ($user: ID!, $target: ID!, $text: String!) {
+          create_notification(user_id: $user, target_id: $target, text: $text, target_type: Project) { id }
+        }`,
+        { user: String(uid), target: String(itemId), text }
+      ).catch(() => null)
+    )
+  );
+}

@@ -39,6 +39,7 @@ export function TodosWidget({
   l10,
   l10Ok,
   approvals = [],
+  viewerName = "",
 }: {
   approvals?: PtoApproval[]; // time-off requests waiting for this person to approve
   tasks: MyTask[];
@@ -47,6 +48,7 @@ export function TodosWidget({
   today: string;
   l10: L10Todo[];
   l10Ok: boolean;
+  viewerName?: string; // the signed-in person's Monday name, to spot shared L10 tasks
 }) {
   const [ready, setReady] = useState<boolean | null>(null); // null = still loading
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -336,16 +338,35 @@ export function TodosWidget({
             {l10Shown.map((t) => {
               const done = !!l10Done[t.id];
               const d = t.due ? dayLabel(t.due, today) : null;
+              // Shared = more than one owner on the Monday item. Its status is a
+              // single shared value, so a co-owner's tick shows here as "In
+              // review" even if your part isn't done — flag those amber, not a
+              // confident green, and name who you share it with.
+              const coOwners = t.owners.filter((o) => o.trim().toLowerCase() !== viewerName.trim().toLowerCase());
+              const shared = t.owners.length > 1;
+              const sharedReview = shared && done;
               return (
                 <li key={t.id} className="flex items-start gap-2.5 rounded-lg px-1 py-1.5 transition-colors hover:bg-secondary/50">
                   <button
                     type="button"
                     onClick={() => void toggleL10(t)}
                     aria-label={done ? "Take it out of review" : "Send to review on Monday"}
-                    title={done ? "Take it out of review" : "Done: send it to review for the L10 meeting"}
+                    title={
+                      shared
+                        ? done
+                          ? "Shared task — in review. Click to take it out of review."
+                          : "Shared task — click when your part is done to send it to review for the L10"
+                        : done
+                          ? "Take it out of review"
+                          : "Done: send it to review for the L10 meeting"
+                    }
                     className={cn(
                       "mt-0.5 flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center rounded-md border transition-colors",
-                      done ? "border-emerald-600 bg-emerald-600 text-white" : "border-foreground/30 hover:border-foreground"
+                      done
+                        ? sharedReview
+                          ? "border-amber-500 bg-amber-500 text-white"
+                          : "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-foreground/30 hover:border-foreground"
                     )}
                   >
                     {done ? <Check className="h-3 w-3" /> : null}
@@ -355,13 +376,27 @@ export function TodosWidget({
                       href={t.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={cn("block break-words text-[13px] leading-snug hover:underline", done ? "text-muted-foreground" : "text-foreground")}
+                      className={cn("block break-words text-[13px] leading-snug hover:underline", done && !sharedReview ? "text-muted-foreground" : "text-foreground")}
                     >
                       {t.name}
                     </a>
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
                       <span>{t.board}</span>
-                      {done ? <span className="rounded bg-emerald-100 px-1 font-medium text-emerald-800">In review</span> : null}
+                      {shared ? (
+                        <span
+                          className="rounded bg-secondary px-1 font-medium text-foreground/70"
+                          title={coOwners.length ? `Shared with ${coOwners.join(", ")}` : "Shared task"}
+                        >
+                          Shared{coOwners.length ? ` · with ${coOwners.map((o) => o.split(/\s+/)[0]).join(", ")}` : ""}
+                        </span>
+                      ) : null}
+                      {done ? (
+                        sharedReview ? (
+                          <span className="rounded bg-amber-100 px-1 font-medium text-amber-800">In review · your part?</span>
+                        ) : (
+                          <span className="rounded bg-emerald-100 px-1 font-medium text-emerald-800">In review</span>
+                        )
+                      ) : null}
                       {d && !done ? (
                         <span className={cn(d.tone === "late" && !done ? "font-medium text-red-700" : "")}>
                           {d.tone === "late" ? `was due ${d.text}` : `due ${d.text}`}
