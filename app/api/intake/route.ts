@@ -254,7 +254,7 @@ export async function POST(request: Request) {
   // somewhere to drop files the moment they pick up the record — rather
   // than waiting for the approve step.
   //
-  // Layout: /NN x SG/{Brand}/ with Assets/Logo, Assets/Video Assets, and
+  // Layout: /NN x SG/Active Clients/{Brand}/ with Assets/Logo, Assets/Video Assets, and
   // the current year subfolder.
   //
   // Best-effort: we DO await it so Vercel doesn't kill the function mid-

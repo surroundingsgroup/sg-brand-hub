@@ -7,11 +7,21 @@
 
 import { Dropbox } from "dropbox";
 
-// SG's client folders live under "/NN x SG/" in the team Dropbox.
-// Override via env var if the path ever changes.
-const CLIENTS_ROOT = process.env.DROPBOX_ROOT_PATH || "/NN x SG";
+// SG's client folders live under "/NN x SG/Active Clients/" in the team
+// Dropbox. The team folder was reorganized (Nov 2026) into "Active Clients"
+// and "Inactive Clients"; new client folders must land in Active Clients, not
+// loose at the top of "/NN x SG".
+//
+// DROPBOX_ROOT_PATH may be set to either the team folder ("/NN x SG") or the
+// full active path ("/NN x SG/Active Clients"). Both resolve to the same
+// place, so an older env value keeps working.
+const ACTIVE_CLIENTS_FOLDER = "Active Clients";
+const DROPBOX_ROOT = (process.env.DROPBOX_ROOT_PATH || "/NN x SG").replace(/\/+$/, "");
+const CLIENTS_ROOT = DROPBOX_ROOT.toLowerCase().endsWith(`/${ACTIVE_CLIENTS_FOLDER.toLowerCase()}`)
+  ? DROPBOX_ROOT
+  : `${DROPBOX_ROOT}/${ACTIVE_CLIENTS_FOLDER}`;
 
-// Per-client folder tree (relative to /NN x SG/[Business Name]/).
+// Per-client folder tree (relative to /NN x SG/Active Clients/[Business Name]/).
 // Matches the existing convention seen in clients like AER Tampa:
 //   [Client]/
 //     {currentYear}/
@@ -116,7 +126,8 @@ function safeName(name: string): string {
 }
 
 /**
- * Idempotent: creates /NN x SG/[Business Name]/ and the full subfolder tree.
+ * Idempotent: creates /NN x SG/Active Clients/[Business Name]/ and the full
+ * subfolder tree.
  * Returns a shareable Dropbox URL for the parent folder.
  *
  * If the folder tree already exists (created previously), this still returns
@@ -137,8 +148,9 @@ export async function ensureBrandFolderTree(businessName: string): Promise<{
   // then all the subfolders (sorted by depth so parents come before children).
   //
   // We DON'T try to create CLIENTS_ROOT itself — `/NN x SG` is a team folder
-  // mount that already exists at the top of the team Dropbox, and trying to
-  // create it via filesCreateFolderV2 returns a 400 (not a normal path/conflict).
+  // mount that already exists at the top of the team Dropbox (creating it via
+  // filesCreateFolderV2 returns a 400, not a normal path/conflict), and
+  // `Active Clients` already exists inside it.
   const allPaths = [
     parentPath,
     ...subfoldersForClient().map((sub) => `${parentPath}/${sub}`),
