@@ -9,7 +9,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { changeProjectStatus, changeProjectShootDate, setAmRequestFlag, notifyUsersOnItem } from "@/lib/monday/projects-mutate";
+import { changeProjectStatus, changeProjectShootDate, setProjectStatusCreatingLabel, notifyUsersOnItem } from "@/lib/monday/projects-mutate";
 import { postUpdate } from "@/lib/monday/client";
 import { getViewer } from "@/lib/access";
 
@@ -18,6 +18,13 @@ import { getViewer } from "@/lib/access";
 const COORDINATOR_ID = "32300148"; // Justin Tarr — project coordinator
 const CREATIVE_LEAD_ID = "17204758"; // Austin Tompkins — creative lead
 const REQUEST_RECIPIENTS = [COORDINATOR_ID, CREATIVE_LEAD_ID];
+
+// Main Project Status labels an AM request moves the board item to, so the
+// coordinator has clarity in the board view even if the tag/notification is
+// missed. Distinct from the production statuses and from the separate "AM
+// Request" flag column; created on the board the first time they're used.
+const CANCEL_STATUS = "Cancel Requested";
+const RESCHEDULE_STATUS = "Reschedule Requested";
 
 export async function changeProjectStatusAction(input: {
   brandId: string;
@@ -138,8 +145,9 @@ export async function postProjectCommentAction(input: {
 
 // Request a shoot-date change on a project. An account manager can't move the
 // Monday date themselves (that's the project coordinator's call) — this posts
-// the request as a Monday update, raises the "AM Request" flag on the board as
-// a fail-safe, and notifies Justin (coordinator) + Austin (creative lead).
+// the request as a Monday update, moves the item's main Project Status to
+// "Reschedule Requested" / "Cancel Requested" so it's visible in the board view
+// as a fail-safe, and notifies Justin (coordinator) + Austin (creative lead).
 export async function requestProjectChangeAction(input: {
   brandId: string;
   projectId: string;
@@ -180,8 +188,11 @@ export async function requestProjectChangeAction(input: {
     return { ok: false as const, error: (e as Error).message };
   }
 
-  // Fail-safes, best-effort: a visible board flag and direct notifications.
-  await setAmRequestFlag(input.projectId, headline).catch(() => null);
+  // Fail-safes, best-effort: move the main Project Status (so the coordinator
+  // sees it in the board view even if the tag/notification is missed) and notify
+  // the coordinator + creative lead directly.
+  const requestStatus = isCancel ? CANCEL_STATUS : RESCHEDULE_STATUS;
+  await setProjectStatusCreatingLabel(input.projectId, requestStatus).catch(() => null);
   await notifyUsersOnItem(
     REQUEST_RECIPIENTS,
     input.projectId,
@@ -199,6 +210,7 @@ export async function requestProjectChangeAction(input: {
       project_name: input.projectName,
       author,
       requested_date: input.requestedDate || null,
+      new_status: requestStatus,
       reason: reason.slice(0, 500),
     },
   });

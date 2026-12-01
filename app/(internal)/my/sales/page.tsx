@@ -1,77 +1,74 @@
-// Sales dashboard — mobile-first "at a glance" numbers for the sales team,
-// wired to the live Monday Deals board. Sales team + leadership only.
+// Sales CRM — the sales team's home: the "Ask your pipeline" bar, the full
+// pipeline card (KPIs, funnel, goals, pace, drill-downs) and the growth
+// tracker, wired to the live Monday Deals board. Sales team + leadership only.
+// (Lives on its own page so My Surroundings stays personal — day/to-dos/ask.)
 
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { KanbanSquare, Contact, UserSearch } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
+import { isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
-import { SalesDashboard } from "@/components/my/sales-dashboard";
-import { loadSalesDashboard } from "@/lib/monday/sales-dashboard";
+import { SalesPipelineCard } from "@/components/my/sales-pipeline-card";
+import { AskBar } from "@/components/my/sales-dashboard";
+import { GrowthTracker } from "@/components/my/growth-tracker";
+import { loadSalesPipeline } from "@/lib/monday/sales-pipeline";
+import { loadSalesGoals } from "@/lib/monday/sales-goals";
+import { loadGrowthStats } from "@/lib/monday/growth-stats";
 import { etNowParts } from "@/lib/my/now";
 
 export const dynamic = "force-dynamic";
 
-function firstNameFrom(email: string | null): string {
-  if (!email) return "";
-  const local = email.split("@")[0] ?? "";
-  const token = local.split(/[.\-_]/)[0] ?? local;
-  return token ? token.charAt(0).toUpperCase() + token.slice(1) : "";
+// Growth tracker — new leads/prospects/contacts over time (its own async read).
+async function GrowthSection() {
+  const stats = await loadGrowthStats().catch(() => null);
+  if (!stats) return null;
+  return <GrowthTracker stats={stats} />;
 }
 
-export default async function SalesDashboardPage() {
+export default async function SalesPage() {
   const supabase = createSupabaseServerClient();
   const user = await currentUser(supabase);
   const email = user?.email ?? null;
 
   // Gate: sales dept / role or leadership.
   const e = (email ?? "").toLowerCase();
-  const leadership = ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(e);
+  const leadership = isLeadership(e);
   let allowed = leadership;
   let fullName = "";
   if (e) {
     const { data } = await supabase.from("team_profiles").select("department, title, name").eq("email", e).maybeSingle();
-    if (!allowed) {
-      const dept = (data?.department ?? "").toLowerCase();
-      const title = (data?.title ?? "").toLowerCase();
-      allowed = dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
-    }
+    if (!allowed) allowed = isSalesRole(e, data?.department as string | null, data?.title as string | null);
     fullName = (data?.name as string) ?? "";
   }
   if (!allowed) redirect("/my");
 
-  const firstName = (fullName.trim().split(/\s+/)[0] || firstNameFrom(email)).trim();
-  const data = await loadSalesDashboard().catch(() => null);
+  // The page renders on the pipeline read alone (fast); the Ask bar pulls its
+  // own grounding context in the background via /api/my/sales/context, so we
+  // don't block the whole page on a second full board read.
+  const [pipeline, goals] = await Promise.all([
+    loadSalesPipeline().catch(() => null),
+    loadSalesGoals().catch(() => null),
+  ]);
 
   return (
     <PageContainer>
-      <div className="mb-4 hidden items-center justify-end gap-2 md:flex">
-        <Link
-          href="/my/pipeline"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
-        >
-          <KanbanSquare className="h-3.5 w-3.5" /> Board
-        </Link>
-        <Link
-          href="/my/contacts"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
-        >
-          <Contact className="h-3.5 w-3.5" /> Contacts
-        </Link>
-        <Link
-          href="/my/prospects"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
-        >
-          <UserSearch className="h-3.5 w-3.5" /> Prospects
-        </Link>
+      <header className="mb-5">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Sales CRM</div>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground md:text-[1.75rem]">Pipeline &amp; goals</h1>
+      </header>
+
+      <div className="mb-4">
+        <AskBar period="month" />
       </div>
 
-      {!data ? (
+      {!pipeline ? (
         <div className="mx-auto max-w-xl panel p-8 text-center text-[14px] text-muted-foreground">
           Couldn&rsquo;t load the sales numbers just now. Refresh to try again.
         </div>
       ) : (
-        <SalesDashboard data={data} firstName={firstName} viewerName={fullName.trim()} nowParts={etNowParts()} />
+        <>
+          <SalesPipelineCard data={pipeline} goals={goals ?? undefined} canEditGoals={leadership} viewerName={fullName.trim()} nowParts={etNowParts()} />
+          <GrowthSection />
+        </>
       )}
     </PageContainer>
   );

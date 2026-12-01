@@ -18,12 +18,14 @@ import {
   Trophy,
   MessagesSquare,
   Pin,
+  TrendingUp,
   User as UserIcon,
   Users,
   Video,
   Receipt,
 } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
+import { isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
 import { Tile } from "@/components/client-profile/tile";
 import { TodosWidget } from "@/components/my/todos-widget";
@@ -32,14 +34,9 @@ import { RevealOnScroll } from "@/components/shell/reveal-on-scroll";
 import { ChatWidget } from "@/components/my/chat-widget";
 import { AccountsRunway } from "@/components/my/accounts-runway";
 import { loadAccountsRunway } from "@/lib/my/accounts-runway";
-import { SalesPipelineCard } from "@/components/my/sales-pipeline-card";
 import { MobileJumpBar } from "@/components/my/mobile-jump-bar";
 import { CompanyAskBar } from "@/components/my/company-ask-bar";
-import { etNowParts } from "@/lib/my/now";
-import { loadSalesPipeline } from "@/lib/monday/sales-pipeline";
-import { loadSalesGoals } from "@/lib/monday/sales-goals";
-import { GrowthTracker } from "@/components/my/growth-tracker";
-import { loadGrowthStats } from "@/lib/monday/growth-stats";
+import { loadSalesPipeline, type SalesPipeline } from "@/lib/monday/sales-pipeline";
 import { fetchConversations } from "@/lib/chat/client";
 import { fetchMyDay, type DayEvent } from "@/lib/meetings/my-day";
 import { fetchMyTasks } from "@/lib/monday/my-tasks";
@@ -87,17 +84,12 @@ export default async function MyHubPage() {
   const displayName = myName ?? (email ? email.split("@")[0] : "there");
 
   // Sales command center — shown for the BD/sales team and leadership only.
-  const dept = (myProfile?.department ?? "").toLowerCase();
-  const roleTitle = (myProfile?.title ?? "").toLowerCase();
-  const leadership = !!email && ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(email.toLowerCase());
-  const salesRole =
-    leadership ||
-    dept === "strategy" ||
-    dept === "sales" ||
-    /business development|sales|account executive/.test(roleTitle);
-  const [salesPipeline, salesGoals] = salesRole
-    ? await Promise.all([loadSalesPipeline().catch(() => null), loadSalesGoals().catch(() => null)])
-    : [null, null];
+  const leadership = isLeadership(email);
+  const salesRole = isSalesRole(email, myProfile?.department as string | null, myProfile?.title as string | null);
+  // Just the headline numbers for the Sales entry card — the full CRM (card,
+  // funnel, goals, growth, ask-your-pipeline) now lives on its own page at
+  // /my/sales, so My Surroundings stays personal.
+  const salesPipeline = salesRole ? await loadSalesPipeline().catch(() => null) : null;
 
   return (
     <PageContainer>
@@ -127,7 +119,6 @@ export default async function MyHubPage() {
 
       <MobileJumpBar
         items={[
-          ...(salesRole ? [{ label: "Sales", href: "#sales" }] : []),
           { label: "My day", href: "#myday" },
           { label: "To-dos", href: "#todos" },
           { label: "Chat", href: "#chat", chat: true },
@@ -139,19 +130,7 @@ export default async function MyHubPage() {
 
       <RevealOnScroll />
 
-      <div data-reveal-stagger className="contents">
-        {salesPipeline ? (
-          <>
-            <div id="sales" aria-hidden className="scroll-mt-24" />
-            <SalesPipelineCard data={salesPipeline} goals={salesGoals ?? undefined} canEditGoals={leadership} viewerName={myName ?? ""} nowParts={etNowParts()} />
-          </>
-        ) : null}
-        {salesRole ? (
-          <Suspense fallback={<div className="panel mb-6 h-[180px] animate-pulse md:mb-8" />}>
-            <GrowthSection />
-          </Suspense>
-        ) : null}
-      </div>
+      {salesPipeline ? <SalesEntry bundle={salesPipeline} /> : null}
 
       <div data-reveal-stagger className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5 lg:grid-cols-6">
         {/* Row 1: your day and your to-dos */}
@@ -288,13 +267,44 @@ export default async function MyHubPage() {
   );
 }
 
-// Growth tracker — new leads/prospects/contacts over time. Its own async
-// component so the heavier three-board scan streams in via Suspense instead
-// of blocking the rest of My Surroundings.
-async function GrowthSection() {
-  const stats = await loadGrowthStats().catch(() => null);
-  if (!stats) return null;
-  return <GrowthTracker stats={stats} />;
+// ── Sales entry: a slim door to the full Sales CRM (which lives on its own
+// page now). Shows two live headline numbers so a quick glance still lands,
+// then opens /my/sales for the pipeline, deals, goals, growth and ask bar.
+function salesUsd(n: number): string {
+  const a = Math.abs(n);
+  if (a >= 1_000_000) return `$${(n / 1_000_000).toFixed(a >= 10_000_000 ? 1 : 2)}M`;
+  if (a >= 1_000) return `$${Math.round(n / 1_000)}k`;
+  return `$${Math.round(n)}`;
+}
+
+function SalesEntry({ bundle }: { bundle: SalesPipeline }) {
+  const open = bundle.open;
+  const newYtd = bundle.won.newValue;
+  return (
+    <Link
+      href="/my/sales"
+      className="group mb-6 flex items-center gap-4 rounded-2xl border border-border bg-panel p-4 shadow-panel transition-colors hover:bg-secondary/60 md:mb-8"
+    >
+      <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent-foreground">
+        <TrendingUp className="h-5 w-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[14px] font-semibold text-foreground">Sales CRM</span>
+        <span className="block truncate text-[12px] text-muted-foreground">Pipeline, deals, goals &amp; growth</span>
+      </span>
+      <span className="flex flex-none items-center gap-4">
+        <span className="text-right">
+          <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Open pipeline</span>
+          <span className="block text-[15px] font-bold tabular-nums text-foreground">{salesUsd(open.value)}</span>
+        </span>
+        <span className="hidden text-right sm:block">
+          <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">New biz YTD</span>
+          <span className="block text-[15px] font-bold tabular-nums text-foreground">{salesUsd(newYtd)}</span>
+        </span>
+        <ArrowRight className="h-4 w-4 flex-none text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+      </span>
+    </Link>
+  );
 }
 
 // ── Your clients: a quick way to get to each client, most active first, with

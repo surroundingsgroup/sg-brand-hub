@@ -8,7 +8,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, Loader2, Plus, ScanLine, X } from "lucide-react";
-import { DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
+import { DEAL_BRANDS, DEAL_BILLING_METHODS, DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
+import { ClientCombo } from "@/components/my/client-combo";
 import { cn } from "@/lib/utils";
 
 type Mode = "deal" | "prospect";
@@ -28,6 +29,7 @@ const BLANK = {
   status: "",
   // deal-only detail fields
   dealName: "", value: "", dealType: "", stage: "", property: "", location: "", rank: "", probability: "", closeDate: "",
+  brand: "Surroundings Group", billingMethod: "", vendorPortal: "", proposalLink: "", nextStep: "", nextStepDate: "",
 };
 
 type Person = { id: string; name: string };
@@ -136,6 +138,10 @@ export function NewDealWidget() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    if (!f.company.trim()) {
+      setError(mode === "deal" ? "Pick or type a client first." : "Add a company first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -272,8 +278,8 @@ export function NewDealWidget() {
       ) : null}
 
       <label className="block">
-        <span className={LABEL}>Company</span>
-        <input className={FIELD} value={f.company} onChange={set("company")} required maxLength={160} placeholder="Who is it" autoComplete="off" />
+        <span className={LABEL}>{mode === "deal" ? "Client" : "Company"}</span>
+        <ClientCombo value={f.company} onCommit={(name) => setF((cur) => ({ ...cur, company: name }))} saveOn="change" className={FIELD} placeholder="Search your clients — or type a new one" />
       </label>
       <label className="block">
         <span className={LABEL}>What it is for</span>
@@ -386,6 +392,16 @@ export function NewDealWidget() {
               placeholder={autoName || "Company | what it's for"}
               autoComplete="off"
             />
+          </label>
+          <label className="block">
+            <span className={LABEL}>Brand</span>
+            <select className={FIELD} value={f.brand} onChange={set("brand")}>
+              {DEAL_BRANDS.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="block">
             <span className={LABEL}>Value</span>
@@ -509,6 +525,35 @@ export function NewDealWidget() {
               autoComplete="off"
             />
           </label>
+          <label className="block sm:col-span-2">
+            <span className={LABEL}>Next step</span>
+            <input className={FIELD} value={f.nextStep} onChange={set("nextStep")} maxLength={500} placeholder="The opening move — e.g. Send capabilities deck" autoComplete="off" />
+          </label>
+          <label className="block">
+            <span className={LABEL}>Next step due</span>
+            <input className={FIELD} type="date" value={f.nextStepDate} onChange={set("nextStepDate")} />
+          </label>
+          <label className="block">
+            <span className={LABEL}>Proposal link</span>
+            <input className={FIELD} type="url" value={f.proposalLink} onChange={set("proposalLink")} maxLength={500} placeholder="Proposify link (optional)" autoComplete="off" />
+          </label>
+          <label className="block">
+            <span className={LABEL}>Billing method</span>
+            <select className={FIELD} value={f.billingMethod} onChange={set("billingMethod")}>
+              <option value="">Not sure yet</option>
+              {DEAL_BILLING_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          {f.billingMethod === "Vendor portal" ? (
+            <label className="block">
+              <span className={LABEL}>Vendor portal</span>
+              <input className={FIELD} value={f.vendorPortal} onChange={set("vendorPortal")} maxLength={255} placeholder="Portal name or link (e.g. the Greystar portal)" autoComplete="off" />
+            </label>
+          ) : null}
           <label className="block">
             <span className={LABEL}>BD / AM</span>
             <select className={FIELD} value={bd} onChange={(e) => setBd(e.target.value)}>

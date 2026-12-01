@@ -19,6 +19,8 @@ const STAGE_INDEX: Record<string, number> = {
   "Capabilities Review": 4,
   "Discovery Set": 9,
   Negotiation: 10,
+  // Won is not a drag target (see below) but the Recently-Won lane filters on it.
+  Won: 6,
 };
 
 const COLS = {
@@ -87,7 +89,7 @@ function num(v: string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps: string[] } | null> {
+export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps: string[]; recentWon: PipelineCard[] } | null> {
   if (!process.env.MONDAY_API_TOKEN) return null;
 
   const openStages = PIPELINE_STAGES.map((s) => STAGE_INDEX[s]).join(",");
@@ -109,7 +111,7 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
     guard += 1;
   }
 
-  const cards: PipelineCard[] = raw.map((it) => {
+  const toCard = (it: RawItem): PipelineCard => {
     const cv = new Map(it.column_values.map((c) => [c.id, c.text]));
     const owners = (cv.get(COLS.person) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const value = num(cv.get(COLS.value));
@@ -136,10 +138,28 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
       nextStep: cv.get(COLS.nextStep) || "",
       nextStepDate: cv.get(COLS.nextStepDate) || null,
     };
-  });
+  };
+
+  const cards: PipelineCard[] = raw.map(toCard);
+
+  // Recently closed-won deals (last 30 days by close date) — a read-only lane at
+  // the end of the board so the team sees what just landed, right in the pipeline.
+  const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  let recentWon: PipelineCard[] = [];
+  try {
+    const wonData = await mf<{ boards: Array<{ items_page: Page }> }>(
+      `query { boards(ids: ${BOARD}) { items_page(limit: 100, query_params: { operator: and, rules: [{column_id: "${COLS.status}", compare_value: [${STAGE_INDEX["Won"]}], operator: any_of}, {column_id: "${COLS.close}", compare_value: ["${since}", "${today}"], operator: between}] }) { cursor items { ${colsFragment} } } } }`
+    );
+    recentWon = (wonData.boards?.[0]?.items_page?.items ?? [])
+      .map(toCard)
+      .sort((a, b) => ((a.closeDate ?? "") > (b.closeDate ?? "") ? -1 : 1));
+  } catch {
+    /* recently-won is a bonus lane — never fail the board over it */
+  }
 
   const reps = Array.from(new Set(cards.flatMap((c) => c.owners))).sort();
-  return { cards, reps };
+  return { cards, reps, recentWon };
 }
 
 /** Write a deal's Stage. Only the active pipeline stages are allowed here. */
@@ -174,6 +194,9 @@ export const DEAL_COLS = {
   nextStep: "text_mm9jvbgt",
   nextStepDate: "date_mm9jy4ct",
   lostReason: "color_mm9j7p9z",
+  primaryContact: "board_relation_mkv5f97s", // → Contacts board 9889822568 (the POC)
+  verticalType: "dropdown_mm96v0nb", // granular company type within the vertical
+  handoff: "link_mm9873c1", // "➕ Handoff" — set by the Won pipeline (read-only here)
 } as const;
 
 // Editable option lists, straight from the Deals board's column settings.
@@ -182,13 +205,14 @@ export const DEAL_OPTIONS = {
   dealType: ["Retainer", "One Time", "Mix (One time + Recurring)", "Renewal", "Retainer Upsell"],
   leadSource: ["Referral", "Network", "In-Person", "Website Inbound", "Event / Show", "Cold Call", "Call In", "Win Back", "Prospecting", "Returning Client", "Current Retainer / Add-On", "Email — Inbound", "Email — Outbound", "Text / WhatsApp", "LinkedIn", "IG DM — Inbound", "IG DM — Outbound", "Instagram — Surroundings", "Instagram — Nautical"],
   vertical: ["Marine", "Multifamily", "Real Estate & Development", "Hospitality & Experiences", "Private Aviation", "Automotive", "Resorts & Travel", "Luxury Goods", "Other"],
+  verticalType: ["Dealer / Broker / Agent", "Builder / Developer / Designer", "Operator / Service", "Brand / Goods", "Technology / Platform", "Association / Group", "Other"],
   rank: ["High Urgency - Tier 1", "Active Opp - Tier 2", "Early/Nurture - Tier 3", "Cold/Stalled - Tier 4"],
   brand: ["Surroundings Group", "Nautical Network", "Hive Digital Marketing"],
   service: ["Content", "Social Media", "Website", "Brand Strategy", "Distribution", "Events", "Paid Ads", "Travel Quote", "Influencer"],
   lostReason: ["Price / Budget", "Timing / Not now", "Went with competitor", "No response / Ghosted", "Not a fit", "Lost to in-house", "Other"],
 } as const;
 
-export type DealField = "stage" | "value" | "prob" | "close" | "dealType" | "leadSource" | "vertical" | "rank" | "brand" | "service" | "company" | "property" | "owner" | "nextStep" | "nextStepDate" | "lostReason";
+export type DealField = "name" | "stage" | "value" | "prob" | "close" | "dealType" | "leadSource" | "vertical" | "verticalType" | "rank" | "brand" | "service" | "company" | "property" | "owner" | "nextStep" | "nextStepDate" | "lostReason" | "primaryContact";
 
 export type DealDetail = {
   id: string;
@@ -201,6 +225,7 @@ export type DealDetail = {
   dealType: string;
   leadSource: string;
   vertical: string;
+  verticalType: string;
   rank: string;
   brand: string;
   service: string[];
@@ -211,6 +236,9 @@ export type DealDetail = {
   nextStep: string;
   nextStepDate: string | null;
   lostReason: string;
+  primaryContactId: string | null;
+  primaryContactName: string | null;
+  handoffUrl: string | null;
   createdAt: string | null;
 };
 
@@ -227,14 +255,15 @@ export async function fetchUserEmails(ids: string[]): Promise<string[]> {
 /** Full-column read of one deal, for the detail drawer. */
 export async function fetchDealDetail(dealId: string): Promise<DealDetail | null> {
   if (!process.env.MONDAY_API_TOKEN) return null;
-  const data = await mf<{ items: Array<{ id: string; name: string; created_at: string | null; column_values: Array<{ id: string; text: string | null; value: string | null }> }> }>(
-    `query ($ids: [ID!]) { items(ids: $ids) { id name created_at column_values(ids: ${JSON.stringify(Object.values(DEAL_COLS))}) { id text value } } }`,
+  const data = await mf<{ items: Array<{ id: string; name: string; created_at: string | null; column_values: Array<{ id: string; text: string | null; value: string | null; linked_item_ids?: string[] | null }> }> }>(
+    `query ($ids: [ID!]) { items(ids: $ids) { id name created_at column_values(ids: ${JSON.stringify(Object.values(DEAL_COLS))}) { id text value ... on BoardRelationValue { linked_item_ids } } } }`,
     { ids: [dealId] }
   );
   const it = data.items?.[0];
   if (!it) return null;
   const cv = new Map(it.column_values.map((c) => [c.id, c.text ?? ""]));
   const rawVal = new Map(it.column_values.map((c) => [c.id, c.value ?? ""]));
+  const linkedIds = new Map(it.column_values.map((c) => [c.id, c.linked_item_ids ?? []]));
   const t = (id: string) => cv.get(id) ?? "";
   const list = (id: string) => (t(id) ? t(id).split(",").map((s) => s.trim()).filter(Boolean) : []);
   let ownerIds: string[] = [];
@@ -243,6 +272,28 @@ export async function fetchDealDetail(dealId: string): Promise<DealDetail | null
     ownerIds = (pv.personsAndTeams ?? []).filter((p) => p.kind === "person").map((p) => String(p.id));
   } catch {
     /* no owner */
+  }
+  // The POC is a board_relation: Monday returns its text/value as null here, so
+  // the linked id only comes through the BoardRelationValue fragment. Resolve the
+  // contact's display name with a tiny follow-up read (the text column is empty).
+  const primaryContactId = linkedIds.get(DEAL_COLS.primaryContact)?.[0] ?? null;
+  let primaryContactName: string | null = cv.get(DEAL_COLS.primaryContact) || null;
+  if (primaryContactId && !primaryContactName) {
+    try {
+      const cData = await mf<{ items: Array<{ name: string }> }>(`query ($ids: [ID!]) { items(ids: $ids) { name } }`, { ids: [primaryContactId] });
+      primaryContactName = cData.items?.[0]?.name ?? null;
+    } catch {
+      /* name is best-effort — the id still links the contact */
+    }
+  }
+  // Handoff link (set by the Won pipeline). Fall back to the brief-tool URL so a
+  // just-Won deal shows a working handoff link before the webhook stamps it.
+  let handoffUrl: string | null = null;
+  try {
+    const lv = JSON.parse(rawVal.get(DEAL_COLS.handoff) || "{}") as { url?: string };
+    handoffUrl = lv.url || null;
+  } catch {
+    /* no handoff yet */
   }
   return {
     id: it.id,
@@ -255,6 +306,7 @@ export async function fetchDealDetail(dealId: string): Promise<DealDetail | null
     dealType: t(DEAL_COLS.dealType),
     leadSource: t(DEAL_COLS.leadSource),
     vertical: t(DEAL_COLS.vertical),
+    verticalType: t(DEAL_COLS.verticalType),
     rank: t(DEAL_COLS.rank),
     brand: t(DEAL_COLS.brand),
     service: list(DEAL_COLS.service),
@@ -265,12 +317,18 @@ export async function fetchDealDetail(dealId: string): Promise<DealDetail | null
     nextStep: t(DEAL_COLS.nextStep),
     nextStepDate: t(DEAL_COLS.nextStepDate) || null,
     lostReason: t(DEAL_COLS.lostReason),
+    primaryContactId,
+    primaryContactName,
+    handoffUrl,
     createdAt: it.created_at ?? null,
   };
 }
 
 function columnValueFor(field: DealField, value: unknown): Record<string, unknown> {
   switch (field) {
+    case "name":
+      // The Monday item name — set via the special "name" key, not a column id.
+      return { name: String(value ?? "") };
     case "stage":
     case "dealType":
     case "leadSource":
@@ -288,12 +346,18 @@ function columnValueFor(field: DealField, value: unknown): Record<string, unknow
       return { [DEAL_COLS.nextStepDate]: value ? { date: String(value) } : {} };
     case "service":
       return { [DEAL_COLS.service]: { labels: Array.isArray(value) ? (value as string[]) : [] } };
+    case "verticalType":
+      // dropdown (single-select) — write as a one-item labels array, or clear.
+      return { [DEAL_COLS.verticalType]: value ? { labels: [String(value)] } : { labels: [] } };
     case "company":
     case "property":
     case "nextStep":
       return { [DEAL_COLS[field]]: String(value ?? "") };
     case "owner":
       return { [DEAL_COLS.person]: { personsAndTeams: (Array.isArray(value) ? (value as string[]) : []).map((id) => ({ id: Number(id), kind: "person" })) } };
+    case "primaryContact":
+      // board_relation (connect boards) — link one Contacts-board item, or clear.
+      return { [DEAL_COLS.primaryContact]: value ? { item_ids: [Number(value)] } : { item_ids: [] } };
   }
 }
 
@@ -398,4 +462,26 @@ export async function logDealActivity(dealId: string, kind: ActivityKind, note: 
     { item: dealId, body }
   );
   return { id: data.create_update.id, kind, note: clean, author: repName || "You", at: data.create_update.created_at };
+}
+
+// Post a raw update to a deal (no "kind:" prefix) — used for the travel-quote
+// request so it reads cleanly in the deal's thread, the same place reps already
+// post these by hand.
+export async function postDealUpdate(dealId: string, body: string): Promise<{ id: string; created_at: string }> {
+  if (!process.env.MONDAY_API_TOKEN) throw new Error("MONDAY_API_TOKEN is not set");
+  const data = await mf<{ create_update: { id: string; created_at: string } }>(
+    `mutation ($item: ID!, $body: String!) { create_update(item_id: $item, body: $body) { id created_at } }`,
+    { item: dealId, body }
+  );
+  return data.create_update;
+}
+
+// Send a Monday in-app notification to a user, pointing at the deal item.
+// Best-effort — callers wrap this so a notify failure never fails the action.
+export async function notifyUserOnDeal(userId: string, dealId: string, text: string): Promise<void> {
+  if (!process.env.MONDAY_API_TOKEN) return;
+  await mf(
+    `mutation ($user: ID!, $target: ID!, $text: String!) { create_notification(user_id: $user, target_id: $target, text: $text, target_type: Project) { id } }`,
+    { user: userId, target: dealId, text }
+  );
 }

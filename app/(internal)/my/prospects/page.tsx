@@ -5,6 +5,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ChevronLeft, UserSearch, KanbanSquare, Contact } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
+import { isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
 import { ProspectsList } from "@/components/my/prospects-list";
 import { fetchProspects } from "@/lib/monday/prospects";
@@ -19,13 +20,11 @@ export default async function ProspectsPage() {
   const email = user?.email ?? null;
 
   const e = (email ?? "").toLowerCase();
-  const leadership = ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(e);
+  const leadership = isLeadership(e);
   let allowed = leadership;
   if (!allowed && e) {
     const { data } = await supabase.from("team_profiles").select("department, title").eq("email", e).maybeSingle();
-    const dept = (data?.department ?? "").toLowerCase();
-    const title = (data?.title ?? "").toLowerCase();
-    allowed = dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
+    allowed = isSalesRole(e, data?.department as string | null, data?.title as string | null);
   }
   if (!allowed) redirect("/my");
 

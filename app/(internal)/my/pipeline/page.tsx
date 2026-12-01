@@ -3,8 +3,9 @@
 
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChevronLeft, KanbanSquare, ArrowUpRight, UserSearch, Contact, BarChart3 } from "lucide-react";
+import { ChevronLeft, KanbanSquare, ArrowUpRight, UserSearch, Contact, TrendingUp } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
+import { isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
 import { PipelineBoard } from "@/components/my/pipeline-board";
 import { loadPipelineDeals } from "@/lib/monday/pipeline-board";
@@ -20,17 +21,13 @@ export default async function PipelinePage() {
 
   // Gate: sales dept / role or leadership.
   const e = (email ?? "").toLowerCase();
-  const leadership = ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(e);
+  const leadership = isLeadership(e);
   let allowed = leadership;
   let viewerName = "";
   if (e) {
     const { data: prof } = await supabase.from("team_profiles").select("department, title, name").eq("email", e).maybeSingle();
     viewerName = (prof?.name as string) ?? "";
-    if (!allowed) {
-      const dept = (prof?.department ?? "").toLowerCase();
-      const title = (prof?.title ?? "").toLowerCase();
-      allowed = dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
-    }
+    if (!allowed) allowed = isSalesRole(e, prof?.department as string | null, prof?.title as string | null);
   }
   if (!allowed) redirect("/my");
 
@@ -56,7 +53,7 @@ export default async function PipelinePage() {
             href="/my/sales"
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
           >
-            <BarChart3 className="h-3.5 w-3.5" /> Dashboard
+            <TrendingUp className="h-3.5 w-3.5" /> Sales
           </Link>
           <Link
             href="/my/contacts"
@@ -86,7 +83,7 @@ export default async function PipelinePage() {
       ) : data.cards.length === 0 ? (
         <div className="panel p-8 text-center text-[14px] text-muted-foreground">No active deals in the pipeline right now.</div>
       ) : (
-        <PipelineBoard initialCards={data.cards} reps={data.reps} viewerName={viewerName.trim()} />
+        <PipelineBoard initialCards={data.cards} reps={data.reps} recentWon={data.recentWon} viewerName={viewerName.trim()} />
       )}
     </PageContainer>
   );

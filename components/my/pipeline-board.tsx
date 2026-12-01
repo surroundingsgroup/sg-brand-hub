@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Flame, ArrowUpRight, GripVertical, CalendarClock, Search, Bookmark, X, Plus, Footprints } from "lucide-react";
+import { Flame, ArrowUpRight, GripVertical, CalendarClock, Search, Bookmark, X, Plus, Footprints, Trophy } from "lucide-react";
 import { moveDeal, createDealRecord } from "@/app/(internal)/my/pipeline/actions";
 import { PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, type PipelineCard } from "@/lib/monday/pipeline-board";
 import { stageHsl } from "@/lib/monday/stage-colors";
@@ -13,12 +13,19 @@ import { CreateRecordDialog, type CreateField } from "@/components/my/create-rec
 
 const DEAL_CREATE_FIELDS: CreateField[] = [
   { key: "name", label: "Deal name", type: "text", required: true, placeholder: "e.g. Acme — Social retainer" },
-  { key: "company", label: "Company", type: "text", half: true },
+  { key: "company", label: "Client", type: "client", half: true, placeholder: "Search your clients…" },
   { key: "value", label: "Deal value", type: "number", half: true, prefix: "$", placeholder: "0" },
   { key: "stage", label: "Stage", type: "select", options: CREATE_STAGES, half: true },
   { key: "dealType", label: "Deal type", type: "select", options: DEAL_OPTIONS.dealType, half: true, placeholder: "—" },
+  { key: "leadSource", label: "Lead source", type: "select", options: DEAL_OPTIONS.leadSource, half: true, placeholder: "—" },
+  { key: "brand", label: "Brand", type: "select", options: DEAL_OPTIONS.brand, half: true, placeholder: "—" },
   { key: "vertical", label: "Vertical", type: "select", options: DEAL_OPTIONS.vertical, half: true, placeholder: "—" },
+  { key: "verticalType", label: "Vertical type", type: "select", options: DEAL_OPTIONS.verticalType, half: true, placeholder: "—" },
+  { key: "rank", label: "Deal rank", type: "select", options: DEAL_OPTIONS.rank, half: true, placeholder: "—" },
+  { key: "prob", label: "Close probability (%)", type: "number", half: true, placeholder: "0" },
   { key: "close", label: "Close date", type: "date", half: true },
+  { key: "property", label: "Property / project", type: "text", placeholder: "If the client owns several" },
+  { key: "nextStep", label: "Next step", type: "text", placeholder: "The opening move — e.g. Send capabilities deck" },
   { key: "owner", label: "Owner (BD / AM)", type: "people" },
 ];
 
@@ -67,7 +74,7 @@ const filterSelectCls = "rounded-lg border border-border bg-panel px-2.5 py-1.5 
 type SavedView = { name: string; rep: string | null; vertical: string | null; dealType: string | null; search: string; quick: string[] };
 const VIEWS_KEY = "sg-pipeline-views";
 
-export function PipelineBoard({ initialCards, reps, viewerName = "" }: { initialCards: PipelineCard[]; reps: string[]; viewerName?: string }) {
+export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName = "" }: { initialCards: PipelineCard[]; reps: string[]; recentWon?: PipelineCard[]; viewerName?: string }) {
   const [cards, setCards] = useState<PipelineCard[]>(initialCards);
   // Default the board to the person viewing it (their own deals); they can clear
   // the rep chip to see everyone.
@@ -119,6 +126,16 @@ export function PipelineBoard({ initialCards, reps, viewerName = "" }: { initial
     if (quick.has("overdue") && !(c.closeDate && days(c.closeDate) < 0)) return false;
     if (quick.has("nostep") && c.nextStep.trim()) return false;
     if (quick.has("followup") && !(c.nextStepDate && days(c.nextStepDate) < 0)) return false;
+    return true;
+  });
+
+  // Recently-won lane respects the person / vertical / type / search filters
+  // (but not the open-deal quick filters like hot / stalled / no-next-step).
+  const visibleWon = recentWon.filter((c) => {
+    if (rep && !c.owners.includes(rep)) return false;
+    if (vertical && c.vertical !== vertical) return false;
+    if (dealType && c.dealType !== dealType) return false;
+    if (q && !`${c.company} ${c.property} ${c.owner}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -234,7 +251,9 @@ export function PipelineBoard({ initialCards, reps, viewerName = "" }: { initial
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {/* One horizontal-scroll strip on phones (keeps the board reachable),
+            wraps normally on desktop. */}
+        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 [&::-webkit-scrollbar]:hidden [scrollbar-width:none] [&>*]:flex-none md:mx-0 md:flex-wrap md:overflow-visible md:px-0 md:pb-0">
           <Chip active={!rep} onClick={() => setRep(null)}>
             Everyone
           </Chip>
@@ -394,6 +413,51 @@ export function PipelineBoard({ initialCards, reps, viewerName = "" }: { initial
             </div>
           );
         })}
+
+        {recentWon.length > 0 ? (
+          <div className="flex w-[280px] flex-none flex-col rounded-xl border border-emerald-500/30 bg-emerald-500/[0.04] p-2.5">
+            <div className="mb-1.5 flex items-center justify-between gap-2 border-b-2 border-emerald-500/40 px-1 pb-2">
+              <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                <Trophy className="h-3.5 w-3.5 flex-none text-emerald-500" /> Recently Won
+              </span>
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {visibleWon.length} · {usd(visibleWon.reduce((s, c) => s + c.value, 0))}
+              </span>
+            </div>
+            <div className="mb-2 px-1 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground/70">Closed · last 30 days</div>
+            <div className="min-h-[120px] flex-1 space-y-2">
+              {visibleWon.length === 0 ? (
+                <div className="flex h-[88px] items-center justify-center rounded-lg border border-dashed border-border/60 px-2 text-center text-[11.5px] text-muted-foreground">Nothing closed here in the last 30 days.</div>
+              ) : (
+                visibleWon.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setDrawer({ id: c.id, name: c.property || c.company })}
+                    title={c.name}
+                    style={{ borderLeft: "3px solid hsl(142 60% 42%)" }}
+                    className="group w-full rounded-lg border border-emerald-500/25 bg-panel p-2.5 text-left shadow-panel transition hover:border-emerald-500/50 hover:shadow-panel-hover"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
+                      <span className="flex-none text-[12.5px] font-bold tabular-nums text-foreground">{usd(c.value)}</span>
+                    </div>
+                    {c.property && c.company && c.company !== c.property ? <div className="truncate text-[11px] text-muted-foreground">{c.company}</div> : null}
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[8px] font-semibold text-secondary-foreground">{initials(c.owner)}</span>
+                        {c.owner.split(" ")[0]}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                        <Trophy className="h-3 w-3" /> {shortDate(c.closeDate)}
+                      </span>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <p className="mt-3 text-[12px] text-muted-foreground">

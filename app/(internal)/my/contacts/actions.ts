@@ -1,19 +1,13 @@
 "use server";
 
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
+import { isSalesEmail } from "@/lib/sales-access";
 import { fetchContactDetail, setContactField, createContact, CONTACT_OPTIONS, type ContactField, type ContactDetail } from "@/lib/monday/contacts";
 
 export type ContactResult = { ok: true } | { ok: false; error: string };
 
 async function isSales(email: string | null): Promise<boolean> {
-  if (!email) return false;
-  const e = email.toLowerCase();
-  if (["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(e)) return true;
-  const supabase = createSupabaseServerClient();
-  const { data } = await supabase.from("team_profiles").select("department, title").eq("email", e).maybeSingle();
-  const dept = (data?.department ?? "").toLowerCase();
-  const title = (data?.title ?? "").toLowerCase();
-  return dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
+  return isSalesEmail(email);
 }
 
 export async function loadContactDetail(id: string): Promise<{ ok: true; contact: ContactDetail } | { ok: false; error: string }> {

@@ -124,22 +124,31 @@ async function readProjectStatusLabels(): Promise<string[]> {
 }
 
 // ── AM request fail-safe ─────────────────────────────────────────────────────
-// When an account manager requests a date change from the Hub, we raise a
-// visible flag on the All Projects board (a separate column, so it never
-// overwrites the real production status) and notify the coordinator + creative
-// lead directly. Labels are created on the board the first time they're used.
-const AM_REQUEST_COL = "color_mm9e9c9g";
+// When an account manager requests a date change or cancellation from the Hub,
+// we move the item's main Project Status (to "Reschedule Requested" /
+// "Cancel Requested") so the coordinator sees it in the board view even if the
+// tag/notification is missed, and notify the coordinator + creative lead
+// directly. The request label is created on the board the first time it's used.
 
-/** Set the "AM Request" flag on an All Projects item (creates the label if the
- *  board doesn't have it yet). Pass "" to clear it. */
-export async function setAmRequestFlag(itemId: string, label: string): Promise<void> {
+/** Set the main Project Status (column id "status") to a label, creating the
+ *  label on the board if it isn't there yet. changeProjectStatus() above assumes
+ *  the label already exists; this variant passes create_labels_if_missing so a
+ *  brand-new request status (e.g. "Cancel Requested") lands the first time it's
+ *  used, before anyone has added it to the board by hand. */
+export async function setProjectStatusCreatingLabel(itemId: string, label: string): Promise<void> {
   const boardId = process.env.MONDAY_BOARD_ID_ALL_PROJECTS;
   if (!boardId) throw new Error("MONDAY_BOARD_ID_ALL_PROJECTS is not set");
+  const columnValues = JSON.stringify({ status: { label } });
   await mondayFetch(
-    `mutation ($boardId: ID!, $itemId: ID!, $columnId: String!, $val: String!) {
-      change_simple_column_value(board_id: $boardId, item_id: $itemId, column_id: $columnId, value: $val, create_labels_if_missing: true) { id }
+    `mutation ($boardId: ID!, $itemId: ID!, $vals: JSON!) {
+      change_multiple_column_values(
+        board_id: $boardId
+        item_id: $itemId
+        column_values: $vals
+        create_labels_if_missing: true
+      ) { id }
     }`,
-    { boardId: String(boardId), itemId: String(itemId), columnId: AM_REQUEST_COL, val: label }
+    { boardId: String(boardId), itemId: String(itemId), vals: columnValues }
   );
 }
 

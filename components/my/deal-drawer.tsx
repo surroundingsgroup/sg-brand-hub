@@ -3,11 +3,13 @@
 // Deal detail drawer — open a deal, edit any field inline; every change writes
 // straight to the Monday Deals board. The core of working the CRM from the hub.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock } from "lucide-react";
-import { loadDealDetail, saveDealField, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails } from "@/app/(internal)/my/pipeline/actions";
-import { DEAL_OPTIONS, ACTIVITY_KINDS, type DealDetail, type DealField, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
+import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock, Trophy, Sprout, Plane } from "lucide-react";
+import { loadDealDetail, saveDealField, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
+import { ClientCombo } from "@/components/my/client-combo";
+import { ContactCombo } from "@/components/my/contact-combo";
+import { DEAL_OPTIONS, PIPELINE_STAGES, ACTIVITY_KINDS, type DealDetail, type DealField, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
 import type { DealReplyStatus } from "@/lib/deals/email-status";
 import { stageHsl } from "@/lib/monday/stage-colors";
 import { cn } from "@/lib/utils";
@@ -65,6 +67,14 @@ function usd(n: number): string {
 const inputCls =
   "w-full rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-foreground outline-none transition-colors focus:border-foreground/45";
 
+// Compact labels for the stage stepper pills.
+const STAGE_SHORT: Record<string, string> = {
+  "Discovery Set": "Discovery",
+  "Capabilities Review": "Capabilities",
+  "Proposal Sent": "Proposal",
+  Negotiation: "Negotiation",
+};
+
 function Field({ label, saving, children }: { label: string; saving?: boolean; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
@@ -95,6 +105,14 @@ export function DealDrawer({
   const [deal, setDeal] = useState<DealDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState<DealField | null>(null);
+  // Won/Lost "arm" a confirm before firing (they trigger the client-board +
+  // invoice cascade on Monday); pipeline stages set on a single tap.
+  const [stageArm, setStageArm] = useState<string | null>(null);
+  // Request-travel-quote form (collapsed by default).
+  const emptyTravel: TravelQuoteRequest = { destination: "", dates: "", travelers: "", departFrom: "", nightsBefore: "", nightsAfter: "", onboard: "TBD", toPrice: "", notes: "" };
+  const [travelOpen, setTravelOpen] = useState(false);
+  const [travel, setTravel] = useState<TravelQuoteRequest>(emptyTravel);
+  const [travelBusy, setTravelBusy] = useState(false);
   const [team, setTeam] = useState<Array<{ id: string; name: string }>>([]);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [activity, setActivity] = useState<DealActivity[] | null>(null);
@@ -161,6 +179,58 @@ export function DealDrawer({
     }
     toast.success("Saved to Monday");
     onSaved?.({ stage: field === "stage" ? String(value) : undefined, value: field === "value" ? Number(value) : undefined });
+  }
+
+  // Pipeline stages set on one tap; Won/Lost arm once, then fire on the next tap.
+  function pickStage(s: string) {
+    if (!deal || deal.stage === s) {
+      setStageArm(null);
+      return;
+    }
+    if (s === "Won" || s === "Lost") {
+      if (stageArm === s) {
+        setStageArm(null);
+        void save("stage", s, { stage: s });
+      } else {
+        setStageArm(s);
+      }
+      return;
+    }
+    setStageArm(null);
+    void save("stage", s, { stage: s });
+  }
+
+  // Drop the armed confirm if the user doesn't follow through quickly.
+  useEffect(() => {
+    if (!stageArm) return;
+    const t = setTimeout(() => setStageArm(null), 4500);
+    return () => clearTimeout(t);
+  }, [stageArm]);
+
+  function toggleTravel() {
+    if (!travelOpen && !travel.destination && deal) {
+      setTravel((t) => ({ ...t, destination: deal.property || deal.company || "" }));
+    }
+    setTravelOpen((o) => !o);
+  }
+
+  async function submitTravel(e: FormEvent) {
+    e.preventDefault();
+    if (!deal || travelBusy) return;
+    setTravelBusy(true);
+    const r = await requestTravelQuote(dealId, travel, deal.service);
+    setTravelBusy(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    toast.success("Travel quote requested — logged on the deal");
+    setTravelOpen(false);
+    setTravel(emptyTravel);
+    setDeal((cur) => (cur ? { ...cur, service: Array.from(new Set([...cur.service, "Travel Quote"])) } : cur));
+    loadDealActivity(dealId)
+      .then((res) => { if (res.ok) setActivity(res.activity); })
+      .catch(() => {});
   }
 
   function SelectField({ label, field, value }: { label: string; field: DealField; value: string }) {
@@ -323,8 +393,116 @@ export function DealDrawer({
 
             <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} />
 
-            <div className="grid grid-cols-2 gap-3">
-              <SelectField label="Stage" field="stage" value={deal.stage} />
+            {/* Stage — one-tap pipeline + Won/Lost/Nurture, so a deal moves (and
+                closes) without leaving the CRM. Won/Lost confirm once first. */}
+            <div>
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                Stage {saving === "stage" ? <Loader2 className="h-3 w-3 animate-spin text-accent" /> : null}
+              </div>
+              <div className="flex gap-1">
+                {PIPELINE_STAGES.map((s, i) => {
+                  const curIdx = (PIPELINE_STAGES as readonly string[]).indexOf(deal.stage);
+                  const active = deal.stage === s;
+                  const done = (curIdx > i && curIdx !== -1) || deal.stage === "Won";
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => pickStage(s)}
+                      aria-pressed={active}
+                      className={cn(
+                        "min-w-0 flex-1 truncate rounded-lg border px-1 py-2 text-[11px] font-semibold transition",
+                        active
+                          ? "border-accent bg-accent text-background shadow-panel"
+                          : done
+                            ? "border-accent/40 bg-accent-soft text-accent-foreground"
+                            : "border-border bg-panel text-muted-foreground hover:bg-secondary"
+                      )}
+                    >
+                      {STAGE_SHORT[s] ?? s}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => pickStage("Won")}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[12px] font-semibold transition",
+                    deal.stage === "Won"
+                      ? "border-emerald-500 bg-emerald-500 text-white"
+                      : stageArm === "Won"
+                        ? "border-emerald-500 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                        : "border-emerald-500/40 bg-emerald-500/5 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                  )}
+                >
+                  <Trophy className="h-3.5 w-3.5 flex-none" /> {deal.stage === "Won" ? "Won" : stageArm === "Won" ? "Confirm?" : "Won"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => pickStage("Lost")}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[12px] font-semibold transition",
+                    deal.stage === "Lost"
+                      ? "border-rose-500 bg-rose-500 text-white"
+                      : stageArm === "Lost"
+                        ? "border-rose-500 bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                        : "border-rose-500/40 bg-rose-500/5 text-rose-600 hover:bg-rose-500/10 dark:text-rose-300"
+                  )}
+                >
+                  <X className="h-3.5 w-3.5 flex-none" /> {deal.stage === "Lost" ? "Lost" : stageArm === "Lost" ? "Confirm?" : "Lost"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => pickStage("Nurture")}
+                  className={cn(
+                    "inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[12px] font-semibold transition",
+                    deal.stage === "Nurture"
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-panel text-muted-foreground hover:bg-secondary"
+                  )}
+                >
+                  <Sprout className="h-3.5 w-3.5 flex-none" /> Nurture
+                </button>
+              </div>
+              {stageArm ? (
+                <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  {stageArm === "Won"
+                    ? "Marking Won fires the client handoff + invoice on Monday. Tap Won again to confirm."
+                    : "Tap Lost again to confirm."}
+                </p>
+              ) : null}
+            </div>
+
+            {/* Client handoff — the onboarding/handoff entry point, right where the
+                deal was just Won. Request invoice + upload contract + start the brief. */}
+            {deal.stage === "Won" ? (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/[0.06] p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <Trophy className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold text-foreground">Client handoff &amp; onboarding</div>
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">Request the invoice, upload the signed contract, and start the project brief — all from the handoff screen.</p>
+                    <a
+                      href={deal.handoffUrl ?? `https://briefs.surroundingsgroup.com/won/${deal.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[12.5px] font-semibold text-white transition-opacity hover:opacity-90"
+                    >
+                      Open handoff <ArrowUpRight className="h-3.5 w-3.5" />
+                    </a>
+                    {!deal.handoffUrl ? (
+                      <p className="mt-2 text-[11px] text-muted-foreground">Just marked Won? Give it a few seconds to build the client board, then reopen this deal for the live link.</p>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-3 min-[460px]:grid-cols-2">
               <SelectField label="Deal rank" field="rank" value={deal.rank} />
               <NumberField label="Deal value" field="value" value={deal.value} prefix="$" />
               <NumberField label="Close probability" field="prob" value={deal.prob} suffix="%" />
@@ -334,6 +512,7 @@ export function DealDrawer({
               <SelectField label="Deal type" field="dealType" value={deal.dealType} />
               <SelectField label="Lead source" field="leadSource" value={deal.leadSource} />
               <SelectField label="Vertical" field="vertical" value={deal.vertical} />
+              <SelectField label="Vertical type" field="verticalType" value={deal.verticalType} />
               <SelectField label="Brand" field="brand" value={deal.brand} />
             </div>
 
@@ -344,7 +523,20 @@ export function DealDrawer({
               </div>
             ) : null}
 
-            <TextField label="Company" field="company" value={deal.company} />
+            <TextField label="Deal name" field="name" value={deal.name} />
+
+            <Field label="Client" saving={saving === "company"}>
+              <ClientCombo value={deal.company} onCommit={(name) => save("company", name, { company: name })} saveOn="blur" className={inputCls} placeholder="Search your clients…" />
+            </Field>
+
+            <Field label="Point of contact" saving={saving === "primaryContact"}>
+              <ContactCombo
+                value={deal.primaryContactId ? { id: deal.primaryContactId, name: deal.primaryContactName ?? "" } : null}
+                onCommit={(c) => save("primaryContact", c?.id ?? "", { primaryContactId: c?.id ?? null, primaryContactName: c?.name ?? null })}
+                className={inputCls}
+                placeholder="Search contacts…"
+              />
+            </Field>
             <TextField label="Property / project" field="property" value={deal.property} />
 
             {/* Service types — multi-select chips */}
@@ -371,6 +563,65 @@ export function DealDrawer({
                 })}
               </div>
             </Field>
+
+            {/* Request travel quote — flights + lodging for the shoot, captured on
+                the deal and routed to the travel owner (no more ad-hoc @mentions). */}
+            <div className="rounded-xl border border-border bg-secondary/30 p-3">
+              <button type="button" onClick={toggleTravel} aria-expanded={travelOpen} className="flex w-full items-center gap-2.5 text-left">
+                <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-accent-soft text-accent-foreground">
+                  <Plane className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[12.5px] font-semibold text-foreground">Request travel quote</span>
+                  <span className="block text-[11px] text-muted-foreground">Flights + lodging for the shoot — logged on the deal, sent to the travel owner</span>
+                </span>
+                <ChevronDown className={cn("h-4 w-4 flex-none text-muted-foreground transition-transform", travelOpen && "rotate-180")} />
+              </button>
+              {travelOpen ? (
+                <form onSubmit={submitTravel} className="mt-3 space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 min-[460px]:grid-cols-2">
+                    <Field label="Destination / vessel">
+                      <input className={inputCls} value={travel.destination} onChange={(e) => setTravel((t) => ({ ...t, destination: e.target.value }))} placeholder="EVEXIAS I — Saint Thomas" />
+                    </Field>
+                    <Field label="Shoot date(s)">
+                      <input className={inputCls} value={travel.dates} onChange={(e) => setTravel((t) => ({ ...t, dates: e.target.value }))} placeholder="Dec 12–13, 2026" />
+                    </Field>
+                    <Field label="Who's traveling">
+                      <input className={inputCls} value={travel.travelers} onChange={(e) => setTravel((t) => ({ ...t, travelers: e.target.value }))} placeholder="2 creators" />
+                    </Field>
+                    <Field label="Departing from">
+                      <input className={inputCls} value={travel.departFrom} onChange={(e) => setTravel((t) => ({ ...t, departFrom: e.target.value }))} placeholder="MIA / home airports" />
+                    </Field>
+                    <Field label="Nights before">
+                      <input className={inputCls} value={travel.nightsBefore} onChange={(e) => setTravel((t) => ({ ...t, nightsBefore: e.target.value }))} placeholder="1" inputMode="numeric" />
+                    </Field>
+                    <Field label="Nights after">
+                      <input className={inputCls} value={travel.nightsAfter} onChange={(e) => setTravel((t) => ({ ...t, nightsAfter: e.target.value }))} placeholder="1" inputMode="numeric" />
+                    </Field>
+                    <Field label="Onboard stay possible?">
+                      <select className={inputCls} value={travel.onboard} onChange={(e) => setTravel((t) => ({ ...t, onboard: e.target.value }))}>
+                        <option value="TBD">TBD with broker</option>
+                        <option value="Yes">Yes</option>
+                        <option value="No">No</option>
+                      </select>
+                    </Field>
+                    <Field label="Price specifically">
+                      <input className={inputCls} value={travel.toPrice} onChange={(e) => setTravel((t) => ({ ...t, toPrice: e.target.value }))} placeholder="Accommodation" />
+                    </Field>
+                  </div>
+                  <Field label="Notes">
+                    <textarea className={cn(inputCls, "min-h-[52px] resize-y")} value={travel.notes} onChange={(e) => setTravel((t) => ({ ...t, notes: e.target.value }))} placeholder="Anything the broker/client said — e.g. asking if we can stay onboard; include hotel for now." />
+                  </Field>
+                  <button
+                    type="submit"
+                    disabled={travelBusy}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 py-2.5 text-[13px] font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {travelBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plane className="h-4 w-4" />} Send travel request
+                  </button>
+                </form>
+              ) : null}
+            </div>
 
             {/* Owner (BD / AM) — editable people picker */}
             <Field label="Owner (BD / AM)" saving={saving === "owner"}>

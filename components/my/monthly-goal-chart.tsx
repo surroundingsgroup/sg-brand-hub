@@ -39,6 +39,8 @@ const GOAL_COLOR = "hsl(84 16% 52%)"; // muted sage — the hub's secondary char
 
 export function MonthlyGoalChart({ rows, show = true, year: yearProp }: { rows: MonthRow[]; show?: boolean; year?: number }) {
   const [kind, setKind] = useState<Kind>("newBusiness");
+  // Tap the Goal legend to drop the goal bars and read the actuals on their own.
+  const [showGoal, setShowGoal] = useState(true);
   // Prefer the server-anchored year passed by the parent (hydration-safe); fall
   // back to the client clock only if a caller doesn't provide one.
   const fallbackYear = useMemo(() => new Date().getFullYear(), []);
@@ -50,7 +52,7 @@ export function MonthlyGoalChart({ rows, show = true, year: yearProp }: { rows: 
   const goalPer = MONTH_GOAL[kind];
   const actualOf = (m: MonthRow) => (kind === "newBusiness" ? m.newBusiness : kind === "oneTime" ? m.oneTime : m.retainer);
 
-  const max = Math.max(goalPer, 1, ...months.map(actualOf));
+  const max = Math.max(1, ...months.map(actualOf), showGoal ? goalPer : 0);
   const ytdGoal = goalPer * months.length;
   const ytdActual = months.reduce((s, m) => s + actualOf(m), 0);
   const pct = ytdGoal > 0 ? (ytdActual / ytdGoal) * 100 : 0;
@@ -80,11 +82,18 @@ export function MonthlyGoalChart({ rows, show = true, year: yearProp }: { rows: 
         </div>
       </div>
 
-      {/* legend */}
+      {/* legend — the Goal swatch is a toggle (tap to hide/show the goal bars) */}
       <div className="mb-2 flex items-center gap-4 text-[11px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-sm" style={{ background: GOAL_COLOR }} /> Goal {money(goalPer)}/mo
-        </span>
+        <button
+          type="button"
+          onClick={() => setShowGoal((v) => !v)}
+          aria-pressed={showGoal}
+          title={showGoal ? "Hide the goal bars" : "Show the goal bars"}
+          className={cn("inline-flex items-center gap-1.5 rounded-full px-1 transition-opacity hover:text-foreground", showGoal ? "" : "opacity-45")}
+        >
+          <span className="h-2.5 w-2.5 rounded-sm border" style={{ background: showGoal ? GOAL_COLOR : "transparent", borderColor: GOAL_COLOR }} />
+          <span className={cn(showGoal ? "" : "line-through")}>Goal {money(goalPer)}/mo</span>
+        </button>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-sm" style={{ background: "hsl(var(--accent))" }} /> Actual
         </span>
@@ -103,12 +112,14 @@ export function MonthlyGoalChart({ rows, show = true, year: yearProp }: { rows: 
               <div key={m.key} className="flex min-w-0 flex-1 flex-col items-center gap-1">
                 <div className="flex h-4 items-end text-[9px] font-semibold tabular-nums text-foreground">{a >= 1000 ? kLabel(a) : ""}</div>
                 <div className="flex w-full items-end justify-center gap-[3px]" style={{ height: 120 }}>
+                  {showGoal ? (
+                    <div
+                      className="w-1/2 max-w-[13px] rounded-t-[3px]"
+                      style={{ height: `${gH}px`, background: GOAL_COLOR, transition: "height .6s cubic-bezier(.22,.61,.36,1)", transitionDelay: `${i * 30}ms` }}
+                    />
+                  ) : null}
                   <div
-                    className="w-1/2 max-w-[13px] rounded-t-[3px]"
-                    style={{ height: `${gH}px`, background: GOAL_COLOR, transition: "height .6s cubic-bezier(.22,.61,.36,1)", transitionDelay: `${i * 30}ms` }}
-                  />
-                  <div
-                    className="w-1/2 max-w-[13px] rounded-t-[3px]"
+                    className={cn("max-w-[13px] rounded-t-[3px]", showGoal ? "w-1/2" : "w-[13px]")}
                     style={{
                       height: `${aH}px`,
                       background: m.current ? "hsl(var(--accent))" : "hsl(var(--accent) / 0.78)",

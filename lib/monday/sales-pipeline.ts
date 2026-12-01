@@ -106,7 +106,7 @@ export type OpenDeal = {
 
 export type StageBar = { stage: string; count: number; value: number };
 export type OwnerStat = { owner: string; count: number; value: number };
-export type MonthPoint = { key: string; label: string; value: number; oneTime: number; retainer: number; newBusiness: number; current: boolean };
+export type MonthPoint = { key: string; label: string; value: number; oneTime: number; retainer: number; newBusiness: number; count: number; current: boolean };
 export type VerticalStat = { vertical: string; value: number; count: number };
 export type WeekPoint = { label: string; count: number };
 export type ServiceStat = { service: string; value: number; count: number };
@@ -462,6 +462,7 @@ export async function loadSalesPipeline(): Promise<SalesPipeline | null> {
     const bucketOne = new Map<string, number>(months.map((m) => [m.key, 0])); // one-time projects won / month
     const bucketRet = new Map<string, number>(months.map((m) => [m.key, 0])); // NEW retainer value won / month
     const bucketNew = new Map<string, number>(months.map((m) => [m.key, 0])); // all NEW business won / month
+    const bucketCount = new Map<string, number>(months.map((m) => [m.key, 0])); // won deal count / month (for the month stepper)
     let ytdValue = 0;
     let ytdCount = 0;
     let monthValue = 0;
@@ -484,6 +485,7 @@ export async function loadSalesPipeline(): Promise<SalesPipeline | null> {
       const notReturning = !RETURNING_SOURCES.has(src); // new business = not from a returning / existing client
       if (bucket.has(mk)) {
         bucket.set(mk, (bucket.get(mk) ?? 0) + value); // all closed revenue
+        bucketCount.set(mk, (bucketCount.get(mk) ?? 0) + 1); // deals won that month
         if (ONE_OFF_TYPES.has(t)) bucketOne.set(mk, (bucketOne.get(mk) ?? 0) + value);
         if (RECURRING_TYPES.has(t) && notReturning) bucketRet.set(mk, (bucketRet.get(mk) ?? 0) + value); // new retainers only
         if (notReturning) bucketNew.set(mk, (bucketNew.get(mk) ?? 0) + value); // all new business
@@ -535,6 +537,7 @@ export async function loadSalesPipeline(): Promise<SalesPipeline | null> {
       oneTime: Math.round(bucketOne.get(m.key) ?? 0),
       retainer: Math.round(bucketRet.get(m.key) ?? 0),
       newBusiness: Math.round(bucketNew.get(m.key) ?? 0),
+      count: bucketCount.get(m.key) ?? 0,
       current: m.key === month,
     }));
     const monthlyAvg = Math.round(monthly.reduce((s, p) => s + p.value, 0) / Math.max(1, monthly.length));

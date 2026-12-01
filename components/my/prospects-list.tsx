@@ -115,7 +115,7 @@ export function ProspectsList({ initial }: { initial: ProspectRow[]; boardUrl?: 
 
       {/* Controls */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1">
+        <div className="relative w-full min-w-0 sm:w-auto sm:flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
@@ -127,7 +127,7 @@ export function ProspectsList({ initial }: { initial: ProspectRow[]; boardUrl?: 
         <select
           value={status.startsWith("__") ? "" : status}
           onChange={(e) => setStatus(e.target.value)}
-          className="rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-foreground outline-none focus:border-foreground/40"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-foreground outline-none focus:border-foreground/40 sm:flex-none"
         >
           <option value="">All statuses</option>
           {PROSPECT_OPTIONS.status.map((s) => (

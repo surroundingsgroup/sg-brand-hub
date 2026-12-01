@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isEmailAllowed } from "@/lib/auth/domain";
 import { addDeal, addProspect, findMondayPerson, listMondayPeople } from "@/lib/monday/deal-intake";
-import { DEAL_BRANDS, DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
+import { DEAL_BRANDS, DEAL_BILLING_METHODS, DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -69,6 +69,14 @@ export async function POST(request: Request) {
   const services = Array.isArray(body?.services)
     ? (body.services as unknown[]).filter((s): s is string => typeof s === "string" && (DEAL_SERVICES as readonly string[]).includes(s))
     : [];
+  const brand = pick(body?.brand, DEAL_BRANDS) ?? DEAL_BRANDS[0]; // which agency brand; defaults to Surroundings Group
+  const billingMethod = pick(body?.billingMethod, DEAL_BILLING_METHODS);
+  const vendorPortal = clean(body?.vendorPortal, 255);
+  const nextStep = clean(body?.nextStep, 500);
+  const nextStepDate = typeof body?.nextStepDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.nextStepDate) ? body.nextStepDate : null;
+  // Proposal link: a URL; tolerate a bare domain by assuming https.
+  const proposalRaw = clean(body?.proposalLink, 500);
+  const proposalLink = proposalRaw ? (/^https?:\/\//i.test(proposalRaw) ? proposalRaw : `https://${proposalRaw}`) : "";
   const bdMondayId = typeof body?.bdMondayId === "string" && /^\d+$/.test(body.bdMondayId) ? body.bdMondayId : null;
   const identifierMondayIds = Array.isArray(body?.identifierMondayIds)
     ? (body.identifierMondayIds as unknown[]).filter((x): x is string => typeof x === "string" && /^\d+$/.test(x)).slice(0, 10)
@@ -94,7 +102,7 @@ export async function POST(request: Request) {
     const result = await addDeal({
       name: dealName || (what ? `${company} | ${what}` : company),
       company,
-      brand: DEAL_BRANDS[0], // one brand for every deal, as on the website form
+      brand, // which agency brand (Surroundings / Nautical / Hive) — chosen on the form
       source: source as string,
       vertical,
       contact: { name: contactName, email, phone, title },
@@ -112,6 +120,11 @@ export async function POST(request: Request) {
       closeDate,
       bdMondayId,
       identifierMondayIds,
+      billingMethod,
+      vendorPortal: vendorPortal || null,
+      proposalLink: proposalLink || null,
+      nextStep: nextStep || null,
+      nextStepDate,
     });
     return NextResponse.json({
       ok: true,

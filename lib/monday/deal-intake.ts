@@ -33,6 +33,11 @@ const DEAL_LOCATION = "text_mm9ezp2b"; // where the project/shoot takes place (c
 const DEAL_RANK = "color_mm3a5n1x"; // triage tier
 const DEAL_PROB = "numeric_mkv5gspy"; // close probability (%)
 const DEAL_IDENTIFIER = "multiple_person_mkv5drtd"; // who sourced/identified the deal
+const DEAL_BILLING_METHOD = "color_mm9dhmxp"; // Email invoice / Vendor portal
+const DEAL_VENDOR_PORTAL = "text_mm9d6cc1"; // portal name/link when billed via a vendor portal
+const DEAL_PROPOSAL_LINK = "link_mm987yty"; // link to the Proposify proposal
+const DEAL_NEXT_STEP = "text_mm9jvbgt"; // the next action to move the deal forward
+const DEAL_NEXT_STEP_DATE = "date_mm9jy4ct"; // when that next step is due
 // Contacts board columns
 const C_COMPANY = "text_mkv57sgh";
 const C_EMAIL = "email_mkv5w7sz";
@@ -213,6 +218,11 @@ export type NewDeal = {
   closeDate?: string | null; // YYYY-MM-DD
   bdMondayId?: string | null; // BD/AM override; falls back to ownerMondayId
   identifierMondayIds?: string[]; // Deal Identifier people
+  billingMethod?: string | null; // Email invoice / Vendor portal
+  vendorPortal?: string | null; // portal name/link (when Vendor portal)
+  proposalLink?: string | null; // Proposify proposal URL
+  nextStep?: string | null; // the opening next action
+  nextStepDate?: string | null; // when the next step is due (YYYY-MM-DD)
 };
 
 export type NewDealResult = { dealId: string; dealUrl: string; contactId: string; contactWasOnFile: boolean; needsPhone: boolean };
@@ -271,6 +281,11 @@ export async function addDeal(d: NewDeal): Promise<NewDealResult> {
   if (d.rank) cols[DEAL_RANK] = { label: d.rank };
   if (typeof d.probability === "number" && isFinite(d.probability)) cols[DEAL_PROB] = String(Math.max(0, Math.min(100, Math.round(d.probability))));
   if (d.closeDate && /^\d{4}-\d{2}-\d{2}$/.test(d.closeDate)) cols[DEAL_CLOSE] = { date: d.closeDate };
+  if (d.billingMethod) cols[DEAL_BILLING_METHOD] = { label: d.billingMethod };
+  if (d.vendorPortal?.trim()) cols[DEAL_VENDOR_PORTAL] = d.vendorPortal.trim().slice(0, 255);
+  if (d.proposalLink?.trim()) cols[DEAL_PROPOSAL_LINK] = { url: d.proposalLink.trim(), text: "Proposal" };
+  if (d.nextStep?.trim()) cols[DEAL_NEXT_STEP] = d.nextStep.trim().slice(0, 500);
+  if (d.nextStepDate && /^\d{4}-\d{2}-\d{2}$/.test(d.nextStepDate)) cols[DEAL_NEXT_STEP_DATE] = { date: d.nextStepDate };
   // Created By is always the person adding it; BD/AM defaults to them but can be reassigned.
   if (d.ownerMondayId && /^\d+$/.test(d.ownerMondayId)) {
     cols[DEAL_CREATED_BY] = { personsAndTeams: [{ id: Number(d.ownerMondayId), kind: "person" }] };
