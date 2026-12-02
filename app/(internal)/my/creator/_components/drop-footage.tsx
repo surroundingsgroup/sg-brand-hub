@@ -1,0 +1,627 @@
+"use client";
+
+// Drop footage — the per-project Creator screen. Orchestrates: choose card
+// folder -> scan + show the plan -> select -> upload (pause/resume) -> done.
+// Uploads go straight from the browser to Dropbox; nothing proxies through the
+// server. A manifest in Supabase lets a closed tab resume and skip finished
+// files.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { buildPlan, formatBytes, joinDropbox, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
+import { isFileSystemAccessSupported, pickDirectory, scanCard, type ScanOutput } from "../_lib/scan";
+import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
+import { SelectionGrid } from "./selection-grid";
+
+export type CreatorProjectHeader = {
+  projectId: string;
+  projectName: string;
+  clientName: string | null;
+  shootLabel: string | null;
+  briefUrl: string | null;
+  mondayUrl: string;
+};
+
+type Phase = "intro" | "unsupported" | "scanning" | "review" | "uploading" | "done";
+type Folder = { path: string; url: string | null };
+type SkippedRow = { relativePath: string; reason: string; bytes: number };
+type DoneSummary = { folders: { path: string; fileCount: number; bytes: number }[]; uploadFiles: number; uploadBytes: number; skipped: SkippedRow[]; folderUrl: string | null };
+
+export function DropFootage({ project, initials, creatorEmail }: { project: CreatorProjectHeader; initials: string; creatorEmail: string }) {
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+  const [phase, setPhase] = useState<Phase>("intro");
+  const [supported, setSupported] = useState(true);
+  const [scan, setScan] = useState<ScanOutput | null>(null);
+  const [picks, setPicks] = useState<Record<string, FilePick>>({});
+  const [folder, setFolder] = useState<Folder | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [resumeId, setResumeId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const [notes, setNotes] = useState("");
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [doneSummary, setDoneSummary] = useState<DoneSummary | null>(null);
+  const uploaderRef = useRef<FootageUploader | null>(null);
+  const uploadIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const ok = isFileSystemAccessSupported();
+    setSupported(ok);
+    if (!ok) setPhase("unsupported");
+  }, []);
+
+  // Is there an interrupted upload for this project to resume?
+  useEffect(() => {
+    supabase
+      .from("creator_uploads")
+      .select("id, status")
+      .eq("monday_project_id", project.projectId)
+      .eq("status", "in_progress")
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .then(({ data }) => {
+        const row = (data ?? [])[0] as { id: string } | undefined;
+        if (row) setResumeId(row.id);
+      });
+  }, [supabase, project.projectId]);
+
+  // The plan, recomputed whenever the picks change.
+  const plan: UploadPlan | null = useMemo(() => {
+    if (!scan) return null;
+    const withPicks: ScannedFile[] = scan.files.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none" }));
+    return buildPlan(withPicks, { initials });
+  }, [scan, picks, initials]);
+
+  const setPick = useCallback((relativePath: string, pick: FilePick) => {
+    setPicks((prev) => ({ ...prev, [relativePath]: pick }));
+  }, []);
+  const bulkPhotos = useCallback(
+    (pick: FilePick) => {
+      if (!scan) return;
+      setPicks((prev) => {
+        const next = { ...prev };
+        for (const f of scan.files) if (f.kind === "photo" && !f.isDrone) next[f.relativePath] = pick;
+        return next;
+      });
+    },
+    [scan]
+  );
+
+  // Warn before leaving while uploading.
+  useEffect(() => {
+    if (phase !== "uploading") return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [phase]);
+
+  async function choose() {
+    setFolderError(null);
+    const dir = await pickDirectory();
+    if (!dir) return;
+    setPhase("scanning");
+    setBusy("Reading the card...");
+    try {
+      const out = await scanCard(dir);
+      setScan(out);
+    } catch (e) {
+      setFolderError(`Could not read the card: ${(e as Error).message}`);
+      setPhase("intro");
+      setBusy(null);
+      return;
+    }
+    setBusy("Finding the Dropbox project folder...");
+    try {
+      const res = await fetch("/api/creator/resolve-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: project.projectId }) });
+      const data = (await res.json()) as { ok: boolean; path?: string; url?: string | null; message?: string };
+      if (data.ok && data.path) setFolder({ path: data.path, url: data.url ?? null });
+      else setFolderError(data.message ?? "The Dropbox project folder could not be found.");
+    } catch (e) {
+      setFolderError(`Could not reach Dropbox: ${(e as Error).message}`);
+    }
+    setBusy(null);
+    setPhase("review");
+  }
+
+  function tasksFromPlan(p: UploadPlan, folderPath: string): UploadTask[] {
+    return p.items.filter((i) => i.upload).map((i) => ({ relativePath: i.relativePath, name: i.name, bytes: i.bytes, destFolders: i.destFolders }));
+  }
+
+  async function startUpload() {
+    if (!plan || !scan || !folder) return;
+    setBusy("Preparing upload...");
+    try {
+      const { data: up, error } = await supabase
+        .from("creator_uploads")
+        .insert({
+          monday_project_id: project.projectId,
+          client_name: project.clientName,
+          project_name: project.projectName,
+          dropbox_path: folder.path,
+          dropbox_url: folder.url,
+          creator_email: creatorEmail,
+          creator_initials: initials,
+          status: "in_progress",
+          file_count: plan.totals.uploadFiles,
+          total_bytes: plan.totals.uploadBytes,
+          skipped: plan.skipped,
+        })
+        .select("id")
+        .single();
+      if (error || !up) throw new Error(error?.message ?? "Could not create the upload record.");
+      const uploadId = (up as { id: string }).id;
+      uploadIdRef.current = uploadId;
+      const handles = scan.handles;
+
+      const fileRows = plan.items
+        .filter((i) => i.upload)
+        .map((i) => ({
+          upload_id: uploadId,
+          source_relative_path: i.relativePath,
+          dest_path: joinDropbox(folder.path, i.destFolders[0], i.name),
+          bytes: i.bytes,
+          category: i.category,
+          flag: i.flag ?? null,
+          camera: i.camera ?? null,
+          fps: i.fps ?? null,
+          gamma: i.gamma ?? null,
+          hdr_group: i.hdrGroup ?? null,
+          status: "pending" as const,
+        }));
+      for (let k = 0; k < fileRows.length; k += 500) {
+        const { error: insErr } = await supabase.from("creator_upload_files").insert(fileRows.slice(k, k + 500));
+        if (insErr) throw new Error(insErr.message);
+      }
+
+      runUploader(uploadId, tasksFromPlan(plan, folder.path), folder.path, handles);
+    } catch (e) {
+      setFolderError((e as Error).message);
+      setBusy(null);
+    }
+  }
+
+  // Resume an interrupted upload: re-pick the card, then continue from the
+  // existing manifest (finished files are skipped).
+  async function resumeUpload() {
+    if (!resumeId) return;
+    const dir = await pickDirectory();
+    if (!dir) return;
+    setPhase("scanning");
+    setBusy("Reading the card to resume...");
+    const out = await scanCard(dir);
+    setScan(out);
+    const handles = out.handles;
+
+    const { data: rows } = await supabase
+      .from("creator_upload_files")
+      .select("source_relative_path, dest_path, bytes")
+      .eq("upload_id", resumeId);
+    const { data: upRow } = await supabase.from("creator_uploads").select("dropbox_path, dropbox_url").eq("id", resumeId).single();
+    const folderPath = (upRow as { dropbox_path: string | null } | null)?.dropbox_path ?? "";
+    setFolder({ path: folderPath, url: (upRow as { dropbox_url: string | null } | null)?.dropbox_url ?? null });
+
+    const tasks: UploadTask[] = ((rows ?? []) as { source_relative_path: string; dest_path: string | null; bytes: number }[])
+      .filter((r) => r.dest_path)
+      .map((r) => ({ relativePath: r.source_relative_path, name: r.source_relative_path.split("/").pop() ?? r.source_relative_path, bytes: r.bytes, destFolders: [relativeDest(r.dest_path as string, folderPath)] }));
+    uploadIdRef.current = resumeId;
+    runUploader(resumeId, tasks, folderPath, handles);
+  }
+
+  function runUploader(uploadId: string, tasks: UploadTask[], folderPath: string, handles: ScanOutput["handles"]) {
+    setBusy(null);
+    setPhase("uploading");
+    const uploader = new FootageUploader({
+      supabase,
+      handles,
+      projectPath: folderPath,
+      uploadId,
+      tasks,
+      onProgress: (p) => {
+        setProgress(p);
+        if (p.phase === "done") finish(uploadId, folderPath);
+      },
+    });
+    uploaderRef.current = uploader;
+    uploader.start();
+  }
+
+  async function finish(uploadId: string, folderPath: string) {
+    // Build the completion summary from the manifest (the source of truth),
+    // so the monday update and the Done screen are accurate on both fresh and
+    // resumed uploads, and reflect what actually landed (not just the plan).
+    const { data: rows } = await supabase.from("creator_upload_files").select("dest_path, bytes, status").eq("upload_id", uploadId).eq("status", "done");
+    const folderMap = new Map<string, { path: string; fileCount: number; bytes: number }>();
+    let uploadFiles = 0;
+    let uploadBytes = 0;
+    for (const r of (rows ?? []) as { dest_path: string | null; bytes: number }[]) {
+      if (!r.dest_path) continue;
+      uploadFiles += 1;
+      uploadBytes += r.bytes;
+      const key = relativeDest(r.dest_path, folderPath);
+      const cur = folderMap.get(key) ?? { path: key, fileCount: 0, bytes: 0 };
+      cur.fileCount += 1;
+      cur.bytes += r.bytes;
+      folderMap.set(key, cur);
+    }
+    const { data: upRow } = await supabase.from("creator_uploads").select("skipped").eq("id", uploadId).maybeSingle();
+    const skipped = ((upRow as { skipped: SkippedRow[] } | null)?.skipped ?? []) as SkippedRow[];
+    const folders = Array.from(folderMap.values()).sort((a, b) => a.path.localeCompare(b.path));
+    const summary: DoneSummary = { folders, uploadFiles, uploadBytes, skipped, folderUrl: folder?.url ?? null };
+    setDoneSummary(summary);
+
+    try {
+      await fetch("/api/creator/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId, projectId: project.projectId, folderPath, folderUrl: folder?.url ?? null, totals: { uploadFiles, uploadBytes }, folders, skipped }),
+      });
+    } catch {
+      // The monday update is best-effort from the client's view; the record is
+      // already written. The Done screen still shows the folder link.
+    }
+    setPhase("done");
+  }
+
+  async function saveNotes() {
+    const id = uploadIdRef.current;
+    if (!id) return;
+    setSavingNotes(true);
+    await supabase.from("creator_uploads").update({ notes }).eq("id", id);
+    setSavingNotes(false);
+  }
+
+  // ---- Render ----
+
+  return (
+    <div>
+      <Link href="/my/creator" className="mb-6 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground">
+        <ArrowLeft className="h-3.5 w-3.5" />
+        My shoots
+      </Link>
+
+      <header className="mb-6 border-b border-border/70 pb-6">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+          <span>{project.clientName ?? "Client"}</span>
+          {project.shootLabel && <span className="text-foreground/30">/ {project.shootLabel}</span>}
+        </div>
+        <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-foreground md:text-3xl">{project.projectName}</h1>
+        <div className="mt-2 flex flex-wrap gap-3 text-[13px]">
+          <a href={project.mondayUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
+            Open on monday <ExternalLink className="h-3 w-3" />
+          </a>
+          {project.briefUrl && (
+            <a href={project.briefUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
+              Brief <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+      </header>
+
+      {phase === "unsupported" && <Unsupported />}
+
+      {phase === "intro" && supported && (
+        <IntroStep onChoose={choose} resumeAvailable={!!resumeId} onResume={resumeUpload} error={folderError} />
+      )}
+
+      {phase === "scanning" && <Busy label={busy ?? "Working..."} />}
+
+      {phase === "review" && plan && (
+        <ReviewStep
+          plan={plan}
+          scan={scan!}
+          picks={picks}
+          onPick={setPick}
+          onBulkPhotos={bulkPhotos}
+          folder={folder}
+          folderError={folderError}
+          busy={busy}
+          onStart={startUpload}
+        />
+      )}
+
+      {phase === "uploading" && progress && (
+        <ProgressStep
+          progress={progress}
+          onPause={() => uploaderRef.current?.pause()}
+          onResume={() => uploaderRef.current?.resume()}
+          onRetry={() => uploaderRef.current?.start()}
+        />
+      )}
+
+      {phase === "done" && (
+        <DoneStep
+          summary={doneSummary}
+          briefUrl={project.briefUrl}
+          notes={notes}
+          onNotes={setNotes}
+          onSaveNotes={saveNotes}
+          savingNotes={savingNotes}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---- Steps ----
+
+function IntroStep({ onChoose, resumeAvailable, onResume, error }: { onChoose: () => void; resumeAvailable: boolean; onResume: () => void; error: string | null }) {
+  return (
+    <div className="rounded-xl bg-panel p-8 text-center shadow-panel">
+      <FolderOpen className="mx-auto h-10 w-10 text-muted-foreground" />
+      <h2 className="mt-3 text-lg font-semibold text-foreground">Choose the card folder</h2>
+      <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">
+        Pick the whole card folder. The hub reads it in place and never changes, moves, or deletes anything on your card.
+      </p>
+      {error && <p className="mx-auto mt-3 max-w-md rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-800">{error}</p>}
+      <div className="mt-5 flex flex-col items-center gap-2">
+        <Button onClick={onChoose}>Choose card folder</Button>
+        {resumeAvailable && (
+          <button onClick={onResume} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">
+            Resume the upload you started
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Unsupported() {
+  return (
+    <div className="rounded-xl border border-dashed border-border bg-panel/50 p-10 text-center">
+      <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
+      <p className="mt-2 text-sm font-medium text-foreground">This browser cannot read the card folder</p>
+      <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">Open this page in Google Chrome on your Mac. The folder picker it needs is not available here.</p>
+    </div>
+  );
+}
+
+function Busy({ label }: { label: string }) {
+  return (
+    <div className="flex items-center justify-center gap-3 rounded-xl bg-panel p-10 shadow-panel">
+      <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+      <span className="text-sm text-muted-foreground">{label}</span>
+    </div>
+  );
+}
+
+function ReviewStep({
+  plan,
+  scan,
+  picks,
+  onPick,
+  onBulkPhotos,
+  folder,
+  folderError,
+  busy,
+  onStart,
+}: {
+  plan: UploadPlan;
+  scan: ScanOutput;
+  picks: Record<string, FilePick>;
+  onPick: (p: string, pick: FilePick) => void;
+  onBulkPhotos: (pick: FilePick) => void;
+  folder: Folder | null;
+  folderError: string | null;
+  busy: string | null;
+  onStart: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-6">
+      {folderError ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-[13px] text-amber-900">
+          <div className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> Cannot file this footage yet</div>
+          <p className="mt-1">{folderError}</p>
+        </div>
+      ) : folder ? (
+        <div className="rounded-lg bg-panel p-3 text-[12px] text-muted-foreground shadow-panel">
+          Filing into <span className="font-medium text-foreground">{folder.path}</span>
+        </div>
+      ) : null}
+
+      {/* Plan summary */}
+      <div className="grid gap-4 md:grid-cols-3">
+        <PlanStat label="Files to upload" value={`${plan.totals.uploadFiles}`} sub={formatBytes(plan.totals.uploadBytes)} />
+        <PlanStat label="Skipped (NG or deselected)" value={`${plan.totals.skippedFiles}`} sub="Not uploaded" />
+        <PlanStat label="Destination folders" value={`${plan.folders.length}`} sub={plan.totals.thumbnailsIgnored ? `${plan.totals.thumbnailsIgnored} thumbnails ignored` : "Standard RAW layout"} />
+      </div>
+
+      <div className="rounded-xl bg-panel p-4 shadow-panel">
+        <div className="mb-2 text-sm font-semibold text-foreground">Where it lands</div>
+        <ul className="flex flex-col gap-1 text-[13px]">
+          {plan.folders.map((f) => (
+            <li key={f.path} className="flex items-center justify-between gap-3 border-b border-border/40 py-1 last:border-0">
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground">{f.path}</span>
+              <span className="text-muted-foreground">{f.fileCount} {f.fileCount === 1 ? "file" : "files"} · {formatBytes(f.bytes)}</span>
+            </li>
+          ))}
+        </ul>
+        {plan.unrecognized.length > 0 && (
+          <p className="mt-3 text-[12px] text-muted-foreground">{plan.unrecognized.length} unrecognized file{plan.unrecognized.length === 1 ? "" : "s"} will not be uploaded.</p>
+        )}
+      </div>
+
+      <SelectionGrid files={scan.files} handles={scan.handles} picks={picks} onPick={onPick} onBulkPhotos={onBulkPhotos} />
+
+      <div className="sticky bottom-4 flex items-center justify-between gap-3 rounded-xl bg-panel/95 p-3 shadow-panel backdrop-blur">
+        <span className="text-[12px] text-muted-foreground">Keep this tab open during upload.</span>
+        <Button onClick={onStart} disabled={!folder || !!busy || plan.totals.uploadFiles === 0}>
+          {busy ?? `Upload ${plan.totals.uploadFiles} files`}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PlanStat({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <div className="rounded-xl bg-panel p-4 shadow-panel">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="mt-1 text-2xl font-bold text-foreground">{value}</div>
+      <div className="text-[12px] text-muted-foreground">{sub}</div>
+    </div>
+  );
+}
+
+function ProgressStep({ progress, onPause, onResume, onRetry }: { progress: UploadProgress; onPause: () => void; onResume: () => void; onRetry: () => void }) {
+  const pct = progress.overallTotal > 0 ? Math.min(100, Math.round((progress.overallBytes / progress.overallTotal) * 100)) : 0;
+  const rate = useRate(progress.overallBytes, progress.phase);
+  const remainingBytes = Math.max(0, progress.overallTotal - progress.overallBytes);
+  const eta = rate > 0 ? remainingBytes / rate : null;
+  const paused = progress.phase === "paused";
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="rounded-xl bg-amber-50 p-3 text-[12px] text-amber-900">Keep this tab open until the upload finishes. You can pause and come back.</div>
+
+      <div className="rounded-xl bg-panel p-5 shadow-panel">
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-semibold text-foreground">{progress.phase === "error" ? "Upload had problems" : paused ? "Paused" : "Uploading"}</span>
+          <span className="text-muted-foreground">{progress.filesDone} of {progress.filesTotal} files</span>
+        </div>
+        <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-secondary">
+          <div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[12px] text-muted-foreground">
+          <span>{formatBytes(progress.overallBytes)} of {formatBytes(progress.overallTotal)} ({pct}%)</span>
+          <span>{eta != null ? `about ${formatEta(eta)} left` : paused ? "Paused" : "Estimating..."}</span>
+        </div>
+        {progress.current && (
+          <div className="mt-3 truncate text-[12px] text-muted-foreground">Now: {progress.current.name} ({formatBytes(progress.current.bytes)} of {formatBytes(progress.current.total)})</div>
+        )}
+        {progress.error && <div className="mt-3 rounded-md bg-rose-50 px-3 py-2 text-[12px] text-rose-800">{progress.error}</div>}
+      </div>
+
+      <div className="flex gap-2">
+        {progress.phase === "error" ? (
+          <Button onClick={onRetry}><Play className="h-4 w-4" /> Try the failed files again</Button>
+        ) : paused ? (
+          <Button onClick={onResume}><Play className="h-4 w-4" /> Resume</Button>
+        ) : (
+          <Button variant="outline" onClick={onPause}><Pause className="h-4 w-4" /> Pause</Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DoneStep({
+  summary,
+  briefUrl,
+  notes,
+  onNotes,
+  onSaveNotes,
+  savingNotes,
+}: {
+  summary: DoneSummary | null;
+  briefUrl: string | null;
+  notes: string;
+  onNotes: (s: string) => void;
+  onSaveNotes: () => void;
+  savingNotes: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="rounded-xl bg-panel p-6 text-center shadow-panel">
+        <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
+        <h2 className="mt-2 text-lg font-semibold text-foreground">Footage uploaded</h2>
+        <p className="mt-1 text-[13px] text-muted-foreground">
+          {summary ? `${summary.uploadFiles} files, ${formatBytes(summary.uploadBytes)}.` : "Your footage is in Dropbox."} The project is marked footage-in on monday.
+        </p>
+        {summary?.folderUrl && (
+          <a href={summary.folderUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+            Open the Dropbox folder <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+
+      {summary && (
+        <div className="rounded-xl bg-panel p-4 shadow-panel">
+          <div className="mb-2 text-sm font-semibold text-foreground">Summary</div>
+          <ul className="flex flex-col gap-1 text-[13px]">
+            {summary.folders.map((f) => (
+              <li key={f.path} className="flex items-center justify-between gap-3 border-b border-border/40 py-1 last:border-0">
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{f.path}</span>
+                <span className="text-muted-foreground">{f.fileCount} · {formatBytes(f.bytes)}</span>
+              </li>
+            ))}
+          </ul>
+          {summary.skipped.length > 0 && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-[12px] font-medium text-muted-foreground">{summary.skipped.length} skipped (NG or deselected)</summary>
+              <ul className="mt-1 max-h-40 overflow-y-auto text-[12px] text-muted-foreground">
+                {summary.skipped.map((s) => (
+                  <li key={s.relativePath} className="truncate">{s.relativePath} ({s.reason})</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
+      <div className="rounded-xl bg-panel p-4 shadow-panel">
+        <label className="text-sm font-semibold text-foreground">Notes for the editor or yourself</label>
+        <textarea
+          value={notes}
+          onChange={(e) => onNotes(e.target.value)}
+          rows={3}
+          className="mt-2 w-full rounded-md border border-border bg-canvas px-3 py-2 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          placeholder="Anything about this shoot worth noting."
+        />
+        <div className="mt-2 flex justify-end">
+          <Button variant="outline" size="sm" onClick={onSaveNotes} disabled={savingNotes}>{savingNotes ? "Saving..." : "Save notes"}</Button>
+        </div>
+      </div>
+
+      {briefUrl && (
+        <a href={briefUrl} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full border border-border bg-panel px-5 py-2.5 text-sm font-medium text-foreground hover:bg-secondary">
+          <FileText className="h-4 w-4" /> Open Editor Direction in the Brief tool <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      )}
+    </div>
+  );
+}
+
+// ---- small helpers ----
+
+// Rolling upload rate (bytes/sec) from recent samples.
+function useRate(bytes: number, phase: string): number {
+  const samples = useRef<{ t: number; b: number }[]>([]);
+  const [, force] = useState(0);
+  useEffect(() => {
+    if (phase !== "uploading") return;
+    const now = Date.now();
+    samples.current.push({ t: now, b: bytes });
+    samples.current = samples.current.filter((s) => now - s.t < 15000);
+    force((n) => n + 1);
+  }, [bytes, phase]);
+  const s = samples.current;
+  if (s.length < 2) return 0;
+  const first = s[0];
+  const last = s[s.length - 1];
+  const dt = (last.t - first.t) / 1000;
+  return dt > 0 ? Math.max(0, (last.b - first.b) / dt) : 0;
+}
+
+function formatEta(seconds: number): string {
+  if (seconds < 90) return `${Math.ceil(seconds)} seconds`;
+  const mins = Math.round(seconds / 60);
+  if (mins < 90) return `${mins} minutes`;
+  const hrs = (mins / 60).toFixed(1).replace(/\.0$/, "");
+  return `${hrs} hours`;
+}
+
+// From a stored absolute dest path and the project root, recover the folder
+// (used on resume to rebuild upload tasks).
+function relativeDest(destPath: string, projectPath: string): string {
+  const root = projectPath.replace(/\/+$/, "");
+  let rel = destPath.startsWith(root) ? destPath.slice(root.length) : destPath;
+  rel = rel.replace(/^\/+/, "");
+  const slash = rel.lastIndexOf("/");
+  return slash >= 0 ? rel.slice(0, slash) : rel;
+}
