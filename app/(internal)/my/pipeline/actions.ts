@@ -1,7 +1,9 @@
 "use server";
 
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
-import { setDealStage, setDealField, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, loadPipelineDeals, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
+import { isSalesEmail } from "@/lib/sales-access";
+import { fetchContacts } from "@/lib/monday/contacts";
+import { setDealStage, setDealField, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
 import { fetchAllTeamMembers } from "@/lib/monday/teams";
 import { fetchDealReplyStatus, resolveOwnerEmails, dealBrandName, type DealReplyStatus } from "@/lib/deals/email-status";
 
@@ -10,14 +12,7 @@ const LEADERSHIP = ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com
 export type MoveResult = { ok: true } | { ok: false; error: string };
 
 async function isSales(email: string | null): Promise<boolean> {
-  if (!email) return false;
-  const e = email.toLowerCase();
-  if (["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(e)) return true;
-  const supabase = createSupabaseServerClient();
-  const { data } = await supabase.from("team_profiles").select("department, title").eq("email", e).maybeSingle();
-  const dept = (data?.department ?? "").toLowerCase();
-  const title = (data?.title ?? "").toLowerCase();
-  return dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
+  return isSalesEmail(email);
 }
 
 export async function moveDeal(dealId: string, toStage: string): Promise<MoveResult> {
@@ -58,6 +53,7 @@ const OPTION_FIELDS: Partial<Record<DealField, readonly string[]>> = {
   dealType: DEAL_OPTIONS.dealType,
   leadSource: DEAL_OPTIONS.leadSource,
   vertical: DEAL_OPTIONS.vertical,
+  verticalType: DEAL_OPTIONS.verticalType,
   rank: DEAL_OPTIONS.rank,
   brand: DEAL_OPTIONS.brand,
   lostReason: DEAL_OPTIONS.lostReason,
@@ -111,6 +107,9 @@ export async function saveDealField(dealId: string, field: DealField, value: unk
   }
   if (field === "nextStepDate" && value && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
     return { ok: false, error: "Enter a valid date." };
+  }
+  if (field === "name" && (typeof value !== "string" || !value.trim() || value.length > 255)) {
+    return { ok: false, error: "A deal needs a name (max 255 characters)." };
   }
 
   try {
@@ -218,6 +217,103 @@ export async function logActivity(dealId: string, kind: string, note: string): P
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't log the activity — try again." };
   }
+}
+
+// Who travel-quote requests route to. One place to change if a dedicated
+// travel/ops coordinator takes it over.
+const TRAVEL_OWNER = "Justin Tarr";
+
+export type TravelQuoteRequest = {
+  destination: string;
+  dates: string;
+  travelers: string;
+  departFrom: string;
+  nightsBefore: string;
+  nightsAfter: string;
+  onboard: string;
+  toPrice: string;
+  notes: string;
+};
+
+// Request a travel quote on a deal: posts a structured update to the deal's
+// Monday thread (where these already live), tags the deal "Travel Quote", and
+// pings the travel owner. Keeps the whole request attached to the deal.
+export async function requestTravelQuote(
+  dealId: string,
+  d: TravelQuoteRequest,
+  currentService: string[]
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!user) return { ok: false, error: "Your session expired — refresh and sign in again." };
+  if (!(await isSales(user.email ?? null))) return { ok: false, error: "You don't have access to request travel." };
+  if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
+  const t = (s: string) => (s ?? "").trim().slice(0, 300);
+  if (!t(d.destination) && !t(d.dates) && !t(d.travelers)) {
+    return { ok: false, error: "Add at least the destination, dates, or who's traveling." };
+  }
+  try {
+    const rep = await repName(user.email ?? null);
+    const lodging = t(d.nightsBefore) || t(d.nightsAfter) ? `Lodging: ${t(d.nightsBefore) || "0"} night(s) before, ${t(d.nightsAfter) || "0"} after` : "";
+    const lines = [
+      "TRAVEL QUOTE REQUESTED",
+      t(d.destination) && `Destination / vessel: ${t(d.destination)}`,
+      t(d.dates) && `Shoot date(s): ${t(d.dates)}`,
+      t(d.travelers) && `Traveling: ${t(d.travelers)}`,
+      t(d.departFrom) && `Departing from: ${t(d.departFrom)}`,
+      lodging,
+      t(d.onboard) && `Onboard stay: ${t(d.onboard)}`,
+      t(d.toPrice) && `Price specifically: ${t(d.toPrice)}`,
+      t(d.notes) && `Notes: ${t(d.notes)}`,
+      rep ? `\n↳ ${rep}` : "",
+    ].filter(Boolean);
+    await postDealUpdate(dealId, lines.join("\n"));
+    // Tag the deal as needing a travel quote (merge — never clobber existing).
+    const svc = Array.from(new Set([...(Array.isArray(currentService) ? currentService : []), "Travel Quote"]));
+    await setDealField(dealId, "service", svc);
+    // Best-effort ping to the travel owner — never fails the request.
+    try {
+      const owner = (await fetchAllTeamMembers()).find((m) => m.name.toLowerCase() === TRAVEL_OWNER.toLowerCase());
+      if (owner) await notifyUserOnDeal(owner.id, dealId, `Travel quote requested by ${rep || "a rep"}${t(d.destination) ? ` — ${t(d.destination)}` : ""}`);
+    } catch {
+      /* notification is a bonus, not required */
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Couldn't send the travel request — try again." };
+  }
+}
+
+// Contacts (the people directory) for the deal's POC picker.
+export async function loadContactOptions(): Promise<{ ok: true; contacts: { id: string; name: string; company: string }[] } | { ok: false; error: string }> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!(await isSales(user?.email ?? null))) return { ok: false, error: "No access." };
+  const rows = await fetchContacts().catch(() => null);
+  if (!rows) return { ok: false, error: "Couldn't load contacts." };
+  return {
+    ok: true,
+    contacts: rows.map((r) => ({ id: r.id, name: r.name, company: r.company })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+// Existing clients from the brands database, for the deal's client picker — so a
+// deal ties back to the real client (exact name) instead of loose free text.
+export async function loadClientNames(): Promise<{ ok: true; clients: { name: string; type: string }[] } | { ok: false; error: string }> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!(await isSales(user?.email ?? null))) return { ok: false, error: "No access." };
+  const { data, error } = await supabase.from("brands").select("business_name, engagement_type").order("business_name", { ascending: true });
+  if (error) return { ok: false, error: "Couldn't load clients." };
+  const seen = new Set<string>();
+  const clients: { name: string; type: string }[] = [];
+  for (const b of data ?? []) {
+    const name = ((b.business_name as string) ?? "").trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    clients.push({ name, type: ((b.engagement_type as string) ?? "").trim() });
+  }
+  return { ok: true, clients };
 }
 
 export async function createDealRecord(dealName: string, values: Partial<Record<DealField, unknown>>): Promise<{ ok: true; id: string } | { ok: false; error: string }> {

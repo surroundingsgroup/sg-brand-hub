@@ -52,7 +52,7 @@ export function CompanyAskBar() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Ask Surroundings anything — sales, clients, team, time off…"
+          placeholder="Ask Surroundings anything…"
           className="min-w-0 flex-1 bg-transparent text-[14.5px] text-foreground outline-none placeholder:text-muted-foreground"
         />
         <button
@@ -66,7 +66,7 @@ export function CompanyAskBar() {
       </form>
 
       {!asked && !loading ? (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none] [&>*]:flex-none md:flex-wrap md:overflow-visible md:pb-0">
           {SUGGESTIONS.map((s) => (
             <button
               key={s}
@@ -75,7 +75,7 @@ export function CompanyAskBar() {
                 setQ(s);
                 ask(s);
               }}
-              className="rounded-full border border-border bg-secondary/50 px-2.5 py-1 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+              className="rounded-full border border-border bg-secondary/50 px-3 py-1 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
             >
               {s}
             </button>

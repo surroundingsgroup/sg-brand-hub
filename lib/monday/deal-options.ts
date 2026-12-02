@@ -2,6 +2,8 @@
 // Quick Add Deal form). Plain data, safe to import in the browser.
 
 export const DEAL_BRANDS = ["Surroundings Group", "Nautical Network", "Hive Digital Marketing"] as const;
+// How the client is billed (Vendor portal = invoice uploaded to the client's portal).
+export const DEAL_BILLING_METHODS = ["Email invoice", "Vendor portal"] as const;
 export const DEAL_SOURCES = [
   "Referral", "Returning Client", "Current Retainer / Add-On", "Win Back", "Network", "In-Person", "Event / Show", "Cold Call", "Call In",
   "Text / WhatsApp", "Email — Inbound", "Email — Outbound", "Website Inbound", "LinkedIn", "Instagram — Nautical", "Instagram — Surroundings",

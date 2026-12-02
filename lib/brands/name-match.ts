@@ -90,17 +90,31 @@ export type MatchInput = Pick<
 export function findExistingBrand(
   dealItemName: string,
   primaryContactEmail: string | null,
-  candidates: MatchInput[]
+  candidates: MatchInput[],
+  company?: string | null
 ): MatchInput | null {
-  const targetName = normalizeBusinessName(brandFromDealItemName(dealItemName));
-  if (!targetName) return null;
+  // 0. Exact normalized Company match — strongest signal, because the deal's
+  //    client picker writes the client's exact canonical name into Company.
+  //    (This also matches how the Brief Tool's won-deal mirror resolves the
+  //    client, so classification + board mirroring agree.)
+  const companyName = normalizeBusinessName(company ?? "");
+  if (companyName) {
+    const companyMatches = candidates.filter((b) => normalizeBusinessName(b.business_name) === companyName);
+    if (companyMatches.length > 0) {
+      return mostRecentlyUpdated(companyMatches);
+    }
+  }
 
-  // 1. Exact normalized name match
-  const nameMatches = candidates.filter(
-    (b) => normalizeBusinessName(b.business_name) === targetName
-  );
-  if (nameMatches.length > 0) {
-    return mostRecentlyUpdated(nameMatches);
+  const targetName = normalizeBusinessName(brandFromDealItemName(dealItemName));
+
+  // 1. Exact normalized deal-name match ("Brand | Project" → "Brand")
+  if (targetName) {
+    const nameMatches = candidates.filter(
+      (b) => normalizeBusinessName(b.business_name) === targetName
+    );
+    if (nameMatches.length > 0) {
+      return mostRecentlyUpdated(nameMatches);
+    }
   }
 
   // 2. Email-domain fallback

@@ -8,11 +8,12 @@ import { toast } from "sonner";
 import { X, Loader2, Users, ChevronDown, Check, Plus } from "lucide-react";
 import { loadTeamMembers } from "@/app/(internal)/my/pipeline/actions";
 import { cn } from "@/lib/utils";
+import { ClientCombo } from "@/components/my/client-combo";
 
 export type CreateField = {
   key: string;
   label: string;
-  type: "text" | "select" | "date" | "number" | "email" | "phone" | "people";
+  type: "text" | "select" | "date" | "number" | "email" | "phone" | "people" | "client";
   options?: readonly string[];
   required?: boolean;
   placeholder?: string;
@@ -151,7 +152,9 @@ export function CreateRecordDialog({
                   {f.label}
                   {f.required ? <span className="text-accent-foreground"> *</span> : null}
                 </label>
-                {f.type === "select" ? (
+                {f.type === "client" ? (
+                  <ClientCombo value={String(v ?? "")} onCommit={(name) => set(f.key, name)} saveOn="change" className={inputCls} placeholder={f.placeholder ?? "Search your clients…"} />
+                ) : f.type === "select" ? (
                   <select className={inputCls} value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)}>
                     <option value="">{f.placeholder ?? "—"}</option>
                     {(f.options ?? []).map((o) => (

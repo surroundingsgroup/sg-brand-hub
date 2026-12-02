@@ -20,21 +20,16 @@ import {
   type ProposalPatch,
 } from "@/lib/proposals/store";
 import { aiDraftProposal } from "@/lib/proposals/draft";
+import { isSalesRole } from "@/lib/sales-access";
 import type { Proposal, ProposalListItem, ProposalTemplate } from "@/lib/proposals/types";
-
-const LEADERSHIP = ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"];
 
 async function requireSales(): Promise<{ ok: true; email: string; name: string } | { ok: false; error: string }> {
   const supabase = createSupabaseServerClient();
   const user = await currentUser(supabase);
   if (!user) return { ok: false, error: "Your session expired — refresh and sign in again." };
   const e = (user.email ?? "").toLowerCase();
-  if (LEADERSHIP.includes(e)) return { ok: true, email: e, name: user.name ?? e };
   const { data } = await supabase.from("team_profiles").select("department, title, name").eq("email", e).maybeSingle();
-  const dept = (data?.department ?? "").toLowerCase();
-  const title = (data?.title ?? "").toLowerCase();
-  const allowed = dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
-  if (!allowed) return { ok: false, error: "You don't have access to proposals." };
+  if (!isSalesRole(e, data?.department as string | null, data?.title as string | null)) return { ok: false, error: "You don't have access to proposals." };
   return { ok: true, email: e, name: (data?.name as string) || user.name || e };
 }
 

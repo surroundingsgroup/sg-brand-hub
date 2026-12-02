@@ -15,7 +15,8 @@ import {
   KanbanSquare,
   CalendarClock,
   AlertTriangle,
-  ArrowUpRight,
+  ArrowRight,
+  MoreHorizontal,
   Trophy,
   DollarSign,
   Percent,
@@ -33,9 +34,11 @@ import {
   Layers,
   Flag,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   UserSearch,
   Contact,
-  BarChart3,
+  FileText,
 } from "lucide-react";
 import { SALES_TARGETS, DEFAULT_GOALS, type SalesPipeline, type OpenDeal, type SalesGoals } from "@/lib/monday/sales-pipeline";
 import { stageHsl } from "@/lib/monday/stage-colors";
@@ -45,8 +48,6 @@ import { InfoTip } from "@/components/my/info-tip";
 import { MonthlyGoalChart } from "@/components/my/monthly-goal-chart";
 import { DealDrawer } from "@/components/my/deal-drawer";
 import { dateFromParts, type NowParts } from "@/lib/my/now";
-
-const DEALS_BOARD_URL = "https://nauticalnetwork.monday.com/boards/9889817939";
 
 // Person filter sentinel + people hidden from the picker (match the dashboard).
 const ALL = "__all__";
@@ -189,9 +190,9 @@ function DrillPanel({
           </div>
         )}
         {deals.length > 12 ? (
-          <a href={DEALS_BOARD_URL} target="_blank" rel="noopener noreferrer" className="mb-1 mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-accent-foreground hover:underline">
-            +{deals.length - 12} more on the Deals board <ArrowUpRight className="h-3 w-3" />
-          </a>
+          <Link href="/my/pipeline" className="mb-1 mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-accent-foreground hover:underline">
+            +{deals.length - 12} more on the pipeline board <ArrowRight className="h-3 w-3" />
+          </Link>
         ) : null}
       </div>
     </div>
@@ -252,29 +253,29 @@ function Kpi({ icon, label, value, foot, glow, info, delay, show, onClick, activ
 // on reveal; the center holds the value, with the goal + status beside it.
 function GoalRing({ label, value, goal, pct, status, show, delay = 0 }: { label: string; value: string; goal: string; pct: number; status: { text: string; good: boolean }; show: boolean; delay?: number }) {
   const p = Math.min(1, Math.max(0, pct));
-  const R = 40;
+  const R = 42;
   const C = 2 * Math.PI * R;
   const dash = show ? C * p : 0;
   return (
     <div className="flex items-center gap-4 rounded-lg border border-border/60 bg-panel p-3.5">
-      <div className="relative h-[86px] w-[86px] flex-none">
+      <div className="relative h-[100px] w-[100px] flex-none">
         <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-          <circle cx="50" cy="50" r={R} fill="none" stroke="hsl(var(--secondary))" strokeWidth="8.5" />
+          <circle cx="50" cy="50" r={R} fill="none" stroke="hsl(var(--secondary))" strokeWidth="6.5" />
           <circle
             cx="50"
             cy="50"
             r={R}
             fill="none"
             stroke="hsl(var(--accent))"
-            strokeWidth="8.5"
+            strokeWidth="6.5"
             strokeLinecap="round"
             strokeDasharray={`${dash} ${C}`}
             style={{ transition: "stroke-dasharray 1.1s cubic-bezier(.2,.8,.2,1)", transitionDelay: `${delay}ms` }}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-[17px] font-bold leading-none tabular-nums text-foreground">{value}</span>
-          <span className="mt-1 text-[9.5px] tabular-nums text-muted-foreground">{Math.round(Math.max(0, pct) * 100)}%</span>
+          <span className="text-[18px] font-bold leading-none tabular-nums text-foreground">{value}</span>
+          <span className="mt-1 text-[10px] tabular-nums text-muted-foreground">{Math.round(Math.max(0, pct) * 100)}%</span>
         </div>
       </div>
       <div className="min-w-0 flex-1">
@@ -514,6 +515,9 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
   const teamByOwner = bundle.byOwner;
   const [G, setG] = useState<SalesGoals>(goals ?? DEFAULT_GOALS);
   const [goalView, setGoalView] = useState<"year" | "month">("year");
+  // Month stepper offset for the Goals & pace "month" view (0 = current month,
+  // −1 = last month, …) so you can look back at a past month's numbers.
+  const [monthOffset, setMonthOffset] = useState(0);
   const [leadMode, setLeadMode] = useState<"week" | "month">("week");
   // Which stat tile / KPI / funnel stage is drilled open (pulls up the deals
   // behind it inline). Keys: "closing" | "overdue" | "open" | "weighted" |
@@ -536,6 +540,9 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
   // localStorage. Applied after mount so SSR and the first paint are complete.
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  // Mobile: the secondary actions (Customize + the cross-links) collapse behind
+  // a single "More" button so the header isn't a wall of pills on a phone.
+  const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => {
     try {
       const raw = localStorage.getItem("sg-sales-hidden");
@@ -620,15 +627,15 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
               </div>
             </div>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap sm:justify-end">
             {people.length > 0 ? (
-              <label className="relative inline-flex items-center">
+              <label className="relative inline-flex min-w-0 flex-1 items-center sm:flex-none">
                 <Users className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
                 <select
                   value={person}
                   onChange={(e) => setPerson(e.target.value)}
                   aria-label="Filter the pipeline by person"
-                  className="appearance-none rounded-lg border border-border bg-panel py-1.5 pl-8 pr-7 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary focus:border-foreground/40 focus:outline-none"
+                  className="w-full appearance-none rounded-lg border border-border bg-panel py-2 pl-8 pr-7 text-[12.5px] font-medium text-foreground shadow-panel transition hover:bg-secondary focus:border-foreground/40 focus:outline-none sm:w-auto sm:py-1.5 sm:text-[12px]"
                 >
                   <option value={ALL}>Everyone</option>
                   {people.map((p) => (
@@ -640,32 +647,69 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
                 </svg>
               </label>
             ) : null}
+
+            {/* Desktop: the actions laid out inline (there's room). */}
             <button
               type="button"
               onClick={() => setCustomizeOpen((o) => !o)}
               aria-expanded={customizeOpen}
               className={cn(
-                "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium shadow-panel transition",
+                "hidden items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium shadow-panel transition sm:inline-flex",
                 customizeOpen ? "border-foreground/40 bg-secondary text-foreground" : "border-border bg-panel text-foreground hover:bg-secondary"
               )}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" /> Customize
             </button>
-            <Link href="/my/contacts" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary">
+            <Link href="/my/contacts" className="hidden items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary sm:inline-flex">
               <Contact className="h-3.5 w-3.5" /> Contacts
             </Link>
-            <Link href="/my/prospects" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary">
+            <Link href="/my/prospects" className="hidden items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary sm:inline-flex">
               <UserSearch className="h-3.5 w-3.5" /> Prospects
             </Link>
-            <Link href="/my/sales" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary">
-              <BarChart3 className="h-3.5 w-3.5" /> Dashboard
+            <Link href="/my/proposals" className="hidden items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary sm:inline-flex">
+              <FileText className="h-3.5 w-3.5" /> Proposals
             </Link>
-            <Link href="/my/pipeline" className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1.5 text-[12px] font-medium text-background transition hover:opacity-90">
+            <Link href="/my/pipeline" className="hidden items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1.5 text-[12px] font-medium text-background transition hover:opacity-90 sm:inline-flex">
               <KanbanSquare className="h-3.5 w-3.5" /> Pipeline board
             </Link>
-            <a href={DEALS_BOARD_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary">
-              Monday <ArrowUpRight className="h-3.5 w-3.5" />
-            </a>
+
+            {/* Phone: one tidy "More" button opens the rest in a popover. */}
+            <div className="relative flex-none sm:hidden">
+              <button
+                type="button"
+                onClick={() => setMoreOpen((o) => !o)}
+                aria-expanded={moreOpen}
+                aria-label="More sales actions"
+                className={cn(
+                  "inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-panel transition",
+                  moreOpen ? "border-foreground/40 bg-secondary text-foreground" : "border-border bg-panel text-foreground hover:bg-secondary"
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+              {moreOpen ? (
+                <>
+                  <button type="button" aria-hidden tabIndex={-1} onClick={() => setMoreOpen(false)} className="fixed inset-0 z-40 cursor-default" />
+                  <div className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 origin-top-right overflow-hidden rounded-xl border border-border bg-panel shadow-panel-hover animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150">
+                    <Link href="/my/pipeline" onClick={() => setMoreOpen(false)} className="flex items-center gap-2.5 px-4 py-3 text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
+                      <KanbanSquare className="h-4 w-4 flex-none text-accent-foreground" /> Pipeline board
+                    </Link>
+                    <Link href="/my/contacts" onClick={() => setMoreOpen(false)} className="flex items-center gap-2.5 border-t border-border/60 px-4 py-3 text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
+                      <Contact className="h-4 w-4 flex-none text-muted-foreground" /> Contacts
+                    </Link>
+                    <Link href="/my/prospects" onClick={() => setMoreOpen(false)} className="flex items-center gap-2.5 border-t border-border/60 px-4 py-3 text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
+                      <UserSearch className="h-4 w-4 flex-none text-muted-foreground" /> Prospects
+                    </Link>
+                    <Link href="/my/proposals" onClick={() => setMoreOpen(false)} className="flex items-center gap-2.5 border-t border-border/60 px-4 py-3 text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
+                      <FileText className="h-4 w-4 flex-none text-muted-foreground" /> Proposals
+                    </Link>
+                    <button type="button" onClick={() => { setMoreOpen(false); setCustomizeOpen((o) => !o); }} className="flex w-full items-center gap-2.5 border-t border-border/60 px-4 py-3 text-left text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
+                      <SlidersHorizontal className="h-4 w-4 flex-none text-muted-foreground" /> Customize view
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </div>
           </div>
         </div>
       </Reveal>
@@ -718,7 +762,7 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
                     type="button"
                     role="tab"
                     aria-selected={goalView === m}
-                    onClick={() => setGoalView(m)}
+                    onClick={() => { setGoalView(m); if (m === "month") setMonthOffset(0); }}
                     className={cn("rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors", goalView === m ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
                   >
                     {m === "year" ? "Year" : "This month"}
@@ -749,24 +793,61 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
             </>
           ) : (
             (() => {
-              const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-              const monthFrac = Math.min(1, now.getDate() / dim);
-              const monthLabel = now.toLocaleDateString("en-US", { month: "long" });
+              // The elapsed months of the year (Jan → current), newest = current.
+              const mon = monthly;
+              const baseIdx = (() => { const i = mon.findIndex((m) => m.current); return i < 0 ? mon.length - 1 : i; })();
+              const idx = Math.max(0, Math.min(mon.length - 1, baseIdx + monthOffset));
+              const sel = mon[idx];
+              const isCur = idx === baseIdx;
+              const selValue = sel?.value ?? 0;
+              const selCount = sel?.count ?? 0;
+              const y = sel ? Number(sel.key.slice(0, 4)) : now.getFullYear();
+              const moNum = sel ? Number(sel.key.slice(5, 7)) - 1 : now.getMonth();
+              const monthName = new Date(y, moNum, 1).toLocaleDateString("en-US", { month: "long" });
+              const dim = new Date(y, moNum + 1, 0).getDate();
+              const monthFrac = isCur ? Math.min(1, now.getDate() / dim) : 1;
               const revMonthTarget = revGoal / 12;
               const ncMonthTarget = newGoal / 12;
               const revMonthStatus = {
-                text: won.monthValue >= revMonthTarget ? "Goal hit" : won.monthValue >= revMonthTarget * monthFrac ? "On track" : `${usd(Math.max(0, revMonthTarget - won.monthValue))} to go`,
-                good: won.monthValue >= revMonthTarget * monthFrac,
+                text: selValue >= revMonthTarget ? "Goal hit" : selValue >= revMonthTarget * monthFrac ? "On track" : `${usd(Math.max(0, revMonthTarget - selValue))} to go`,
+                good: selValue >= revMonthTarget * monthFrac,
               };
-              // Hide the MoM comparison when nothing's won yet this month — a
-              // "−100% vs last" / "Down" on a fresh month is noise, not signal.
-              const momHidden = won.momPct === null || won.monthCount === 0;
+              // MoM vs the prior month in the series. Hidden when nothing closed
+              // (a "−100% vs last" on an empty month is noise, not signal).
+              const prev = mon[idx - 1];
+              const momPct = prev && prev.value > 0 ? Math.round(((selValue - prev.value) / prev.value) * 100) : null;
+              const momHidden = momPct === null || selCount === 0;
+              const canPrev = idx > 0;
+              const canNext = idx < baseIdx;
               return (
                 <>
-                  <div className="mb-2 text-right text-[11px] text-muted-foreground">{monthLabel} · {Math.round(monthFrac * 100)}% through the month</div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center rounded-lg border border-border bg-panel p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setMonthOffset((o) => o - 1)}
+                        disabled={!canPrev}
+                        aria-label="Previous month"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="min-w-[78px] px-1 text-center text-[11.5px] font-semibold text-foreground">{monthName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setMonthOffset((o) => o + 1)}
+                        disabled={!canNext}
+                        aria-label="Next month"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground">{isCur ? `${Math.round(monthFrac * 100)}% through the month` : "full month"}</span>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <GoalRing show={show} label="Revenue won · month" value={usd(won.monthValue)} goal={`of ${usd(revMonthTarget)}`} pct={won.monthValue / revMonthTarget} status={revMonthStatus} />
-                    <GoalRing show={show} label="Deals won · month" value={String(won.monthCount)} goal={momHidden ? "this month" : `${won.momPct! >= 0 ? "+" : ""}${won.momPct}% vs last`} pct={momHidden ? 0.5 : Math.min(1, Math.max(0.05, 0.5 + won.momPct! / 100))} status={{ text: momHidden || won.momPct! >= 0 ? "Up" : "Down", good: momHidden || won.momPct! >= 0 }} />
+                    <GoalRing show={show} label="Revenue won · month" value={usd(selValue)} goal={`of ${usd(revMonthTarget)}`} pct={selValue / revMonthTarget} status={revMonthStatus} />
+                    <GoalRing show={show} label="Deals won · month" value={String(selCount)} goal={momHidden ? monthName : `${momPct! >= 0 ? "+" : ""}${momPct}% vs prior`} pct={momHidden ? 0.5 : Math.min(1, Math.max(0.05, 0.5 + momPct! / 100))} status={{ text: momHidden || momPct! >= 0 ? "Up" : "Down", good: momHidden || momPct! >= 0 }} />
                     <GoalRing show={show} label="New retainers · month" value={ncMonthTarget >= 1 ? `${ncMonthTarget.toFixed(0)}` : ncMonthTarget.toFixed(1)} goal="target / mo" pct={Math.min(1, ncMonthTarget)} status={{ text: `${newGoal}/yr`, good: true }} />
                   </div>
                   <div className="mt-2.5 text-[11px] text-muted-foreground">Monthly targets auto-split from the year goal. <span className="text-foreground/80">Edit</span> to change the year total.</div>
@@ -911,7 +992,7 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {open.nextBest ? (
           <Reveal show={show} delay={280}>
-            <a href={open.nextBest.url} target="_blank" rel="noopener noreferrer" className="group relative flex h-full flex-col justify-between overflow-hidden rounded-xl border border-accent/30 bg-gradient-to-br from-accent-soft/60 to-accent-soft/15 p-3.5 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-panel-hover">
+            <button type="button" onClick={() => openDrawer(open.nextBest!)} className="group relative flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border border-accent/30 bg-gradient-to-br from-accent-soft/60 to-accent-soft/15 p-3.5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-panel-hover">
               <span className="pointer-events-none absolute -right-6 -top-8 h-24 w-24 rounded-full bg-accent/15 blur-2xl transition-opacity group-hover:opacity-80" />
               <div className="relative">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-accent-foreground/80">
@@ -922,9 +1003,9 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
               </div>
               <div className="relative mt-2 flex items-center justify-between">
                 <span className="text-[20px] font-bold tabular-nums text-foreground"><Count value={open.nextBest.value} format={usd} /></span>
-                <span className="inline-flex items-center gap-1 text-[12px] font-medium text-accent-foreground group-hover:underline">Open deal <ArrowUpRight className="h-3.5 w-3.5" /></span>
+                <span className="inline-flex items-center gap-1 text-[12px] font-medium text-accent-foreground group-hover:underline">Open deal <ArrowRight className="h-3.5 w-3.5" /></span>
               </div>
-            </a>
+            </button>
           </Reveal>
         ) : null}
 

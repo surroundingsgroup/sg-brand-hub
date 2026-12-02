@@ -6,21 +6,16 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
+import { isSalesEmail } from "@/lib/sales-access";
 import { loadSalesDashboard, type SalesData } from "@/lib/monday/sales-dashboard";
+import { loadGrowthStats, type GrowthStats } from "@/lib/monday/growth-stats";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 async function isSales(email: string | null): Promise<boolean> {
-  if (!email) return false;
-  const e = email.toLowerCase();
-  if (["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"].includes(e)) return true;
-  const supabase = createSupabaseServerClient();
-  const { data } = await supabase.from("team_profiles").select("department, title").eq("email", e).maybeSingle();
-  const dept = (data?.department ?? "").toLowerCase();
-  const title = (data?.title ?? "").toLowerCase();
-  return dept === "strategy" || dept === "sales" || /business development|sales|account executive/.test(title);
+  return isSalesEmail(email);
 }
 
 function k(v: number): string {
@@ -36,7 +31,7 @@ function parse(d: string): Date {
 }
 
 // Compact, model-friendly summary of the board so answers stay grounded.
-function summarize(data: SalesData, now: Date): string {
+function summarize(data: SalesData, now: Date, growth: GrowthStats | null): string {
   const y = now.getFullYear();
   const mo = now.getMonth();
   const day = now.getDay();
@@ -77,6 +72,23 @@ function summarize(data: SalesData, now: Date): string {
   const weighted = data.open.reduce((s, d) => s + d.value * (d.prob / 100), 0);
   const topOpen = data.open.slice(0, 10);
 
+  // New-business intake by creation date (new deals created + new prospects
+  // added), so the assistant can answer "how many leads did we get in <month>".
+  const intake: string[] = [];
+  if (growth) {
+    const months = growth.month ?? [];
+    const years = growth.year ?? [];
+    if (months.length) {
+      intake.push(``, `NEW INTAKE BY MONTH — "leads" = new DEALS created on the board, "prospects" = new rows added to the Prospects board (trailing 12 months, by creation date):`);
+      intake.push(months.map((b) => `${b.label}: ${b.leads} deals, ${b.prospects} prospects`).join("; ") + ".");
+    }
+    if (years.length) {
+      intake.push(`NEW INTAKE BY YEAR: ${years.map((b) => `${b.label}: ${b.leads} deals, ${b.prospects} prospects`).join("; ")}.`);
+    }
+  } else {
+    intake.push(``, `NEW INTAKE (deals/prospects created over time): not available right now.`);
+  }
+
   return [
     `Today: ${now.toISOString().slice(0, 10)}.`,
     ``,
@@ -91,6 +103,7 @@ function summarize(data: SalesData, now: Date): string {
     ``,
     `TOP REPS (won, last 90 days): ${reps.map(([n, x]) => `${n} ${k(x.v)} (${x.n})`).join(", ")}.`,
     `TOP VERTICALS (won, last 90 days): ${verts.map(([n, x]) => `${n} ${k(x.v)} (${x.n})`).join(", ")}.`,
+    ...intake,
     ``,
     `All-time won: ${data.totalWon.count} deals, ${k(data.totalWon.value)}.`,
   ].join("\n");
@@ -149,11 +162,15 @@ export async function POST(request: Request) {
 
   // Use the numbers the dashboard already loaded (the signed-in user's own view)
   // so we skip a full board refetch; fall back to loading it if none was sent.
+  // New-lead/deal-creation counts (growth stats) load in parallel so the
+  // assistant can answer intake questions too ("how many leads in December").
+  const growthP = loadGrowthStats().catch(() => null);
   const data = fromClient(provided) ?? (await loadSalesDashboard().catch(() => null));
+  const growth = await growthP;
   if (!data) return NextResponse.json({ error: "Couldn't load the sales numbers just now." }, { status: 502 });
 
   const viewing = /^(week|month|quarter|year)$/.test(period) ? `\nThe user is currently viewing the "${period}" range on the dashboard, so prefer that range unless they ask otherwise.` : "";
-  const context = summarize(data, new Date());
+  const context = summarize(data, new Date(), growth);
   const client = new Anthropic({ apiKey: key });
 
   try {
@@ -161,7 +178,7 @@ export async function POST(request: Request) {
       model: "claude-sonnet-5-5",
       max_tokens: 700,
       system:
-        "You are the Surroundings sales assistant inside the team's internal hub. Answer the user's question using ONLY the sales data provided — never invent numbers. Lead with the direct answer. Keep the whole reply under about 90 words. When you rank or list things, use up to 4 short lines, each starting with '- '. Use $k/$M for money and name specific deals, reps, or stages. If the data doesn't cover the question, say so briefly. Plain text only — never use markdown, asterisks (**), headers, or bold. No preamble, no sign-off.",
+        "You are the Surroundings sales assistant inside the team's internal hub. Answer the user's question using ONLY the sales data provided — never invent numbers. Lead with the direct answer. Keep the whole reply under about 90 words. When you rank or list things, use up to 4 short lines, each starting with '- '. Use $k/$M for money and name specific deals, reps, or stages. Questions about how many leads, new deals, or prospects came in during a period are answered from the NEW INTAKE section (new deals created / prospects added, by creation date) — closed/won revenue is a different thing, don't conflate them. If the data doesn't cover the question, say so briefly. Plain text only — never use markdown, asterisks (**), headers, or bold. No preamble, no sign-off.",
       messages: [
         { role: "user", content: `Sales data (Surroundings, live from the Deals board):\n\n${context}${viewing}\n\n---\n\nQuestion: ${question}` },
       ],

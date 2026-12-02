@@ -20,6 +20,7 @@ export const DEAL_COLUMNS = {
   dealType:          "color_mkv5rf69",             // One Time vs Recurring
   leadSource:        "color_mkv53nze",             // Lead Source
   brand:             "color_mkv5zej5",             // Brand
+  company:           "text_mm969c83",              // Company / client (deal's client picker)
   primaryContact:    "board_relation_mkv5f97s",    // → Contacts board
   billingContact:    "board_relation_mm03baq9",    // → Contacts board
 } as const;
@@ -53,6 +54,9 @@ export type DealSnapshot = {
   /** Multi-select Service Type tags on the deal. Empty array if the column
    *  doesn't exist on the board yet (Service Type column is optional). */
   services: ServiceType[];
+  /** The deal's Company field (set by the client picker) — the canonical client
+   *  name, used to connect a won deal back to an existing brand. */
+  company: string | null;
   primaryContact: ContactSnapshot | null;
   billingContact: ContactSnapshot | null;
 };
@@ -188,6 +192,7 @@ export async function fetchDealSnapshot(itemId: string): Promise<DealSnapshot> {
     closeDate: text(DEAL_COLUMNS.closeDate),
     leadSource: text(DEAL_COLUMNS.leadSource),
     services,
+    company: text(DEAL_COLUMNS.company),
     primaryContact: primaryContactId ? contacts.get(primaryContactId) ?? null : null,
     billingContact: billingContactId ? contacts.get(billingContactId) ?? null : null,
   };

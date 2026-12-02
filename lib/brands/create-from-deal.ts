@@ -80,7 +80,8 @@ export async function classifyClosedWonDeal(itemId: string): Promise<ClosedWonRe
       website: string | null;
       submitter_email: string | null;
       updated_at: string;
-    }>
+    }>,
+    deal.company
   );
 
   if (matched) {

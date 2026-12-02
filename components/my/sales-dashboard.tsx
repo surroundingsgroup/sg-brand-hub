@@ -620,12 +620,33 @@ export function SalesDashboard({ data, firstName, viewerName = "", nowParts }: {
 
 const SUGGESTIONS = ["Who's closest to closing?", "How's the month pacing?", "Who's leading this quarter?"];
 
-function AskBar({ data, period }: { data: SalesData; period: Period }) {
+export function AskBar({ data, period }: { data?: SalesData; period: Period }) {
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // Grounding context. When the page preloads it (the dashboard does), use that;
+  // when it doesn't (the Sales page now renders on the pipeline read alone to
+  // stay fast), pull it once in the background so answers stay grounded + fast.
+  const [ctx, setCtx] = useState<SalesData | undefined>(data);
+  const ctxReq = useRef(false);
+  useEffect(() => {
+    if (data) {
+      setCtx(data);
+      return;
+    }
+    if (ctxReq.current) return;
+    ctxReq.current = true;
+    fetch("/api/my/sales/context")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => {
+        if (b?.data) setCtx(b.data as SalesData);
+      })
+      .catch(() => {
+        /* the ask route refetches server-side if context is missing */
+      });
+  }, [data]);
 
   async function ask(question: string) {
     const text = question.trim();
@@ -638,8 +659,9 @@ function AskBar({ data, period }: { data: SalesData; period: Period }) {
       const res = await fetch("/api/my/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // Hand the server the data the page already loaded so it skips the board refetch.
-        body: JSON.stringify({ question: text, context: data, period }),
+        // Hand the server the context we have so it skips the board refetch; if
+        // it isn't loaded yet, the route rebuilds it itself (just slower).
+        body: JSON.stringify({ question: text, context: ctx, period }),
       });
       const body = (await res.json()) as { answer?: string; error?: string };
       if (!res.ok) throw new Error(body.error || "Couldn't get an answer.");
@@ -664,7 +686,7 @@ function AskBar({ data, period }: { data: SalesData; period: Period }) {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Ask Surroundings about your pipeline…"
+          placeholder="Ask about your pipeline…"
           className="min-w-0 flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-muted-foreground"
         />
         <button
@@ -678,7 +700,7 @@ function AskBar({ data, period }: { data: SalesData; period: Period }) {
       </form>
 
       {!asked && !loading ? (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none] [&>*]:flex-none md:flex-wrap md:overflow-visible md:pb-0">
           {SUGGESTIONS.map((s) => (
             <button
               key={s}
