@@ -199,7 +199,7 @@ select * from (values
   ),
   (
     'Change Order',
-    null,
+    null::text,
     'Add to or adjust the scope of a current engagement.',
     3,
     jsonb_build_object(
