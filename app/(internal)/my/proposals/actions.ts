@@ -17,6 +17,7 @@ import {
   updateProposal,
   markProposalSent,
   reviseProposal,
+  countersignProposal,
   deleteProposal,
   type ProposalPatch,
 } from "@/lib/proposals/store";
@@ -153,6 +154,28 @@ export async function emailProposalAction(id: string): Promise<ProposalActionRes
     return { ok: true, email };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't send the email." };
+  }
+}
+
+// Agency countersignature (after the client accepts). The acting rep's name is
+// the signer; it's also logged on the deal.
+export async function countersignProposalAction(id: string, signature: string): Promise<ProposalActionResult<{ proposal: Proposal }>> {
+  const gate = await requireSales();
+  if (!gate.ok) return gate;
+  const sig = (signature ?? "").trim();
+  if (!sig) return { ok: false, error: "Type your name to countersign." };
+  try {
+    const r = await countersignProposal(id, gate.name, sig);
+    if (!r.ok) return r;
+    try {
+      await logDealActivity(r.proposal.deal_id, "Note", `Proposal countersigned by ${gate.name}`, gate.name);
+    } catch {
+      // best-effort
+    }
+    revalidatePath(`/my/proposals/${id}`);
+    return { ok: true, proposal: r.proposal };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Couldn't countersign the proposal." };
   }
 }
 

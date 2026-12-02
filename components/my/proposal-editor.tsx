@@ -7,12 +7,12 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw } from "lucide-react";
+import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
 import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, inputCls } from "@/components/my/proposal-blocks";
 import { BRAND_THEMES, brandTheme } from "@/lib/proposals/branding";
 import type { EmailResult } from "@/lib/proposals/email";
-import type { Proposal, ProposalContent } from "@/lib/proposals/types";
-import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
+import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
+import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, countersignProposalAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
 
 const BRAND_OPTIONS = Object.values(BRAND_THEMES).map((t) => t.legalName);
@@ -34,7 +34,14 @@ function describeEmail(email: EmailResult): string {
   }
 }
 
-export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl: string }) {
+function fmtSecs(s: number): string {
+  if (s < 60) return `${Math.round(s)}s`;
+  const m = Math.floor(s / 60);
+  const r = Math.round(s % 60);
+  return r ? `${m}m ${r}s` : `${m}m`;
+}
+
+export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: Proposal; appUrl: string; engagement?: SectionEngagement[] }) {
   const router = useRouter();
   const [p, setP] = useState<Proposal>(initial);
   const [content, setContent] = useState<ProposalContent>(initial.content);
@@ -44,6 +51,8 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
   const [sending, setSending] = useState(false);
   const [emailing, setEmailing] = useState(false);
   const [revising, setRevising] = useState(false);
+  const [countersign, setCountersign] = useState("");
+  const [countersigning, setCountersigning] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const shareUrl = `${appUrl}/share/proposal/${p.share_token}`;
@@ -152,6 +161,22 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
     toast.success("Re-opened for editing");
   }
 
+  async function doCountersign() {
+    if (!countersign.trim()) {
+      toast.error("Type your name to countersign.");
+      return;
+    }
+    setCountersigning(true);
+    const r = await countersignProposalAction(p.id, countersign.trim());
+    setCountersigning(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP(r.proposal);
+    toast.success("Countersigned");
+  }
+
   async function remove() {
     if (!window.confirm("Delete this proposal? This cannot be undone.")) return;
     const r = await deleteProposalAction(p.id);
@@ -257,7 +282,52 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
             </span>
           ) : null}
         </div>
+        {engagement.length ? (
+          <div className="mt-3 border-t border-border pt-3">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              <Clock className="h-3.5 w-3.5" /> Time on sections
+            </div>
+            <div className="space-y-1">
+              {engagement.map((e) => (
+                <div key={e.sectionId} className="flex items-center justify-between text-[12px]">
+                  <span className="truncate pr-3 text-foreground/80">{e.title || e.sectionId}</span>
+                  <span className="flex-none font-medium text-foreground">{fmtSecs(e.seconds)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      {/* Agency countersignature (after the client accepts) */}
+      {p.status === "accepted" ? (
+        <div className="mb-6 rounded-xl border border-emerald-500/40 bg-emerald-500/[0.06] p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-700 dark:text-emerald-300">
+            <PenLine className="h-3.5 w-3.5" /> Agency countersignature
+          </div>
+          {p.countersigned_at ? (
+            <p className="mt-2 text-[13px] text-foreground">
+              Countersigned by <span className="font-semibold">{p.countersigned_by_name}</span> on {fmtDate(p.countersigned_at)}. This proposal is fully executed.
+            </p>
+          ) : (
+            <>
+              <p className="mt-1 text-[12px] text-muted-foreground">The client accepted on {fmtDate(p.accepted_at)}. Countersign to finalize.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  className={cn(inputCls, "max-w-xs flex-1")}
+                  style={{ fontFamily: "Georgia, serif", fontStyle: "italic" }}
+                  value={countersign}
+                  onChange={(e) => setCountersign(e.target.value)}
+                  placeholder="Type your name to sign"
+                />
+                <button type="button" onClick={doCountersign} disabled={countersigning} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[13px] font-medium text-white disabled:opacity-50">
+                  {countersigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenLine className="h-4 w-4" />} Countersign
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
 
       <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0 disabled:opacity-80">
       {/* Deal + client meta */}

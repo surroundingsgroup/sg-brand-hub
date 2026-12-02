@@ -156,6 +156,9 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
               Accepted by {proposal.accepted_by_name}
               {proposal.accepted_at ? ` on ${new Date(proposal.accepted_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}` : ""}.
               {proposal.signature_name ? ` Signed: ${proposal.signature_name}.` : ""}
+              {proposal.countersigned_at
+                ? ` Countersigned by ${proposal.countersigned_by_name} on ${new Date(proposal.countersigned_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}.`
+                : ""}
             </Text>
           </View>
         ) : null}

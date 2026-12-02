@@ -16,12 +16,13 @@ import {
   type ProposalListItem,
   type ProposalStatus,
   type ProposalTemplate,
+  type SectionEngagement,
 } from "./types";
 
 type Db = SupabaseClient;
 
 const PROPOSAL_COLS =
-  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, created_by, created_at, updated_at";
+  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, created_at, updated_at";
 
 const LIST_COLS =
   "id, deal_id, title, brand, client_name, status, total, recurring_total, currency, view_count, sent_at, last_viewed_at, accepted_at, updated_at";
@@ -57,6 +58,9 @@ function rowToProposal(r: any): Proposal {
     signature_name: r.signature_name ?? null,
     declined_at: r.declined_at ?? null,
     decline_reason: r.decline_reason ?? null,
+    countersigned_at: r.countersigned_at ?? null,
+    countersigned_by_name: r.countersigned_by_name ?? null,
+    countersign_signature: r.countersign_signature ?? null,
     created_by: r.created_by ?? null,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -310,6 +314,32 @@ export async function reviseProposal(id: string): Promise<Proposal> {
   return rowToProposal(data);
 }
 
+/** Agency countersignature. Allowed only after the client has accepted, and
+ *  once. Status stays "accepted"; the countersign fields record the SG side. */
+export async function countersignProposal(
+  id: string,
+  name: string,
+  signature: string
+): Promise<{ ok: true; proposal: Proposal } | { ok: false; error: string }> {
+  const db = createSupabaseServerClient();
+  const current = await getProposal(id);
+  if (!current) return { ok: false, error: "Proposal not found." };
+  if (current.status !== "accepted") return { ok: false, error: "A proposal can be countersigned only after the client accepts it." };
+  if (current.countersigned_at) return { ok: false, error: "This proposal is already countersigned." };
+  const { data, error } = await db
+    .from("proposals")
+    .update({
+      countersigned_at: new Date().toISOString(),
+      countersigned_by_name: name,
+      countersign_signature: signature,
+    })
+    .eq("id", id)
+    .select(PROPOSAL_COLS)
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, proposal: rowToProposal(data) };
+}
+
 export async function deleteProposal(id: string): Promise<void> {
   const db = createSupabaseServerClient();
   const { error } = await db.from("proposals").delete().eq("id", id);
@@ -348,6 +378,50 @@ export async function recordProposalView(token: string, meta: { userAgent?: stri
     user_agent: meta.userAgent ?? null,
     referrer: meta.referrer ?? null,
   });
+}
+
+/** Append per-section dwell samples flushed from the client page. Only tracked
+ *  while the proposal is live (sent/viewed). Best-effort: never throws. */
+export async function recordSectionViews(
+  token: string,
+  entries: Array<{ sectionId: string; title?: string | null; seconds: number }>
+): Promise<void> {
+  if (!entries.length) return;
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin.from("proposals").select("id, status").eq("share_token", token).maybeSingle();
+  if (!data) return;
+  if (data.status !== "sent" && data.status !== "viewed") return;
+  const rows = entries
+    .filter((e) => e.sectionId && Number(e.seconds) > 0)
+    .map((e) => ({
+      proposal_id: data.id,
+      section_id: e.sectionId,
+      section_title: e.title ?? null,
+      seconds: Math.round(Number(e.seconds)),
+    }));
+  if (!rows.length) return;
+  await admin.from("proposal_section_views").insert(rows);
+}
+
+/** Aggregated per-section engagement (total seconds + sample count) for the
+ *  internal tracking view, most-read section first. */
+export async function getSectionEngagement(proposalId: string): Promise<SectionEngagement[]> {
+  const db = createSupabaseServerClient();
+  const { data, error } = await db
+    .from("proposal_section_views")
+    .select("section_id, section_title, seconds")
+    .eq("proposal_id", proposalId);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Array<{ section_id: string; section_title: string | null; seconds: number }>;
+  const map = new Map<string, SectionEngagement>();
+  for (const r of rows) {
+    const cur = map.get(r.section_id) ?? { sectionId: r.section_id, title: r.section_title ?? "", seconds: 0, samples: 0 };
+    cur.seconds += Number(r.seconds) || 0;
+    cur.samples += 1;
+    if (!cur.title && r.section_title) cur.title = r.section_title;
+    map.set(r.section_id, cur);
+  }
+  return Array.from(map.values()).sort((a, b) => b.seconds - a.seconds);
 }
 
 /** Client accepts the proposal (typed e-signature). Only valid from sent/viewed. */

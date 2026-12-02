@@ -4,7 +4,7 @@ import { CheckCircle2, FileText } from "lucide-react";
 import { getProposalByToken } from "@/lib/proposals/store";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { computeTotals, money } from "@/lib/proposals/totals";
-import { ViewPing, AcceptPanel } from "./proposal-actions";
+import { ViewPing, AcceptPanel, SectionDwellTracker } from "./proposal-actions";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -40,10 +40,19 @@ export default async function ProposalSharePage({ params }: { params: { token: s
 
   const oneTimeItems = content.lineItems.filter((li) => !li.recurring);
   const recurringItems = content.lineItems.filter((li) => li.recurring);
+  const trackedSections = [
+    ...content.sections.map((s) => ({ id: s.id, title: s.title })),
+    ...(content.lineItems.length ? [{ id: "investment", title: "Investment" }] : []),
+  ];
 
   return (
     <div>
-      {isLive ? <ViewPing token={p.share_token} /> : null}
+      {isLive ? (
+        <>
+          <ViewPing token={p.share_token} />
+          <SectionDwellTracker token={p.share_token} sections={trackedSections} />
+        </>
+      ) : null}
 
       {/* Top bar */}
       <div className="border-b border-black/5">
@@ -82,7 +91,10 @@ export default async function ProposalSharePage({ params }: { params: { token: s
         <div className="border-b border-emerald-200 bg-emerald-50">
           <div className="mx-auto flex max-w-[860px] items-center gap-2.5 px-6 py-4 text-[14px] text-emerald-800">
             <CheckCircle2 className="h-5 w-5 flex-none" />
-            <span>Accepted by {p.accepted_by_name} on {fmtDate(p.accepted_at)}. Thank you. Our team has been notified.</span>
+            <span>
+              Accepted by {p.accepted_by_name} on {fmtDate(p.accepted_at)}. Thank you. Our team has been notified.
+              {p.countersigned_at ? ` Countersigned by ${p.countersigned_by_name} on ${fmtDate(p.countersigned_at)}.` : ""}
+            </span>
           </div>
         </div>
       ) : p.status === "declined" ? (
@@ -100,7 +112,7 @@ export default async function ProposalSharePage({ params }: { params: { token: s
         {content.intro ? <p className="text-[18px] leading-[1.7] text-neutral-700 md:text-[20px]">{content.intro}</p> : null}
 
         {content.sections.map((s, i) => (
-          <section key={s.id} className="mt-14 border-t border-black/10 pt-10 first:mt-10">
+          <section key={s.id} data-proposal-section={s.id} className="mt-14 border-t border-black/10 pt-10 first:mt-10">
             <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-neutral-400">{String(i + 1).padStart(2, "0")}</div>
             <h2 className="mt-3 text-[26px] font-semibold tracking-tight text-neutral-900 md:text-[30px]">{s.title}</h2>
             {s.body ? <p className="mt-4 whitespace-pre-wrap text-[16px] leading-[1.75] text-neutral-700 md:text-[17px]">{s.body}</p> : null}
@@ -109,7 +121,7 @@ export default async function ProposalSharePage({ params }: { params: { token: s
 
         {/* Investment */}
         {content.lineItems.length > 0 ? (
-          <section className="mt-14 border-t border-black/10 pt-10">
+          <section data-proposal-section="investment" className="mt-14 border-t border-black/10 pt-10">
             <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-neutral-400">{String(content.sections.length + 1).padStart(2, "0")}</div>
             <h2 className="mt-3 text-[26px] font-semibold tracking-tight text-neutral-900 md:text-[30px]">Investment</h2>
 

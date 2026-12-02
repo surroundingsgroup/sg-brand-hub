@@ -82,6 +82,10 @@ export type Proposal = {
   declined_at: string | null;
   decline_reason: string | null;
 
+  countersigned_at: string | null;
+  countersigned_by_name: string | null;
+  countersign_signature: string | null;
+
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -103,6 +107,14 @@ export type ProposalListItem = {
   last_viewed_at: string | null;
   accepted_at: string | null;
   updated_at: string;
+};
+
+// Aggregated per-section engagement for the internal tracking view.
+export type SectionEngagement = {
+  sectionId: string;
+  title: string;
+  seconds: number;
+  samples: number;
 };
 
 // Normalize whatever JSON is stored in `content` into a safe ProposalContent.

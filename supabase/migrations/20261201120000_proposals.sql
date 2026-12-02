@@ -78,6 +78,12 @@ create table if not exists public.proposals (
   declined_at timestamptz,
   decline_reason text,
 
+  -- Agency countersignature: the SG side signs after the client accepts, so a
+  -- fully-executed proposal carries both signatures.
+  countersigned_at timestamptz,
+  countersigned_by_name text,
+  countersign_signature text,
+
   created_by text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -107,12 +113,26 @@ create table if not exists public.proposal_views (
 
 create index if not exists proposal_views_proposal_idx on public.proposal_views(proposal_id, viewed_at desc);
 
+-- Per-section engagement: append-only dwell samples flushed from the client
+-- page (how long the client spent on each section). Aggregated on read.
+create table if not exists public.proposal_section_views (
+  id uuid primary key default gen_random_uuid(),
+  proposal_id uuid not null references public.proposals(id) on delete cascade,
+  section_id text not null,
+  section_title text,
+  seconds numeric not null default 0,
+  viewed_at timestamptz not null default now()
+);
+
+create index if not exists proposal_section_views_proposal_idx on public.proposal_section_views(proposal_id);
+
 -- ── RLS ───────────────────────────────────────────────────────────────────────
 -- Internal tool: any signed-in SG user (sales gate enforced in the app layer).
 -- Public share / tracking / accept run through the admin client, which bypasses RLS.
 alter table public.proposal_templates enable row level security;
 alter table public.proposals enable row level security;
 alter table public.proposal_views enable row level security;
+alter table public.proposal_section_views enable row level security;
 
 drop policy if exists "proposal_templates_rw" on public.proposal_templates;
 create policy "proposal_templates_rw"
@@ -127,6 +147,11 @@ create policy "proposals_rw"
 drop policy if exists "proposal_views_ro" on public.proposal_views;
 create policy "proposal_views_ro"
   on public.proposal_views for select
+  to authenticated using (true);
+
+drop policy if exists "proposal_section_views_ro" on public.proposal_section_views;
+create policy "proposal_section_views_ro"
+  on public.proposal_section_views for select
   to authenticated using (true);
 
 -- ── Seed templates ────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import { ChevronLeft, ArrowUpRight } from "lucide-react";
 import { PageContainer } from "@/components/shell/page-container";
 import { ProposalEditor } from "@/components/my/proposal-editor";
 import { salesGate } from "@/lib/proposals/guard";
-import { getProposal } from "@/lib/proposals/store";
+import { getProposal, getSectionEngagement } from "@/lib/proposals/store";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +19,7 @@ export default async function ProposalEditorPage({ params }: { params: { id: str
   const proposal = await getProposal(params.id);
   if (!proposal) notFound();
 
+  const engagement = await getSectionEngagement(proposal.id).catch(() => []);
   const dealUrl = `${MONDAY_BASE}/boards/${DEALS_BOARD}/pulses/${proposal.deal_id}`;
 
   return (
@@ -31,7 +32,7 @@ export default async function ProposalEditorPage({ params }: { params: { id: str
           Open deal on Monday <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
       </div>
-      <ProposalEditor initial={proposal} appUrl={APP_URL} />
+      <ProposalEditor initial={proposal} appUrl={APP_URL} engagement={engagement} />
     </PageContainer>
   );
 }
