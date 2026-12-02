@@ -15,6 +15,7 @@ import { buildPlan, formatBytes, joinDropbox, type ScannedFile, type FilePick, t
 import { isFileSystemAccessSupported, pickDirectory, scanCard, type ScanOutput } from "../_lib/scan";
 import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
 import { SelectionGrid } from "./selection-grid";
+import { SourceTree } from "./source-tree";
 
 export type CreatorProjectHeader = {
   projectId: string;
@@ -36,6 +37,9 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const [supported, setSupported] = useState(true);
   const [scan, setScan] = useState<ScanOutput | null>(null);
   const [picks, setPicks] = useState<Record<string, FilePick>>({});
+  // Source files the creator unchecked in the curation tree (by relativePath).
+  // Excluded files never reach the plan, the selection grid, or the upload.
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [folder, setFolder] = useState<Folder | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [resumeId, setResumeId] = useState<string | null>(null);
@@ -68,26 +72,49 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
       });
   }, [supabase, project.projectId]);
 
-  // The plan, recomputed whenever the picks change.
+  // Media files (the curation tree lists these; sidecars and thumbnails are not
+  // shown there and never upload anyway).
+  const mediaFiles = useMemo<ScannedFile[]>(
+    () => (scan ? scan.files.filter((f) => f.kind === "video" || f.kind === "photo" || f.kind === "audio") : []),
+    [scan]
+  );
+
+  // Everything the creator kept checked. Excluded source files drop out before
+  // the plan, so they never upload and never clutter the selection grid.
+  const includedFiles = useMemo<ScannedFile[]>(() => {
+    if (!scan) return [];
+    return excluded.size ? scan.files.filter((f) => !excluded.has(f.relativePath)) : scan.files;
+  }, [scan, excluded]);
+
+  // The plan, recomputed whenever the picks or the included set change.
   const plan: UploadPlan | null = useMemo(() => {
     if (!scan) return null;
-    const withPicks: ScannedFile[] = scan.files.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none" }));
+    const withPicks: ScannedFile[] = includedFiles.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none" }));
     return buildPlan(withPicks, { initials });
-  }, [scan, picks, initials]);
+  }, [scan, includedFiles, picks, initials]);
 
   const setPick = useCallback((relativePath: string, pick: FilePick) => {
     setPicks((prev) => ({ ...prev, [relativePath]: pick }));
   }, []);
+  const toggleSource = useCallback((paths: string[], exclude: boolean) => {
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      for (const p of paths) {
+        if (exclude) next.add(p);
+        else next.delete(p);
+      }
+      return next;
+    });
+  }, []);
   const bulkPhotos = useCallback(
     (pick: FilePick) => {
-      if (!scan) return;
       setPicks((prev) => {
         const next = { ...prev };
-        for (const f of scan.files) if (f.kind === "photo" && !f.isDrone) next[f.relativePath] = pick;
+        for (const f of includedFiles) if (f.kind === "photo" && !f.isDrone) next[f.relativePath] = pick;
         return next;
       });
     },
-    [scan]
+    [includedFiles]
   );
 
   // Warn before leaving while uploading.
@@ -107,6 +134,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
     if (!dir) return;
     setPhase("scanning");
     setBusy("Reading the card...");
+    setExcluded(new Set());
     try {
       const out = await scanCard(dir);
       setScan(out);
@@ -328,6 +356,10 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
         <ReviewStep
           plan={plan}
           scan={scan!}
+          mediaFiles={mediaFiles}
+          includedFiles={includedFiles}
+          excluded={excluded}
+          onToggleSource={toggleSource}
           picks={picks}
           onPick={setPick}
           onBulkPhotos={bulkPhotos}
@@ -406,6 +438,10 @@ function Busy({ label }: { label: string }) {
 function ReviewStep({
   plan,
   scan,
+  mediaFiles,
+  includedFiles,
+  excluded,
+  onToggleSource,
   picks,
   onPick,
   onBulkPhotos,
@@ -416,6 +452,10 @@ function ReviewStep({
 }: {
   plan: UploadPlan;
   scan: ScanOutput;
+  mediaFiles: ScannedFile[];
+  includedFiles: ScannedFile[];
+  excluded: Set<string>;
+  onToggleSource: (paths: string[], exclude: boolean) => void;
   picks: Record<string, FilePick>;
   onPick: (p: string, pick: FilePick) => void;
   onBulkPhotos: (pick: FilePick) => void;
@@ -436,6 +476,9 @@ function ReviewStep({
           Filing into <span className="font-medium text-foreground">{folder.path}</span>
         </div>
       ) : null}
+
+      {/* Curate the source: uncheck other shoots or projects before sorting. */}
+      <SourceTree files={mediaFiles} excluded={excluded} onToggle={onToggleSource} />
 
       {/* Plan summary */}
       <div className="grid gap-4 md:grid-cols-3">
@@ -459,7 +502,7 @@ function ReviewStep({
         )}
       </div>
 
-      <SelectionGrid files={scan.files} handles={scan.handles} picks={picks} onPick={onPick} onBulkPhotos={onBulkPhotos} />
+      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} onBulkPhotos={onBulkPhotos} />
 
       <div className="sticky bottom-4 flex items-center justify-between gap-3 rounded-xl bg-panel/95 p-3 shadow-panel backdrop-blur">
         <span className="text-[12px] text-muted-foreground">Keep this tab open during upload.</span>
