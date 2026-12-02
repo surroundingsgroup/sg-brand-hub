@@ -9,13 +9,13 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
 import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, inputCls } from "@/components/my/proposal-blocks";
-import { BRAND_THEMES, brandTheme } from "@/lib/proposals/branding";
+import { BRAND_PICKER_THEMES, brandTheme } from "@/lib/proposals/branding";
 import type { EmailResult } from "@/lib/proposals/email";
 import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
 import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, countersignProposalAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
 
-const BRAND_OPTIONS = Object.values(BRAND_THEMES).map((t) => t.legalName);
+const BRAND_OPTIONS = BRAND_PICKER_THEMES.map((t) => t.legalName);
 
 function fmtDate(iso: string | null): string {
   if (!iso) return "";

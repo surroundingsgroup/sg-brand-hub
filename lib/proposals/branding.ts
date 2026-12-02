@@ -13,6 +13,7 @@ export type BrandTheme = {
   key: BrandKey;
   name: string; // display name on the proposal
   legalName: string; // matches the Monday Deals "Brand" option exactly
+  entity: string; // legal contracting entity used in the contract terms
 
   // Palette
   canvas: string; // page background
@@ -40,6 +41,7 @@ const SURROUNDINGS: BrandTheme = {
   key: "surroundings",
   name: "Surroundings Group",
   legalName: "Surroundings Group",
+  entity: "Surroundings Group LLC",
   canvas: "#f7f4f0",
   ink: "#0f0f0f",
   muted: "#6d6760",
@@ -61,6 +63,7 @@ const NAUTICAL: BrandTheme = {
   key: "nautical",
   name: "Nautical Network",
   legalName: "Nautical Network",
+  entity: "Surroundings Group LLC, doing business as Nautical Network",
   canvas: "#f8f6f2",
   ink: "#1f2a44",
   muted: "#5b6478",
@@ -83,6 +86,7 @@ const HIVE: BrandTheme = {
   key: "hive",
   name: "Hive Digital Marketing",
   legalName: "Hive Digital Marketing",
+  entity: "Surroundings Group LLC",
   canvas: "#faf9f6",
   ink: "#1a1a1a",
   muted: "#666666",
@@ -106,11 +110,16 @@ export const BRAND_THEMES: Record<BrandKey, BrandTheme> = {
   hive: HIVE,
 };
 
-/** Resolve a Monday "Brand" label (or free text) to a theme. Defaults to Surroundings. */
+// Brands reps can pick today. Hive is withheld until it has real brand assets,
+// so no one ships an off-brand Hive proposal.
+export const BRAND_PICKER_THEMES: BrandTheme[] = [SURROUNDINGS, NAUTICAL];
+
+/** Resolve a Monday "Brand" label (or free text) to a theme. Nautical maps to its
+ *  theme; everything else (including Hive, which is hidden for now) falls back to
+ *  Surroundings so a proposal is never rendered with placeholder branding. */
 export function brandTheme(brand: string | null | undefined): BrandTheme {
   const b = (brand ?? "").toLowerCase();
   if (b.includes("nautical")) return NAUTICAL;
-  if (b.includes("hive")) return HIVE;
   return SURROUNDINGS;
 }
 

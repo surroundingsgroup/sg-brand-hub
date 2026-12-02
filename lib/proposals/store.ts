@@ -222,7 +222,7 @@ export async function createProposalFromDeal(
 
   // Personalize the template: fill {{client}} and {{brand}} tokens in the intro,
   // section bodies, and terms so a new proposal reads for this client and brand.
-  const fill = (s: string | undefined) => (s ?? "").replaceAll("{{client}}", clientName).replaceAll("{{brand}}", theme.name);
+  const fill = (s: string | undefined) => (s ?? "").replaceAll("{{client}}", clientName).replaceAll("{{brand}}", theme.name).replaceAll("{{entity}}", theme.entity);
   content.intro = fill(content.intro);
   content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
   // Protected terms always come from the canonical contract module (the real

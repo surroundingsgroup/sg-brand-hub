@@ -13,7 +13,7 @@ import { saveTemplateAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
 
 const DEAL_TYPES = ["One Time", "Retainer", "Mix (One time + Recurring)", "Renewal", "Retainer Upsell"];
-const BRANDS = ["Surroundings Group", "Nautical Network", "Hive Digital Marketing"];
+const BRANDS = ["Surroundings Group", "Nautical Network"];
 
 type Draft = {
   id?: string;

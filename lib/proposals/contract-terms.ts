@@ -10,7 +10,7 @@
 
 const HEADER = `STATEMENT OF WORK & CONTRACT
 
-This General Service Agreement (the "Agreement") is made between {{client}} and Surroundings Group LLC, located at 4600 W Cypress St., Suite 500, Tampa, FL 33607, collectively referred to as the "Parties."`;
+This General Service Agreement (the "Agreement") is made between {{client}} and {{entity}}, located at 4600 W Cypress St., Suite 500, Tampa, FL 33607, collectively referred to as the "Parties."`;
 
 const SCOPE = `SCOPE OF SERVICE
 The Service Provider agrees to provide the Services to the Client as described in the Scope of Services outlined in this proposal.`;
@@ -34,7 +34,7 @@ const TERM = `SERVICE AGREEMENT TERM
 This Agreement shall commence on the Effective Date and shall remain in effect for a period of 12 months (the "Initial Term"), unless earlier terminated by either party as provided in the Agreement. Upon the expiration of the Initial Term, this Agreement will automatically renew for additional 12-month terms (each a "Renewal Term"), unless the Client provides written notice of termination at least thirty (30) days prior to the expiration of the Initial Term or any Renewal Term. The Service Provider may adjust fees prior to any Renewal Term upon thirty (30) days prior written notice to the Client.`;
 
 const TERMINATION = `TERMINATION
-This Agreement may be terminated by the Client at any time with ninety (90) days written notice to Surroundings Group. In the event of termination under this clause, the Client shall not be subject to any early termination fees or penalties. The Client will, however, remain responsible for payment of all services rendered and any approved expenses incurred up to the elective termination date. Surroundings Group may also terminate this Agreement with ninety (90) days written notice to the Client, or immediately in the event of a material breach by the Client.`;
+This Agreement may be terminated by the Client at any time with ninety (90) days written notice to {{brand}}. In the event of termination under this clause, the Client shall not be subject to any early termination fees or penalties. The Client will, however, remain responsible for payment of all services rendered and any approved expenses incurred up to the elective termination date. {{brand}} may also terminate this Agreement with ninety (90) days written notice to the Client, or immediately in the event of a material breach by the Client.`;
 
 const NON_SOLICITATION = `NON-SOLICITATION
 During the term of this Agreement and for a period of twelve months after its termination or expiration, neither party shall directly or indirectly solicit, hire, or engage the services of any employee, contractor, or agent of the other party involved in the performance of this Agreement, without prior written consent. This clause shall not prohibit general employment advertisements or the hiring of individuals who respond to such advertisements through publicly available channels.`;
@@ -52,7 +52,7 @@ const PAYMENT_MONTHLY = `COMPENSATION AND PAYMENT TERMS
 The monthly fee shown in this proposal shall be due on or before the first day of each month. All payments are non-refundable and are not subject to chargebacks. Payment must be received, or a documented payment agreement approved by the Service Provider, prior to the release of any deliverables. In the event that the Client's account becomes two (2) or more consecutive months past due, the Service Provider reserves the right to suspend services, postpone or decline future scheduling requests, pause active projects, and withhold any outstanding deliverables until the account has been brought current. Such suspension shall not constitute a breach of this Agreement, and the Client shall remain responsible for all fees and obligations incurred under the Agreement.`;
 
 const CANCELLATION = `CANCELLATION
-If the Client cancels a scheduled shoot for reasons within their control less than three (3) days prior to the agreed shoot date, the Client agrees to pay a cancellation penalty of 10% to Surroundings Group. This fee compensates for the preparatory costs and lost opportunities resulting from the late cancellation. Should the Client decide to proceed with a shoot on the originally scheduled date despite Surroundings Group's recommendation to reschedule due to adverse weather or other negatively impacting factors, and subsequently cancel the shoot on the day of the scheduled event, the Client shall be required to pay the same cancellation penalty of 10%.`;
+If the Client cancels a scheduled shoot for reasons within their control less than three (3) days prior to the agreed shoot date, the Client agrees to pay a cancellation penalty of 10% to {{brand}}. This fee compensates for the preparatory costs and lost opportunities resulting from the late cancellation. Should the Client decide to proceed with a shoot on the originally scheduled date despite {{brand}}'s recommendation to reschedule due to adverse weather or other negatively impacting factors, and subsequently cancel the shoot on the day of the scheduled event, the Client shall be required to pay the same cancellation penalty of 10%.`;
 
 const CLOSING = `ENTIRE AGREEMENT
 This Agreement constitutes the entire agreement between the Parties and supersedes all prior oral or written agreements, understandings, or representations relating to the subject matter hereof.
@@ -78,7 +78,7 @@ export function statementOfWork(dealType: string): string {
 }
 
 // A change order amends an existing agreement; it does not restate the full SOW.
-export const CHANGE_ORDER_TERMS = `This change order amends the existing General Service Agreement between {{client}} and Surroundings Group LLC. It adds to or adjusts the scope and investment described above. All other terms of the current Agreement, including confidentiality, intellectual property, termination, and payment terms, remain in full effect. Signed acceptance below authorizes the change.`;
+export const CHANGE_ORDER_TERMS = `This change order amends the existing General Service Agreement between {{client}} and {{entity}}. It adds to or adjusts the scope and investment described above. All other terms of the current Agreement, including confidentiality, intellectual property, termination, and payment terms, remain in full effect. Signed acceptance below authorizes the change.`;
 
 /** Protected terms for a new proposal, chosen by template and deal type. */
 export function proposalContractTerms(opts: { dealType: string; templateName?: string | null }): string {
