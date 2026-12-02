@@ -323,7 +323,7 @@ function PhotoCard({ file, handles, pick, onPick, onOpen }: { file: ScannedFile;
 // One tile for an HDR bracket set: a single preview (the middle frame) and a
 // Select/Skip that applies to every frame in the stack at once.
 function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; onOpen: () => void }) {
-  const rep = files[files.length - 1] ?? files[0]; // last frame = brightest in a 0,-,+ bracket
+  const rep = files[0]; // first frame of the bracket is the well-exposed base shot
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(rep.relativePath);
     if (!h) return null;

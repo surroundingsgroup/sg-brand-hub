@@ -16,9 +16,10 @@ import { cn } from "@/lib/utils";
 export type LightboxItem = { id: string; files: ScannedFile[]; isStack: boolean };
 type Picks = Record<string, FilePick>;
 
-// The frame to show for an item: the last (brightest) frame of a stack.
+// The frame to show for an item: the first frame of a stack (the well-exposed
+// base shot; the bracket's other frames are the darker/brighter exposures).
 function repOf(item: LightboxItem): ScannedFile {
-  return item.files[item.files.length - 1] ?? item.files[0];
+  return item.files[0];
 }
 
 async function loadPreview(handles: Map<string, FsFileHandle>, file: ScannedFile) {
