@@ -103,8 +103,10 @@ system.
 
 ## Known limitations and Phase 2
 
-- Photo selection is filename rows plus bulk actions; clips get thumbnails.
-  A richer photo picker would decode ARW previews in the browser (follow-up).
+- Both clips and photos show thumbnails in the picker. Photo thumbnails come
+  from the JPEG preview embedded in the ARW (parsed out of the raw's TIFF
+  structure, `_lib/raw-preview.ts`); the grid decodes them lazily as they
+  scroll in and renders in pages, so thousands of photos stay responsive.
 - Resume after a full page reload restarts any file that was mid-upload (the
   manifest still skips finished files). In-session pause/resume is exact.
 - Phase 2 (out of scope here): an always-on office Mac watches for finished
