@@ -19,10 +19,15 @@ function ext(name: string): string {
   return i < 0 ? "" : name.slice(i + 1).toLowerCase();
 }
 
-// Walk the TIFF IFD chain in the file header, collect every embedded JPEG
-// (0x0201 offset / 0x0202 length) and read IFD0 orientation (0x0112). Returns
-// the largest JPEG (best preview). IFD structures live near the start; the JPEG
-// bytes they point to are sliced straight from the file, wherever they are.
+// Walk the TIFF IFD chain in the file header and collect every embedded JPEG,
+// then return the largest (best preview). Two storage styles are handled:
+//   - thumbnail tags: JPEGInterchangeFormat 0x0201 / length 0x0202 (Sony ARW).
+//   - strip tags: StripOffsets 0x0111 / StripByteCounts 0x0117 on an IFD whose
+//     Compression (0x0103) is JPEG and PhotometricInterpretation (0x0106) is a
+//     colour space (RGB/YCbCr), not the raw CFA mosaic. This is where DNG
+//     (DJI drone photos) keeps its preview, so skipping it left those blank.
+// Also reads IFD0 orientation (0x0112). IFD structures live near the start; the
+// JPEG bytes they point to are sliced straight from the file, wherever they are.
 async function extractEmbeddedJpeg(file: File): Promise<{ blob: Blob; orientation: number } | null> {
   const headSize = Math.min(file.size, 1024 * 1024);
   const head = new DataView(await file.slice(0, headSize).arrayBuffer());
@@ -50,6 +55,11 @@ async function extractEmbeddedJpeg(file: File): Promise<{ blob: Blob; orientatio
     const count = u16(ifdOff);
     let jpegOff = 0;
     let jpegLen = 0;
+    let compression = 0;
+    let photometric = 0;
+    let stripOff = 0;
+    let stripLen = 0;
+    let stripCount = 0;
     const subIfds: number[] = [];
     let exifIfd = 0;
 
@@ -66,6 +76,12 @@ async function extractEmbeddedJpeg(file: File): Promise<{ blob: Blob; orientatio
 
       if (tag === 0x0201) jpegOff = asLong();
       else if (tag === 0x0202) jpegLen = asLong();
+      else if (tag === 0x0103) compression = asLong();
+      else if (tag === 0x0106) photometric = asLong();
+      else if (tag === 0x0111) {
+        stripOff = asLong();
+        stripCount = num;
+      } else if (tag === 0x0117) stripLen = asLong();
       else if (tag === 0x014a) {
         for (let k = 0; k < num; k++) subIfds.push(u32(ptr + k * 4));
       } else if (tag === 0x8769) {
@@ -74,7 +90,14 @@ async function extractEmbeddedJpeg(file: File): Promise<{ blob: Blob; orientatio
         orientation = asLong() || 1;
       }
     }
+    // Thumbnail-style embedded JPEG (Sony ARW and some DNGs).
     if (jpegOff > 0 && jpegLen > 0) candidates.push({ offset: jpegOff, length: jpegLen });
+    // Strip-style JPEG preview (DNG): one JPEG strip in a colour IFD (RGB 2 or
+    // YCbCr 6), never the raw CFA mosaic (photometric 32803). DJI stores its
+    // preview this way, so without this drone-photo tiles came up blank.
+    if ((compression === 7 || compression === 6) && (photometric === 2 || photometric === 6) && stripCount === 1 && stripOff > 0 && stripLen > 0) {
+      candidates.push({ offset: stripOff, length: stripLen });
+    }
 
     const nextOff = ifdOff + 2 + count * 12;
     walk(u32(nextOff), depth + 1); // next IFD (IFD1 holds the thumbnail)
