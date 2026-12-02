@@ -171,7 +171,7 @@ select * from (values
     jsonb_build_object(
       'intro', 'Thank you for the opportunity to partner with {{client}}. The following outlines our recommended engagement, the scope of services, and the monthly investment for our work together.',
       'sections', jsonb_build_array(
-        jsonb_build_object('id', 'overview',   'title', 'Overview',               'body', 'A short summary of your goals and how our partnership helps you reach them.'),
+        jsonb_build_object('id', 'overview',   'title', 'Brand Overview',         'body', 'A short summary of your goals and how our partnership helps you reach them.'),
         jsonb_build_object('id', 'scope',      'title', 'Scope of Services',      'body', 'The services and deliverables included in your monthly engagement.'),
         jsonb_build_object('id', 'cadence',    'title', 'Cadence and Reporting',  'body', 'How we work together month to month, from planning through delivery, and how we report on results.'),
         jsonb_build_object('id', 'investment', 'title', 'Monthly Investment',     'body', 'The recurring monthly investment for the services outlined above.')
@@ -188,7 +188,7 @@ select * from (values
     jsonb_build_object(
       'intro', 'Thank you for the opportunity to work with {{client}}. The following outlines the project, the scope of services, and the investment.',
       'sections', jsonb_build_array(
-        jsonb_build_object('id', 'overview',   'title', 'Overview',          'body', 'A short summary of your goals and what this project delivers.'),
+        jsonb_build_object('id', 'overview',   'title', 'Brand Overview',    'body', 'A short summary of your goals and what this project delivers.'),
         jsonb_build_object('id', 'scope',      'title', 'Scope of Services', 'body', 'The specific deliverables included in this project.'),
         jsonb_build_object('id', 'timeline',   'title', 'Timeline',          'body', 'Key milestones and the expected delivery schedule.'),
         jsonb_build_object('id', 'investment', 'title', 'Investment',        'body', 'A breakdown of the investment for the work outlined above.')

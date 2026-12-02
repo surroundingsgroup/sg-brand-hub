@@ -9,6 +9,7 @@ import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
 import { computeTotals } from "./totals";
 import { hashProposalContent } from "./content-hash";
+import { proposalContractTerms } from "./contract-terms";
 import {
   normalizeContent,
   type Proposal,
@@ -224,7 +225,9 @@ export async function createProposalFromDeal(
   const fill = (s: string | undefined) => (s ?? "").replaceAll("{{client}}", clientName).replaceAll("{{brand}}", theme.name);
   content.intro = fill(content.intro);
   content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
-  content.terms = fill(content.terms);
+  // Protected terms always come from the canonical contract module (the real
+  // Statement of Work), not the template's placeholder.
+  content.terms = fill(proposalContractTerms({ dealType: deal.dealType, templateName: template?.name }));
 
   const totals = computeTotals(content, 0);
 
