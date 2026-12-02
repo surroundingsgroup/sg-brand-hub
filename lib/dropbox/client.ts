@@ -77,31 +77,21 @@ function getClient(): Dropbox {
  * which returns the user's `root_info.root_namespace_id` (the team's root for
  * team members; the user's personal namespace for solo accounts).
  */
-async function getRootedClient(): Promise<Dropbox> {
-  const config = getClientConfig();
-
-  // Allow the team root namespace to be provided directly via env var as an
-  // escape hatch — if the Dropbox app's OAuth scopes don't include
-  // `account_info.read`, the discovery call below will fail.
+/**
+ * The team's root namespace id, used for the `Dropbox-API-Path-Root` header.
+ * Set DROPBOX_TEAM_NAMESPACE_ID to skip the discovery call (needed when the
+ * app's OAuth scopes lack `account_info.read`).
+ */
+async function discoverRootNamespaceId(): Promise<string> {
   const explicitRoot = process.env.DROPBOX_TEAM_NAMESPACE_ID;
-  if (explicitRoot) {
-    return new Dropbox({
-      ...config,
-      pathRoot: JSON.stringify({ ".tag": "root", root: explicitRoot }),
-    });
-  }
+  if (explicitRoot) return explicitRoot;
 
-  const probe = new Dropbox(config);
-  let rootNamespaceId: string;
+  const probe = new Dropbox(getClientConfig());
   try {
     const account = await probe.usersGetCurrentAccount();
-    rootNamespaceId = account.result.root_info.root_namespace_id;
+    return account.result.root_info.root_namespace_id;
   } catch (err: unknown) {
-    const errObj = err as {
-      error?: { error_summary?: string };
-      status?: number;
-      message?: string;
-    };
+    const errObj = err as { error?: { error_summary?: string }; message?: string };
     const summary = errObj.error?.error_summary ?? errObj.message ?? String(err);
     throw new Error(
       `Failed to fetch account info (probe call): ${summary}. ` +
@@ -109,10 +99,146 @@ async function getRootedClient(): Promise<Dropbox> {
         `or set DROPBOX_TEAM_NAMESPACE_ID to skip discovery.`
     );
   }
-  return new Dropbox({
-    ...config,
-    pathRoot: JSON.stringify({ ".tag": "root", root: rootNamespaceId }),
+}
+
+/** The path-root header value for a team-namespace call. */
+function pathRootHeader(rootNamespaceId: string): string {
+  return JSON.stringify({ ".tag": "root", root: rootNamespaceId });
+}
+
+export async function getRootedClient(): Promise<Dropbox> {
+  const config = getClientConfig();
+  const rootNamespaceId = await discoverRootNamespaceId();
+  return new Dropbox({ ...config, pathRoot: pathRootHeader(rootNamespaceId) });
+}
+
+// ── Creator footage-upload tool ──────────────────────────────────────────────
+//
+// The browser uploads 100 to 300 GB per shoot straight to Dropbox (nothing
+// proxies through Vercel). The server mints a short-lived access token scoped
+// by the existing refresh token and hands it to the signed-in client along
+// with the team path-root header value, so the browser can call Dropbox upload
+// sessions directly.
+
+export type DropboxUploadCredentials = {
+  accessToken: string;
+  // Seconds until the token expires, and the absolute expiry as an ISO string.
+  expiresInSeconds: number;
+  expiresAt: string;
+  // Value for the `Dropbox-API-Path-Root` header on each upload call.
+  pathRoot: string;
+};
+
+/**
+ * Mint a short-lived Dropbox access token from the long-lived refresh token,
+ * plus the team path-root header value. Returned to the signed-in creator's
+ * browser for direct uploads. The token is upload-capable but short-lived; the
+ * browser refetches it as it nears expiry.
+ */
+export async function getUploadCredentials(): Promise<DropboxUploadCredentials> {
+  const { clientId, clientSecret, refreshToken } = getClientConfig();
+
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+    client_id: clientId,
+    client_secret: clientSecret,
   });
+  const res = await fetch("https://api.dropbox.com/oauth2/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Dropbox token refresh failed (HTTP ${res.status}): ${text.slice(0, 300)}`);
+  }
+  const json = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!json.access_token) throw new Error("Dropbox token refresh returned no access_token");
+  const expiresIn = json.expires_in ?? 14400;
+
+  const rootNamespaceId = await discoverRootNamespaceId();
+  return {
+    accessToken: json.access_token,
+    expiresInSeconds: expiresIn,
+    expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
+    pathRoot: pathRootHeader(rootNamespaceId),
+  };
+}
+
+export type ResolvedProjectFolder =
+  | { ok: true; path: string; url: string | null }
+  | { ok: false; reason: "missing_path" | "not_found" | "error"; detail?: string };
+
+/**
+ * Resolve the existing Dropbox project folder from the path stored on the
+ * monday All Projects item (column text_mm7fcj2p, a lowercase path). We do NOT
+ * create project folders. If the path is missing or the folder is not found,
+ * the caller stops and tells the creator rather than guessing (handoff 5).
+ */
+export async function resolveProjectFolder(dropboxPath: string | null | undefined): Promise<ResolvedProjectFolder> {
+  const raw = (dropboxPath ?? "").trim();
+  if (!raw) return { ok: false, reason: "missing_path" };
+  // Normalise to a leading-slash, no-trailing-slash path.
+  const path = ("/" + raw.replace(/^\/+/, "").replace(/\/+$/, "")).replace(/\/{2,}/g, "/");
+
+  let dbx: Dropbox;
+  try {
+    dbx = await getRootedClient();
+  } catch (e) {
+    return { ok: false, reason: "error", detail: (e as Error).message };
+  }
+
+  let displayPath: string;
+  try {
+    const meta = await dbx.filesGetMetadata({ path });
+    if (meta.result[".tag"] !== "folder") {
+      return { ok: false, reason: "not_found", detail: "path is not a folder" };
+    }
+    displayPath = meta.result.path_display ?? path;
+  } catch (e: unknown) {
+    const errObj = e as { error?: { error_summary?: string }; status?: number; message?: string };
+    const summary = errObj.error?.error_summary ?? errObj.message ?? String(e);
+    if (/not_found|path\/not_found/i.test(summary)) {
+      return { ok: false, reason: "not_found", detail: summary };
+    }
+    return { ok: false, reason: "error", detail: summary };
+  }
+
+  // A shareable link for the folder (Done screen). Best-effort: if sharing is
+  // unavailable the UI falls back to showing the path.
+  let url: string | null = null;
+  try {
+    const link = await dbx.sharingCreateSharedLinkWithSettings({ path: displayPath });
+    url = link.result.url;
+  } catch {
+    try {
+      const existing = await dbx.sharingListSharedLinks({ path: displayPath, direct_only: true });
+      url = existing.result.links[0]?.url ?? null;
+    } catch {
+      url = null;
+    }
+  }
+
+  return { ok: true, path: displayPath, url };
+}
+
+/**
+ * Create the empty top-level `Processed` folder inside a project (reserved for
+ * Phase 2). Idempotent. The RAW subfolders are created implicitly by the
+ * uploads themselves, so this is the only folder we create up front.
+ */
+export async function ensureProcessedFolder(projectPath: string): Promise<void> {
+  const dbx = await getRootedClient();
+  const path = `${projectPath.replace(/\/+$/, "")}/Processed`;
+  try {
+    await dbx.filesCreateFolderV2({ path, autorename: false });
+  } catch (e: unknown) {
+    const errObj = e as { error?: { error_summary?: string }; message?: string };
+    const summary = errObj.error?.error_summary ?? errObj.message ?? String(e);
+    if (/path\/conflict|already_exists|path_conflict/i.test(summary)) return;
+    throw new Error(`Could not create Processed folder: ${summary}`);
+  }
 }
 
 // Filesystem-safe brand name. Dropbox allows most characters but we strip
