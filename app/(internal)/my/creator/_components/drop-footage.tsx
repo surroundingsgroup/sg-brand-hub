@@ -470,9 +470,7 @@ function PlanStat({ label, value, sub }: { label: string; value: string; sub: st
 
 function ProgressStep({ progress, onPause, onResume, onRetry }: { progress: UploadProgress; onPause: () => void; onResume: () => void; onRetry: () => void }) {
   const pct = progress.overallTotal > 0 ? Math.min(100, Math.round((progress.overallBytes / progress.overallTotal) * 100)) : 0;
-  const rate = useRate(progress.overallBytes, progress.phase);
-  const remainingBytes = Math.max(0, progress.overallTotal - progress.overallBytes);
-  const eta = rate > 0 ? remainingBytes / rate : null;
+  const eta = useEtaSeconds(progress.overallBytes, progress.overallTotal, progress.phase);
   const paused = progress.phase === "paused";
 
   return (
@@ -489,7 +487,7 @@ function ProgressStep({ progress, onPause, onResume, onRetry }: { progress: Uplo
         </div>
         <div className="mt-2 flex items-center justify-between text-[12px] text-muted-foreground">
           <span>{formatBytes(progress.overallBytes)} of {formatBytes(progress.overallTotal)} ({pct}%)</span>
-          <span>{eta != null ? `about ${formatEta(eta)} left` : paused ? "Paused" : "Estimating..."}</span>
+          <span>{paused ? "Paused" : eta != null ? `about ${formatEta(eta)} left` : "Estimating..."}</span>
         </div>
         {progress.current && (
           <div className="mt-3 truncate text-[12px] text-muted-foreground">Now: {progress.current.name} ({formatBytes(progress.current.bytes)} of {formatBytes(progress.current.total)})</div>
@@ -589,23 +587,37 @@ function DoneStep({
 
 // ---- small helpers ----
 
-// Rolling upload rate (bytes/sec) from recent samples.
-function useRate(bytes: number, phase: string): number {
-  const samples = useRef<{ t: number; b: number }[]>([]);
-  const [, force] = useState(0);
+// Seconds remaining, or null until there is enough real throughput to trust an
+// estimate. Averages the rate since bytes started moving (re-baselined on
+// resume), and holds off until a few seconds and a real chunk have gone up, so
+// the first few kilobytes of sidecars never flash a wild number.
+function useEtaSeconds(bytes: number, total: number, phase: string): number | null {
+  const baseRef = useRef<{ t: number; b: number } | null>(null);
+  const [, tick] = useState(0);
+
+  // Baseline when uploading starts or resumes; drop it when paused/stopped so a
+  // pause does not skew the average.
+  useEffect(() => {
+    if (phase === "uploading") {
+      if (baseRef.current == null) baseRef.current = { t: Date.now(), b: bytes };
+    } else {
+      baseRef.current = null;
+    }
+  }, [phase, bytes]);
+
+  // Re-render once a second while uploading so the estimate counts down.
   useEffect(() => {
     if (phase !== "uploading") return;
-    const now = Date.now();
-    samples.current.push({ t: now, b: bytes });
-    samples.current = samples.current.filter((s) => now - s.t < 15000);
-    force((n) => n + 1);
-  }, [bytes, phase]);
-  const s = samples.current;
-  if (s.length < 2) return 0;
-  const first = s[0];
-  const last = s[s.length - 1];
-  const dt = (last.t - first.t) / 1000;
-  return dt > 0 ? Math.max(0, (last.b - first.b) / dt) : 0;
+    const id = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [phase]);
+
+  if (phase !== "uploading" || !baseRef.current) return null;
+  const elapsed = (Date.now() - baseRef.current.t) / 1000;
+  const moved = bytes - baseRef.current.b;
+  if (elapsed < 4 || moved < 16 * 1024 * 1024) return null; // not enough signal yet
+  const rate = moved / elapsed;
+  return rate > 0 ? Math.max(0, (total - bytes) / rate) : null;
 }
 
 function formatEta(seconds: number): string {
