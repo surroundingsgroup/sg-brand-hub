@@ -8,6 +8,10 @@ export const PROPOSAL_STATUSES: ProposalStatus[] = ["draft", "sent", "viewed", "
 
 // A single priced line item. `recurring` marks retainer / monthly items so the
 // client page can split one-time from recurring investment.
+//
+// Optional / selectable items let the client choose a package on the share page
+// (e.g. individual projects vs. a bundle). `selectable` items show a checkbox;
+// `selected` is the default checked state; `group` buckets them under a heading.
 export type ProposalLineItem = {
   id: string;
   label: string;
@@ -16,6 +20,9 @@ export type ProposalLineItem = {
   unitPrice: number;
   recurring: boolean;
   cadence?: string; // e.g. "per month" when recurring
+  selectable?: boolean; // client can include/exclude this item
+  selected?: boolean; // default checked state (defaults to true)
+  group?: string; // optional group label (e.g. "Individual Projects")
 };
 
 // A narrative block on the proposal (Overview, Scope of Work, ...).
@@ -31,6 +38,9 @@ export type ProposalContent = {
   lineItems: ProposalLineItem[];
   terms?: string;
   notes?: string;
+  // The client's chosen set of selectable line-item ids, recorded at acceptance.
+  // Not part of the content hash (it is a choice, not the offered content).
+  acceptedSelection?: string[];
 };
 
 export type ProposalTemplate = {
@@ -138,9 +148,15 @@ export function normalizeContent(raw: unknown): ProposalContent {
           unitPrice: li && Number.isFinite(Number(li.unitPrice)) ? Number(li.unitPrice) : 0,
           recurring: !!(li && li.recurring),
           cadence: li && typeof li.cadence === "string" ? li.cadence : undefined,
+          selectable: !!(li && li.selectable),
+          selected: li && li.selectable ? li.selected !== false : undefined,
+          group: li && typeof li.group === "string" && li.group.trim() ? li.group.trim() : undefined,
         }))
       : [],
     terms: typeof c.terms === "string" ? c.terms : "",
     notes: typeof c.notes === "string" ? c.notes : "",
+    acceptedSelection: Array.isArray(c.acceptedSelection)
+      ? c.acceptedSelection.filter((x): x is string => typeof x === "string")
+      : undefined,
   };
 }

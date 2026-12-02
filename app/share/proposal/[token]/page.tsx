@@ -3,8 +3,8 @@ import { unstable_noStore as noStore } from "next/cache";
 import { CheckCircle2, FileText } from "lucide-react";
 import { getProposalByToken } from "@/lib/proposals/store";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
-import { computeTotals, money } from "@/lib/proposals/totals";
-import { ViewPing, AcceptPanel, SectionDwellTracker } from "./proposal-actions";
+import { parseBody } from "@/lib/proposals/richtext";
+import { ViewPing, InvestmentAndAccept, SectionDwellTracker } from "./proposal-actions";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,19 +29,17 @@ export default async function ProposalSharePage({ params }: { params: { token: s
 
   const theme = brandTheme(p.brand);
   const accent = p.accent_color || theme.accent; // signature, for figures + button
-  const { canvas, ink, muted, line, heroBg, heroFg } = theme;
+  const { canvas, ink, muted, line, heroBg, heroFg, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, discountText } = theme;
   const accentText = theme.accentText;
+  const tableTotalFg = readableOn(tableTotalBg);
   const heroSubtle = readableOn(heroBg) === "#FFFFFF" ? "rgba(255,255,255,0.72)" : "rgba(17,17,17,0.6)";
   const headingStyle: React.CSSProperties = { fontFamily: theme.headingFont, textTransform: theme.headingUppercase ? "uppercase" : "none" };
 
   const content = p.content;
-  const totals = computeTotals(content, p.discount);
   const isLive = p.status === "sent" || p.status === "viewed";
   const dateLabel = fmtDate(p.sent_at || p.created_at);
   const preparedFor = p.client_contact_name || p.client_name || "";
 
-  const oneTimeItems = content.lineItems.filter((li) => !li.recurring);
-  const recurringItems = content.lineItems.filter((li) => li.recurring);
   const trackedSections = [
     ...content.sections.map((s) => ({ id: s.id, title: s.title })),
     ...(content.lineItems.length ? [{ id: "investment", title: "Investment" }] : []),
@@ -111,77 +109,30 @@ export default async function ProposalSharePage({ params }: { params: { token: s
         {content.sections.map((s, i) => (
           <section key={s.id} data-proposal-section={s.id} className="mt-14 border-t pt-10 first:mt-10" style={{ borderColor: line }}>
             <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{String(i + 1).padStart(2, "0")}</div>
-            <h2 className="mt-3 text-[26px] font-semibold tracking-tight md:text-[30px]" style={{ ...headingStyle, color: ink }}>{s.title}</h2>
-            {s.body ? <p className="mt-4 whitespace-pre-wrap text-[16px] leading-[1.75] md:text-[17px]" style={{ color: ink, opacity: 0.85 }}>{s.body}</p> : null}
+            <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>{s.title}</h2>
+            <SectionBody body={s.body} ink={ink} muted={muted} accent={accent} headingColor={headingColor} />
           </section>
         ))}
 
-        {/* Investment */}
-        {content.lineItems.length > 0 ? (
-          <section data-proposal-section="investment" className="mt-14 border-t pt-10" style={{ borderColor: line }}>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{String(content.sections.length + 1).padStart(2, "0")}</div>
-            <h2 className="mt-3 text-[26px] font-semibold tracking-tight md:text-[30px]" style={{ ...headingStyle, color: ink }}>Investment</h2>
-
-            <div className="mt-6 overflow-hidden rounded-2xl border" style={{ borderColor: line }}>
-              {content.lineItems.map((li, i) => {
-                const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
-                return (
-                  <div key={li.id} className="flex items-start justify-between gap-4 px-5 py-4" style={{ borderTop: i > 0 ? `1px solid ${line}` : undefined }}>
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-medium" style={{ color: ink }}>{li.label || "Item"}</div>
-                      {li.description ? <div className="mt-0.5 text-[13px]" style={{ color: muted }}>{li.description}</div> : null}
-                      {li.qty !== 1 ? <div className="mt-0.5 text-[12px]" style={{ color: muted }}>{li.qty} x {money(li.unitPrice, p.currency)}</div> : null}
-                    </div>
-                    <div className="flex-none text-right text-[15px] font-semibold" style={{ color: ink }}>
-                      {money(lineAmt, p.currency)}
-                      {li.recurring ? <span className="ml-1 text-[12px] font-normal" style={{ color: muted }}>{li.cadence || "per month"}</span> : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 ml-auto max-w-sm space-y-1.5 text-[15px]">
-              {oneTimeItems.length > 0 ? (
-                <>
-                  {totals.discount > 0 ? (
-                    <>
-                      <Row label="Subtotal" value={money(totals.subtotal, p.currency)} muted={muted} />
-                      <Row label="Discount" value={`-${money(totals.discount, p.currency)}`} muted={muted} />
-                    </>
-                  ) : null}
-                  <div className="flex items-center justify-between border-t pt-2" style={{ borderColor: line }}>
-                    <span className="font-semibold" style={{ color: ink }}>{recurringItems.length > 0 ? "One-time total" : "Total"}</span>
-                    <span className="text-[20px] font-bold" style={{ color: accentText }}>{money(totals.total, p.currency)}</span>
-                  </div>
-                </>
-              ) : null}
-              {recurringItems.length > 0 ? (
-                <div className="flex items-center justify-between border-t pt-2" style={{ borderColor: line }}>
-                  <span className="font-semibold" style={{ color: ink }}>Monthly</span>
-                  <span className="text-[20px] font-bold" style={{ color: accentText }}>
-                    {money(totals.recurring, p.currency)}<span className="text-[13px] font-normal" style={{ color: muted }}>/mo</span>
-                  </span>
-                </div>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-
-        {/* Terms */}
-        {content.terms ? (
-          <section className="mt-14 border-t pt-10" style={{ borderColor: line }}>
-            <h2 className="text-[16px] font-semibold" style={{ ...headingStyle, color: ink }}>Terms</h2>
-            <p className="mt-3 whitespace-pre-wrap text-[14px] leading-[1.7]" style={{ color: muted }}>{content.terms}</p>
-          </section>
-        ) : null}
-
-        {/* Accept */}
-        {isLive ? (
-          <section className="mt-14">
-            <AcceptPanel token={p.share_token} accent={accent} fg={readableOn(accent)} ink={ink} line={line} muted={muted} contactName={p.client_contact_name} contactEmail={p.client_contact_email} />
-          </section>
-        ) : null}
+        {/* Investment (with optional package checkboxes), terms, and accept */}
+        <InvestmentAndAccept
+          token={p.share_token}
+          status={p.status}
+          content={content}
+          discount={p.discount}
+          currency={p.currency}
+          sectionNumber={String(content.sections.length + 1).padStart(2, "0")}
+          headingStyle={headingStyle}
+          theme={{ ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg: readableOn(accent) }}
+          contactName={p.client_contact_name}
+          contactEmail={p.client_contact_email}
+          terms={content.terms ? (
+            <section className="mt-14 border-t pt-10" style={{ borderColor: line }}>
+              <h2 className="text-[16px] font-bold tracking-wide" style={{ ...headingStyle, color: headingColor }}>Terms</h2>
+              <p className="mt-3 whitespace-pre-wrap text-[14px] leading-[1.7]" style={{ color: muted }}>{content.terms}</p>
+            </section>
+          ) : null}
+        />
 
         <footer className="mt-16 border-t pt-8 text-center text-[12px]" style={{ borderColor: line, color: muted }}>
           Prepared by {theme.name}
@@ -192,11 +143,34 @@ export default async function ProposalSharePage({ params }: { params: { token: s
   );
 }
 
-function Row({ label, value, muted }: { label: string; value: string; muted: string }) {
+function SectionBody({ body, ink, muted, accent, headingColor }: { body: string; ink: string; muted: string; accent: string; headingColor: string }) {
+  const blocks = parseBody(body);
+  if (!blocks.length) return null;
   return (
-    <div className="flex items-center justify-between" style={{ color: muted }}>
-      <span>{label}</span>
-      <span>{value}</span>
+    <div className="mt-4">
+      {blocks.map((b, i) => {
+        if (b.kind === "label") {
+          return (
+            <div key={i} className={i === 0 ? "text-[15px] font-bold" : "mt-7 text-[15px] font-bold"} style={{ color: headingColor }}>
+              <span className="inline-block border-b-2 pb-1" style={{ borderColor: accent }}>{b.text}</span>
+            </div>
+          );
+        }
+        if (b.kind === "para") {
+          return (
+            <p key={i} className={i === 0 ? "text-[16px] leading-[1.75] md:text-[17px]" : "mt-4 text-[16px] leading-[1.75] md:text-[17px]"} style={{ color: ink, opacity: 0.9 }}>
+              {b.text}
+            </p>
+          );
+        }
+        const sub = b.level === 1;
+        return (
+          <div key={i} className={`flex gap-3 ${i === 0 ? "" : "mt-2.5"} ${sub ? "ml-7" : "ml-1"}`}>
+            <span className="mt-[9px] flex-none rounded-full" style={{ width: sub ? 5 : 6, height: sub ? 5 : 6, backgroundColor: sub ? muted : accent }} />
+            <span className={sub ? "text-[15px] leading-[1.6]" : "text-[16px] leading-[1.65]"} style={{ color: ink, opacity: sub ? 0.82 : 0.92 }}>{b.text}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

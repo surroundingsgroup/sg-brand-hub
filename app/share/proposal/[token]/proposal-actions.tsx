@@ -3,8 +3,11 @@
 // Client-facing accept / decline for a proposal, plus the open-tracking ping.
 // Rendered only while the proposal is live (sent or viewed).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { Check } from "lucide-react";
+import type { ProposalContent, ProposalLineItem, ProposalStatus } from "@/lib/proposals/types";
+import { computeTotals, defaultSelection, isIncluded, money } from "@/lib/proposals/totals";
 import { recordViewAction, acceptProposalAction, declineProposalAction } from "./actions";
 
 export function ViewPing({ token }: { token: string }) {
@@ -108,6 +111,7 @@ export function AcceptPanel({
   muted,
   contactName,
   contactEmail,
+  selection,
 }: {
   token: string;
   accent: string;
@@ -117,6 +121,7 @@ export function AcceptPanel({
   muted: string;
   contactName: string | null;
   contactEmail: string | null;
+  selection?: string[];
 }) {
   const router = useRouter();
   const [name, setName] = useState(contactName ?? "");
@@ -132,7 +137,7 @@ export function AcceptPanel({
     if (!name.trim()) return setError("Please enter your name.");
     if (!signature.trim()) return setError("Type your name below to sign and accept.");
     setBusy(true);
-    const r = await acceptProposalAction(token, { name: name.trim(), email: email.trim() || null, signature: signature.trim() });
+    const r = await acceptProposalAction(token, { name: name.trim(), email: email.trim() || null, signature: signature.trim(), selection: selection ?? null });
     setBusy(false);
     if (!r.ok) return setError(r.error);
     router.refresh();
@@ -204,5 +209,199 @@ export function AcceptPanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+// Group line items by their `group` label, preserving first-appearance order.
+function groupItems(items: ProposalLineItem[]): Array<{ label: string; items: ProposalLineItem[] }> {
+  const order: string[] = [];
+  const map = new Map<string, ProposalLineItem[]>();
+  for (const li of items) {
+    const key = li.group ?? "";
+    if (!map.has(key)) {
+      map.set(key, []);
+      order.push(key);
+    }
+    map.get(key)!.push(li);
+  }
+  return order.map((label) => ({ label, items: map.get(label)! }));
+}
+
+export type InvestmentTheme = {
+  ink: string;
+  muted: string;
+  line: string;
+  accent: string;
+  accentText: string;
+  headingColor: string;
+  tableHeadBg: string;
+  tableHeadFg: string;
+  tableTotalBg: string;
+  tableTotalFg: string;
+  discountText: string;
+  acceptFg: string;
+};
+
+// The investment section (with optional package checkboxes + live totals), the
+// terms block, and the accept panel share one selection state so the client's
+// package choice flows into their signature.
+export function InvestmentAndAccept({
+  token,
+  status,
+  content,
+  discount,
+  currency,
+  sectionNumber,
+  headingStyle,
+  theme,
+  contactName,
+  contactEmail,
+  terms,
+}: {
+  token: string;
+  status: ProposalStatus;
+  content: ProposalContent;
+  discount: number;
+  currency: string;
+  sectionNumber: string;
+  headingStyle: CSSProperties;
+  theme: InvestmentTheme;
+  contactName: string | null;
+  contactEmail: string | null;
+  terms: ReactNode;
+}) {
+  const { ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg } = theme;
+  const items = content.lineItems;
+  const hasSelectable = items.some((li) => li.selectable);
+  const live = status === "sent" || status === "viewed";
+  const accepted = status === "accepted";
+  const interactive = live && hasSelectable;
+
+  const initial = useMemo(
+    () => (accepted && content.acceptedSelection ? new Set(content.acceptedSelection) : defaultSelection(content)),
+    [accepted, content]
+  );
+  const [selected, setSelected] = useState<Set<string>>(initial);
+  const selForTotals = hasSelectable ? selected : null;
+  const totals = computeTotals(content, discount, selForTotals);
+  const includedOneTime = items.some((li) => !li.recurring && isIncluded(li, selForTotals));
+  const includedRecurring = items.some((li) => li.recurring && isIncluded(li, selForTotals));
+  const groups = useMemo(() => groupItems(items), [items]);
+
+  const toggle = (id: string) => {
+    if (!interactive) return;
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const colQty = "w-12 flex-none text-right";
+  const colPrice = "w-36 flex-none text-right";
+
+  return (
+    <>
+      {items.length > 0 ? (
+        <section data-proposal-section="investment" className="mt-14 border-t pt-10" style={{ borderColor: line }}>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{sectionNumber}</div>
+          <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>Investment</h2>
+          {hasSelectable && live ? (
+            <p className="mt-3 text-[14px]" style={{ color: muted }}>Select the package you would like to move forward with. Your choice is saved when you sign below.</p>
+          ) : null}
+
+          <div className="mt-6 overflow-hidden rounded-2xl" style={{ backgroundColor: "#ffffff", boxShadow: "0 26px 64px -30px rgba(15,30,45,0.55)" }}>
+            {/* Table header */}
+            <div className="flex items-center px-6 py-3.5 text-[11px] font-bold uppercase tracking-[0.16em]" style={{ backgroundColor: tableHeadBg, color: tableHeadFg }}>
+              <div className="flex-1">Item</div>
+              <div className={colQty}>Qty</div>
+              <div className={colPrice}>Price</div>
+            </div>
+
+            {groups.map((g, gi) => (
+              <div key={g.label || `g${gi}`}>
+                {g.label ? (
+                  <div className="px-6 py-2.5 text-[11px] font-bold uppercase tracking-[0.14em]" style={{ color: headingColor, backgroundColor: "rgba(15,30,45,0.035)", borderTop: `1px solid ${line}` }}>{g.label}</div>
+                ) : null}
+                {g.items.map((li) => {
+                  const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+                  const isChecked = li.selectable ? selected.has(li.id) : true;
+                  const dim = li.selectable && !isChecked;
+                  return (
+                    <div key={li.id} className="flex items-start px-6 py-5" style={{ borderTop: `1px solid ${line}` }}>
+                      {li.selectable ? (
+                        <button
+                          type="button"
+                          onClick={() => toggle(li.id)}
+                          disabled={!interactive}
+                          aria-pressed={isChecked}
+                          className="mr-3.5 mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-md border transition-colors"
+                          style={{ borderColor: isChecked ? accent : line, backgroundColor: isChecked ? accent : "#ffffff", cursor: interactive ? "pointer" : "default" }}
+                        >
+                          {isChecked ? <Check className="h-3.5 w-3.5" style={{ color: acceptFg }} /> : null}
+                        </button>
+                      ) : null}
+                      <div className="min-w-0 flex-1 pr-4" style={{ opacity: dim ? 0.5 : 1 }}>
+                        <div className="text-[16px] font-bold leading-snug" style={{ color: ink }}>{li.label || "Item"}</div>
+                        {li.description ? <div className="mt-1.5 text-[13.5px] leading-[1.55]" style={{ color: muted }}>{li.description}</div> : null}
+                      </div>
+                      <div className={`${colQty} pt-1 text-[14px]`} style={{ color: muted, opacity: dim ? 0.5 : 1 }}>{li.qty}</div>
+                      <div className={`${colPrice} pt-0.5`} style={{ opacity: dim ? 0.5 : 1 }}>
+                        <span className="text-[17px] font-bold" style={{ color: ink }}>{money(lineAmt, currency)}</span>
+                        {li.recurring ? <span className="block text-[11px] font-medium" style={{ color: muted }}>{li.cadence || "per month"}</span> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+
+            {/* Subtotal + discount */}
+            {includedOneTime && totals.discount > 0 ? (
+              <div className="px-6 py-4" style={{ borderTop: `1px solid ${line}`, backgroundColor: "rgba(15,30,45,0.02)" }}>
+                <div className="ml-auto max-w-[300px] space-y-2">
+                  <div className="flex items-center justify-between text-[14px]"><span style={{ color: muted }}>Subtotal</span><span style={{ color: ink }}>{money(totals.subtotal, currency)}</span></div>
+                  <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: discountText }}>Discount</span><span style={{ color: discountText }}>-{money(totals.discount, currency)}</span></div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Total rows */}
+            {includedOneTime ? (
+              <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg }}>
+                <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">{includedRecurring ? "One-time Total" : "Total"}</div>
+                <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(totals.total, currency)}</div>
+              </div>
+            ) : null}
+            {includedRecurring ? (
+              <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg, borderTop: includedOneTime ? "1px solid rgba(255,255,255,0.14)" : undefined }}>
+                <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">Monthly Total</div>
+                <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(totals.recurring, currency)}<span className="text-[13px] font-semibold opacity-80">/mo</span></div>
+              </div>
+            ) : null}
+          </div>
+          {accepted && hasSelectable ? <p className="mt-3 text-[13px]" style={{ color: muted }}>Package selected by the client at acceptance.</p> : null}
+        </section>
+      ) : null}
+
+      {terms}
+
+      {live ? (
+        <section className="mt-14">
+          <AcceptPanel
+            token={token}
+            accent={accent}
+            fg={acceptFg}
+            ink={ink}
+            line={line}
+            muted={muted}
+            contactName={contactName}
+            contactEmail={contactEmail}
+            selection={hasSelectable ? Array.from(selected) : undefined}
+          />
+        </section>
+      ) : null}
+    </>
   );
 }

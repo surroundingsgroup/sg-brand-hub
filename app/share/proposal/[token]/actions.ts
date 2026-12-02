@@ -17,14 +17,15 @@ export async function recordViewAction(token: string, meta: { userAgent?: string
 
 export async function acceptProposalAction(
   token: string,
-  input: { name: string; email?: string | null; signature: string }
+  input: { name: string; email?: string | null; signature: string; selection?: string[] | null }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const name = (input.name ?? "").trim();
   const signature = (input.signature ?? "").trim();
   if (!name) return { ok: false, error: "Please enter your name." };
   if (!signature) return { ok: false, error: "Please type your name as a signature to accept." };
+  const selection = Array.isArray(input.selection) ? input.selection.filter((x) => typeof x === "string") : null;
 
-  const r = await acceptProposal(token, { name, email: input.email ?? null, signature });
+  const r = await acceptProposal(token, { name, email: input.email ?? null, signature, selection });
   if (!r.ok) return r;
   try {
     const who = input.email ? `${name} (${input.email})` : name;

@@ -12,11 +12,27 @@ function lineTotal(li: ProposalLineItem): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** Compute one-time vs recurring totals from a proposal's line items. */
-export function computeTotals(content: ProposalContent, discount = 0): ProposalTotals {
+/** Whether a line item counts toward the total. Non-selectable items always do;
+ *  a selectable item counts when it is in `selected` (or, with no selection
+ *  given, when its default `selected` flag is on). */
+export function isIncluded(li: ProposalLineItem, selected: Set<string> | null): boolean {
+  if (!li.selectable) return true;
+  return selected ? selected.has(li.id) : li.selected !== false;
+}
+
+/** The default set of checked selectable item ids (what the rep pre-selected). */
+export function defaultSelection(content: ProposalContent): Set<string> {
+  return new Set((content.lineItems ?? []).filter((li) => li.selectable && li.selected !== false).map((li) => li.id));
+}
+
+/** Compute one-time vs recurring totals. When `selected` is given, only items in
+ *  that set (plus every non-selectable item) count; otherwise the items' own
+ *  default `selected` flags decide. */
+export function computeTotals(content: ProposalContent, discount = 0, selected: Set<string> | null = null): ProposalTotals {
   let subtotal = 0;
   let recurring = 0;
   for (const li of content.lineItems ?? []) {
+    if (!isIncluded(li, selected)) continue;
     if (li.recurring) recurring += lineTotal(li);
     else subtotal += lineTotal(li);
   }
@@ -24,7 +40,7 @@ export function computeTotals(content: ProposalContent, discount = 0): ProposalT
   return {
     subtotal,
     recurring,
-    discount: d,
+    discount: Math.min(d, subtotal),
     total: Math.max(0, subtotal - d),
   };
 }

@@ -1,7 +1,8 @@
 import { Document, Page, View, Text, StyleSheet, Font } from "@react-pdf/renderer";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
-import { computeTotals, money } from "@/lib/proposals/totals";
-import type { Proposal } from "@/lib/proposals/types";
+import { computeTotals, isIncluded, money } from "@/lib/proposals/totals";
+import { parseBody, type BodyBlock } from "@/lib/proposals/richtext";
+import type { Proposal, ProposalLineItem } from "@/lib/proposals/types";
 
 Font.registerHyphenationCallback((word) => [word]);
 
@@ -23,25 +24,40 @@ const styles = StyleSheet.create({
   coverFooterText: { fontSize: 8, letterSpacing: 1.6, fontFamily: "Helvetica-Bold" },
 
   intro: { fontSize: 13, color: SOFT, lineHeight: 1.6, marginBottom: 24 },
-  sectionWrap: { marginBottom: 20, paddingTop: 18, borderTopWidth: 0.5, borderTopColor: LINE },
-  sectionIndex: { fontSize: 8, color: MUTED, letterSpacing: 1.6, fontFamily: "Helvetica-Bold", marginBottom: 6 },
-  sectionTitle: { fontSize: 17, fontFamily: "Helvetica-Bold", color: INK, marginBottom: 8, letterSpacing: -0.3 },
+  // Flat-stream section head: a top border + the "01" index, rendered as a Text so the
+  // body is one continuous stream of Text nodes (react-pdf paginates those reliably;
+  // per-section wrapper Views overlap/vanish when several share a page).
+  sectionIndexTop: { fontSize: 8, color: MUTED, letterSpacing: 1.6, fontFamily: "Helvetica-Bold", marginTop: 22, paddingTop: 18, borderTopWidth: 0.5, borderTopColor: LINE, marginBottom: 6 },
+  sectionTitle: { fontSize: 19, fontFamily: "Helvetica-Bold", color: INK, marginBottom: 8, letterSpacing: -0.2 },
   body: { fontSize: 10.5, lineHeight: 1.7, color: INK },
+  bodyLabel: { fontSize: 10.5, fontFamily: "Helvetica-Bold", marginTop: 11, marginBottom: 3 },
+  bodyPara: { fontSize: 10.5, lineHeight: 1.65, color: INK, marginTop: 6 },
+  bullet0: { fontSize: 10.5, lineHeight: 1.5, color: INK, marginTop: 4, paddingLeft: 12 },
+  bullet1: { fontSize: 10, lineHeight: 1.45, color: SOFT, marginTop: 3, paddingLeft: 26 },
 
-  invRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderTopWidth: 0.4, borderTopColor: LINE },
-  invLabel: { fontSize: 10.5, color: INK, flex: 1, paddingRight: 16 },
-  invDesc: { fontSize: 9, color: MUTED, marginTop: 2 },
-  invAmt: { fontSize: 10.5, fontFamily: "Helvetica-Bold", color: INK },
-  totalsWrap: { marginTop: 14, marginLeft: "auto", width: 220 },
-  totalsRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 },
-  totalsLabel: { fontSize: 10, color: MUTED },
-  totalsValue: { fontSize: 10, color: INK },
-  grandRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 8, marginTop: 4, borderTopWidth: 0.5, borderTopColor: LINE },
-  grandLabel: { fontSize: 11, fontFamily: "Helvetica-Bold", color: INK },
-  grandValue: { fontSize: 14, fontFamily: "Helvetica-Bold" },
+  // Fixed column widths (content = Letter 612 - 128 padding = 484; rows pad 13 each side -> 458).
+  // Columns sum to ~444 (< 458 content width) so react-pdf never sub-pixel-wraps a row.
+  invTable: { marginTop: 14 },
+  invHead: { flexDirection: "row", alignItems: "center", minHeight: 26, paddingVertical: 7, paddingHorizontal: 13 },
+  invHeadItem: { width: 316, fontSize: 8, letterSpacing: 1.1, fontFamily: "Helvetica-Bold" },
+  invHeadQty: { width: 38, textAlign: "right", fontSize: 8, letterSpacing: 1.1, fontFamily: "Helvetica-Bold" },
+  invHeadPrice: { width: 90, textAlign: "right", fontSize: 8, letterSpacing: 1.1, fontFamily: "Helvetica-Bold" },
+  invItemRow: { flexDirection: "row", alignItems: "center", minHeight: 34, borderTopWidth: 0.4, borderTopColor: LINE, paddingTop: 10, paddingBottom: 6, paddingHorizontal: 13 },
+  invItemLabel: { width: 316, paddingRight: 10, fontSize: 11.5, fontFamily: "Helvetica-Bold", color: INK, lineHeight: 1.3 },
+  invItemQty: { width: 38, textAlign: "right", fontSize: 10, color: MUTED },
+  invItemPrice: { width: 90, textAlign: "right", fontSize: 12, fontFamily: "Helvetica-Bold", color: INK },
+  invItemDesc: { paddingHorizontal: 13, paddingTop: 0, paddingBottom: 11, fontSize: 9, color: MUTED, lineHeight: 1.45 },
+  invGroupLabel: { fontSize: 8, letterSpacing: 1, fontFamily: "Helvetica-Bold", paddingHorizontal: 13, paddingTop: 9, paddingBottom: 3, borderTopWidth: 0.4, borderTopColor: LINE, backgroundColor: "#f4f2ee" },
+  invCheckCell: { width: 20, paddingTop: 1 },
+  invCheckBox: { width: 10, height: 10, borderWidth: 1, borderRadius: 2 },
+  invSubRow: { flexDirection: "row", alignItems: "center", minHeight: 18, paddingVertical: 3, paddingHorizontal: 13, borderTopWidth: 0.4, borderTopColor: LINE },
+  invSubLabel: { width: 354, textAlign: "right", paddingRight: 10, fontSize: 9.5 },
+  invSubValue: { width: 90, textAlign: "right", fontSize: 9.5 },
+  invTotalRow: { flexDirection: "row", alignItems: "center", minHeight: 30, paddingVertical: 12, paddingHorizontal: 13 },
+  invTotalLabel: { width: 324, fontSize: 9, letterSpacing: 1.3, fontFamily: "Helvetica-Bold" },
+  invTotalValue: { width: 120, textAlign: "right", fontSize: 17, fontFamily: "Helvetica-Bold" },
 
-  terms: { marginTop: 28, paddingTop: 16, borderTopWidth: 0.5, borderTopColor: LINE },
-  termsHead: { fontSize: 9, color: MUTED, letterSpacing: 1.6, fontFamily: "Helvetica-Bold", marginBottom: 8 },
+  termsHeadTop: { fontSize: 9, color: MUTED, letterSpacing: 1.6, fontFamily: "Helvetica-Bold", marginTop: 30, paddingTop: 16, borderTopWidth: 0.5, borderTopColor: LINE, marginBottom: 8 },
   termsBody: { fontSize: 9.5, color: MUTED, lineHeight: 1.7 },
 
   accepted: { marginTop: 24, padding: 14, borderWidth: 0.5, borderColor: LINE, borderRadius: 6 },
@@ -56,11 +72,21 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const heroBg = theme.heroBg;
   const heroFg = theme.heroFg;
   const subtle = readableOn(heroBg) === "#FFFFFF" ? "rgba(255,255,255,0.78)" : "rgba(17,17,17,0.65)";
-  const figure = theme.accentText;
+  const headingColor = theme.headingColor;
+  const tableHeadBg = theme.tableHeadBg;
+  const tableHeadFg = theme.tableHeadFg;
+  const tableTotalBg = theme.tableTotalBg;
+  const tableTotalFg = readableOn(tableTotalBg);
+  const discountColor = theme.discountText;
+  const upper = theme.headingUppercase;
   const c = proposal.content;
+  // The PDF is static: it shows the rep's default package (the items whose
+  // default `selected` flag is on, plus every non-selectable item).
   const totals = computeTotals(c, proposal.discount);
-  const hasRecurring = c.lineItems.some((li) => li.recurring);
-  const hasOneTime = c.lineItems.some((li) => !li.recurring);
+  const hasRecurring = c.lineItems.some((li) => li.recurring && isIncluded(li, null));
+  const hasOneTime = c.lineItems.some((li) => !li.recurring && isIncluded(li, null));
+  const hasSelectable = c.lineItems.some((li) => li.selectable);
+  const accent = theme.accent;
   const date = new Date(proposal.sent_at || proposal.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   const preparedFor = proposal.client_contact_name || proposal.client_name || "";
   const len = (proposal.client_name ?? "").length;
@@ -88,67 +114,88 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
       <Page size="LETTER" style={styles.page}>
         {c.intro ? <Text style={styles.intro}>{c.intro}</Text> : null}
 
-        {c.sections.map((s, i) => (
-          <View key={s.id} style={styles.sectionWrap} wrap={false}>
-            <Text style={styles.sectionIndex}>{String(i + 1).padStart(2, "0")}</Text>
-            <Text style={styles.sectionTitle}>{s.title}</Text>
-            {s.body ? <Text style={styles.body}>{s.body}</Text> : null}
-          </View>
-        ))}
+        {c.sections.flatMap((s, i) => [
+          <Text key={`${s.id}-i`} style={styles.sectionIndexTop}>{String(i + 1).padStart(2, "0")}</Text>,
+          <Text key={`${s.id}-t`} style={[styles.sectionTitle, { color: headingColor }]}>{upper ? s.title.toUpperCase() : s.title}</Text>,
+          ...parseBody(s.body).map((b, j) => pdfBlock(b, `${s.id}-b${j}`, headingColor)),
+        ])}
 
         {c.lineItems.length > 0 ? (
-          <View style={styles.sectionWrap}>
-            <Text style={styles.sectionIndex}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
-            <Text style={styles.sectionTitle}>Investment</Text>
-            {c.lineItems.map((li) => {
-              const line = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
-              return (
-                <View key={li.id} style={styles.invRow} wrap={false}>
-                  <View style={{ flex: 1, paddingRight: 16 }}>
-                    <Text style={styles.invLabel}>{li.label || "Item"}</Text>
-                    {li.description ? <Text style={styles.invDesc}>{li.description}</Text> : null}
-                  </View>
-                  <Text style={styles.invAmt}>
-                    {money(line, proposal.currency)}
-                    {li.recurring ? ` ${li.cadence || "per month"}` : ""}
-                  </Text>
-                </View>
-              );
-            })}
-            <View style={styles.totalsWrap}>
+          <>
+            <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
+            <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
+
+            <View style={styles.invTable} wrap={false}>
+              {/* Header */}
+              <View style={[styles.invHead, { backgroundColor: tableHeadBg }]}>
+                <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
+                <Text style={[styles.invHeadQty, { color: tableHeadFg }]}>QTY</Text>
+                <Text style={[styles.invHeadPrice, { color: tableHeadFg }]}>PRICE</Text>
+              </View>
+
+              {/* Line items, grouped. Fixed-width Text columns in a min-height row, with
+                  the description as a sibling line (react-pdf collapses a flex row whose
+                  child View wraps). Selectable items get a checkbox reflecting the
+                  rep's default package; unchosen items render muted. */}
+              {pdfGroupItems(c.lineItems).flatMap((g, gi) => {
+                const out: JSX.Element[] = [];
+                if (g.label) out.push(<Text key={`gl${gi}`} style={[styles.invGroupLabel, { color: headingColor }]}>{g.label.toUpperCase()}</Text>);
+                for (const li of g.items) {
+                  const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+                  const checked = isIncluded(li, null);
+                  out.push(
+                    <View key={`${li.id}-row`} style={styles.invItemRow}>
+                      {hasSelectable ? (
+                        <View style={styles.invCheckCell}>
+                          {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
+                        </View>
+                      ) : null}
+                      <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label || "Item"}</Text>
+                      <Text style={styles.invItemQty}>{li.qty}</Text>
+                      <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
+                    </View>
+                  );
+                  if (li.description) out.push(<Text key={`${li.id}-desc`} style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{li.description}</Text>);
+                }
+                return out;
+              })}
+
+              {/* Subtotal + discount */}
               {hasOneTime && totals.discount > 0 ? (
                 <>
-                  <View style={styles.totalsRow}>
-                    <Text style={styles.totalsLabel}>Subtotal</Text>
-                    <Text style={styles.totalsValue}>{money(totals.subtotal, proposal.currency)}</Text>
+                  <View style={styles.invSubRow}>
+                    <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
+                    <Text style={[styles.invSubValue, { color: INK }]}>{money(totals.subtotal, proposal.currency)}</Text>
                   </View>
-                  <View style={styles.totalsRow}>
-                    <Text style={styles.totalsLabel}>Discount</Text>
-                    <Text style={styles.totalsValue}>-{money(totals.discount, proposal.currency)}</Text>
+                  <View style={styles.invSubRow}>
+                    <Text style={[styles.invSubLabel, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>Discount</Text>
+                    <Text style={[styles.invSubValue, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>-{money(totals.discount, proposal.currency)}</Text>
                   </View>
                 </>
               ) : null}
+
+              {/* Total rows */}
               {hasOneTime ? (
-                <View style={styles.grandRow}>
-                  <Text style={styles.grandLabel}>{hasRecurring ? "One-time total" : "Total"}</Text>
-                  <Text style={[styles.grandValue, { color: figure }]}>{money(totals.total, proposal.currency)}</Text>
+                <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg }]}>
+                  <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>{hasRecurring ? "ONE-TIME TOTAL" : "TOTAL"}</Text>
+                  <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.total, proposal.currency)}</Text>
                 </View>
               ) : null}
               {hasRecurring ? (
-                <View style={styles.grandRow}>
-                  <Text style={styles.grandLabel}>Monthly</Text>
-                  <Text style={[styles.grandValue, { color: figure }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
+                <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg, borderTopWidth: hasOneTime ? 0.5 : 0, borderTopColor: "rgba(255,255,255,0.2)" }]}>
+                  <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>MONTHLY TOTAL</Text>
+                  <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
                 </View>
               ) : null}
             </View>
-          </View>
+          </>
         ) : null}
 
         {c.terms ? (
-          <View style={styles.terms} wrap={false}>
-            <Text style={styles.termsHead}>TERMS</Text>
+          <>
+            <Text style={styles.termsHeadTop}>TERMS</Text>
             <Text style={styles.termsBody}>{c.terms}</Text>
-          </View>
+          </>
         ) : null}
 
         {proposal.status === "accepted" ? (
@@ -171,4 +218,25 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
       </Page>
     </Document>
   );
+}
+
+function pdfGroupItems(items: ProposalLineItem[]): Array<{ label: string; items: ProposalLineItem[] }> {
+  const order: string[] = [];
+  const map = new Map<string, ProposalLineItem[]>();
+  for (const li of items) {
+    const key = li.group ?? "";
+    if (!map.has(key)) {
+      map.set(key, []);
+      order.push(key);
+    }
+    map.get(key)!.push(li);
+  }
+  return order.map((label) => ({ label, items: map.get(label)! }));
+}
+
+function pdfBlock(b: BodyBlock, key: string, accent: string) {
+  if (b.kind === "label") return <Text key={key} style={[styles.bodyLabel, { color: accent }]}>{b.text}</Text>;
+  if (b.kind === "para") return <Text key={key} style={styles.bodyPara}>{b.text}</Text>;
+  if (b.level === 1) return <Text key={key} style={styles.bullet1}>{`–  ${b.text}`}</Text>;
+  return <Text key={key} style={styles.bullet0}>{`•  ${b.text}`}</Text>;
 }

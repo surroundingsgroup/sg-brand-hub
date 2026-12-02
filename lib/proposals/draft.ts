@@ -8,7 +8,7 @@ import type { DealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
 import type { ProposalContent } from "./types";
 
-const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-5-20250929";
+const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
 
 // What Surroundings Group sells. Keep this aligned with the Deals board's
 // Service options so drafts describe real offerings.

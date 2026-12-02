@@ -24,6 +24,13 @@ export type BrandTheme = {
   accentText: string; // accent used as TEXT on the canvas (contrast-safe)
   heroBg: string; // hero band background
   heroFg: string; // text on the hero band
+  headingColor: string; // section headlines (brand navy / ink)
+
+  // Investment table (matches the brand's own proposal budget table)
+  tableHeadBg: string; // header row fill (QTY / PRICE columns)
+  tableHeadFg: string; // header row text
+  tableTotalBg: string; // TOTAL row fill
+  discountText: string; // discount figure color
 
   // Type
   headingFont: string; // CSS font-family for headlines
@@ -50,6 +57,11 @@ const SURROUNDINGS: BrandTheme = {
   accentText: "#6e4d12", // deep amber (amber text on cream, ~7:1)
   heroBg: "#0f0f0f",
   heroFg: "#f7f4f0",
+  headingColor: "#0f0f0f",
+  tableHeadBg: "#0f0f0f",
+  tableHeadFg: "#f7f4f0",
+  tableTotalBg: "#3a3530", // warm charcoal
+  discountText: "#9a4a2a",
   headingFont: '"Archivo", ui-sans-serif, system-ui, sans-serif',
   bodyFont: '"DM Sans", ui-sans-serif, system-ui, sans-serif',
   headingUppercase: true,
@@ -65,17 +77,22 @@ const NAUTICAL: BrandTheme = {
   legalName: "Nautical Network",
   entity: "Surroundings Group LLC, doing business as Nautical Network",
   canvas: "#f8f6f2",
-  ink: "#1f2a44",
+  ink: "#242b33", // neutral dark for body (headings carry the navy)
   muted: "#5b6478",
-  line: "#e5e0d6",
-  accent: "#1f2a44", // deep navy
-  accentText: "#1f2a44",
-  heroBg: "#1f2a44",
+  line: "#e2ddd4",
+  accent: "#183e51", // brand teal-navy (from Nautical Network proposal collateral)
+  accentText: "#183e51",
+  heroBg: "#183e51",
   heroFg: "#f8f6f2",
+  headingColor: "#183e51",
+  tableHeadBg: "#183e51",
+  tableHeadFg: "#ffffff",
+  tableTotalBg: "#4a4b4f", // charcoal
+  discountText: "#b5452f",
   headingFont: '"Red Hat Display", ui-sans-serif, system-ui, sans-serif',
   bodyFont: '"Inter", ui-sans-serif, system-ui, sans-serif',
-  headingUppercase: false,
-  fontsHref: "https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700;800&family=Inter:wght@400;500;600&display=swap",
+  headingUppercase: true,
+  fontsHref: "https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700;800;900&family=Inter:wght@400;500;600&display=swap",
   markLight: null,
   markDark: null,
   from: "Nautical Network",
@@ -95,6 +112,11 @@ const HIVE: BrandTheme = {
   accentText: "#8a5a0f",
   heroBg: "#1a1a1a",
   heroFg: "#faf9f6",
+  headingColor: "#1a1a1a",
+  tableHeadBg: "#1a1a1a",
+  tableHeadFg: "#faf9f6",
+  tableTotalBg: "#2a2a2a",
+  discountText: "#9a4a2a",
   headingFont: '"Inter", ui-sans-serif, system-ui, sans-serif',
   bodyFont: '"Inter", ui-sans-serif, system-ui, sans-serif',
   headingUppercase: false,
