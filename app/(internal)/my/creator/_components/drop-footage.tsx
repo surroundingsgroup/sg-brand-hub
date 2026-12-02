@@ -232,34 +232,47 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   }
 
   async function finish(uploadId: string, folderPath: string) {
-    // Build the completion summary from the manifest (the source of truth),
-    // so the monday update and the Done screen are accurate on both fresh and
-    // resumed uploads, and reflect what actually landed (not just the plan).
-    const { data: rows } = await supabase.from("creator_upload_files").select("dest_path, bytes, status").eq("upload_id", uploadId).eq("status", "done");
-    const folderMap = new Map<string, { path: string; fileCount: number; bytes: number }>();
-    let uploadFiles = 0;
-    let uploadBytes = 0;
-    for (const r of (rows ?? []) as { dest_path: string | null; bytes: number }[]) {
-      if (!r.dest_path) continue;
-      uploadFiles += 1;
-      uploadBytes += r.bytes;
-      const key = relativeDest(r.dest_path, folderPath);
-      const cur = folderMap.get(key) ?? { path: key, fileCount: 0, bytes: 0 };
-      cur.fileCount += 1;
-      cur.bytes += r.bytes;
-      folderMap.set(key, cur);
+    let summary: DoneSummary;
+    if (plan) {
+      // Fresh upload: the plan knows the full routing, including the Photo
+      // Selects copies (a selected photo counts in both Photos and Photo
+      // Selects). The manifest only records each file's primary destination, so
+      // we use the plan here and fall back to the manifest only on resume.
+      summary = {
+        folders: plan.folders,
+        uploadFiles: plan.totals.uploadFiles,
+        uploadBytes: plan.totals.uploadBytes,
+        skipped: plan.skipped,
+        folderUrl: folder?.url ?? null,
+      };
+    } else {
+      // Resume after a reload: no live plan; rebuild from the manifest.
+      const { data: rows } = await supabase.from("creator_upload_files").select("dest_path, bytes, status").eq("upload_id", uploadId).eq("status", "done");
+      const folderMap = new Map<string, { path: string; fileCount: number; bytes: number }>();
+      let uploadFiles = 0;
+      let uploadBytes = 0;
+      for (const r of (rows ?? []) as { dest_path: string | null; bytes: number }[]) {
+        if (!r.dest_path) continue;
+        uploadFiles += 1;
+        uploadBytes += r.bytes;
+        const key = relativeDest(r.dest_path, folderPath);
+        const cur = folderMap.get(key) ?? { path: key, fileCount: 0, bytes: 0 };
+        cur.fileCount += 1;
+        cur.bytes += r.bytes;
+        folderMap.set(key, cur);
+      }
+      const { data: upRow } = await supabase.from("creator_uploads").select("skipped").eq("id", uploadId).maybeSingle();
+      const skipped = ((upRow as { skipped: SkippedRow[] } | null)?.skipped ?? []) as SkippedRow[];
+      const folders = Array.from(folderMap.values()).sort((a, b) => a.path.localeCompare(b.path));
+      summary = { folders, uploadFiles, uploadBytes, skipped, folderUrl: folder?.url ?? null };
     }
-    const { data: upRow } = await supabase.from("creator_uploads").select("skipped").eq("id", uploadId).maybeSingle();
-    const skipped = ((upRow as { skipped: SkippedRow[] } | null)?.skipped ?? []) as SkippedRow[];
-    const folders = Array.from(folderMap.values()).sort((a, b) => a.path.localeCompare(b.path));
-    const summary: DoneSummary = { folders, uploadFiles, uploadBytes, skipped, folderUrl: folder?.url ?? null };
     setDoneSummary(summary);
 
     try {
       await fetch("/api/creator/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uploadId, projectId: project.projectId, folderPath, folderUrl: folder?.url ?? null, totals: { uploadFiles, uploadBytes }, folders, skipped }),
+        body: JSON.stringify({ uploadId, projectId: project.projectId, folderPath, folderUrl: folder?.url ?? null, totals: { uploadFiles: summary.uploadFiles, uploadBytes: summary.uploadBytes }, folders: summary.folders, skipped: summary.skipped }),
       });
     } catch {
       // The monday update is best-effort from the client's view; the record is
