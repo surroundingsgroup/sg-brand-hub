@@ -16,6 +16,7 @@ import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
 import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
+import { videoPosterUrl } from "../_lib/video-preview";
 import { PhotoLightbox, type LightboxItem } from "./photo-lightbox";
 import { cn } from "@/lib/utils";
 
@@ -115,13 +116,13 @@ export function SelectionGrid({
 
       {droneVideos.length > 0 && (
         <section>
-          <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone video files into RAW/Video/Drone. Mark anything you do not want uploaded. (Drone photos are in Photos above.)" />
-          <div className="flex flex-col gap-1.5">
+          <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone clips into RAW/Video/Drone. Previews come from the DJI proxy. Exclude anything you do not want uploaded. (Drone photos are in Photos above.)" />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {droneVideos.map((f) => (
-              <SimpleRow
+              <DroneClipCard
                 key={f.relativePath}
-                name={f.name}
-                sub={formatBytes(f.sizeBytes)}
+                file={f}
+                handles={handles}
                 excluded={(picks[f.relativePath] ?? "none") === "ng"}
                 onToggle={() => onPick(f.relativePath, (picks[f.relativePath] ?? "none") === "ng" ? "none" : "ng")}
               />
@@ -368,14 +369,35 @@ function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFi
   );
 }
 
-function SimpleRow({ name, sub, excluded, onToggle }: { name: string; sub: string; excluded: boolean; onToggle: () => void }) {
+// A drone clip tile: a poster thumbnail drawn from the DJI .LRF proxy (the 4K
+// originals are 10-bit and do not decode in the browser), with an Exclude
+// toggle. Falls back to an icon when there is no proxy or it will not decode.
+function DroneClipCard({ file, handles, excluded, onToggle }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void }) {
+  const { ref, url } = useInViewUrl(async () => {
+    const h = file.proxyRelativePath ? handles.get(file.proxyRelativePath) : null;
+    if (!h) return null;
+    const u = await videoPosterUrl(await h.getFile());
+    return u ? { url: u } : null;
+  });
   return (
-    <div className={cn("flex items-center gap-2 rounded-md border border-border bg-panel px-3 py-1.5", excluded && "opacity-60")}>
-      <span className="min-w-0 flex-1 truncate text-[12px] text-foreground">{name}</span>
-      <span className="text-[11px] text-muted-foreground">{sub}</span>
-      <button type="button" onClick={onToggle} className={cn("rounded-md border border-border px-2 py-0.5 text-[11px] font-medium", excluded ? "border-rose-600 bg-rose-600 text-white" : "bg-panel text-foreground hover:bg-secondary")}>
-        {excluded ? "Excluded" : "Exclude"}
-      </button>
+    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", excluded && "opacity-50 ring-2 ring-rose-500")}>
+      <div className="relative aspect-video bg-secondary">
+        {url ? (
+          <PreviewImg url={url} orientation={1} alt={file.name} />
+        ) : (
+          <div className="flex h-full items-center justify-center text-muted-foreground"><Plane className="h-6 w-6" /></div>
+        )}
+        {excluded && <Tag className="bg-rose-600">Excluded</Tag>}
+      </div>
+      <div className="p-2">
+        <div className="truncate text-[12px] font-medium text-foreground" title={file.name}>{file.name}</div>
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">{formatBytes(file.sizeBytes)}</span>
+          <button type="button" onClick={onToggle} className={cn("rounded-md border px-2 py-0.5 text-[11px] font-medium", excluded ? "border-rose-600 bg-rose-600 text-white" : "border-border bg-panel text-foreground hover:bg-secondary")}>
+            {excluded ? "Excluded" : "Exclude"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

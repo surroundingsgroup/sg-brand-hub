@@ -96,6 +96,10 @@ export type ScannedFile = {
   // For a video: its camera thumbnail (M4ROOT/THMBNL), used only to preview the
   // clip in the selection grid. Ignored by the planner.
   thumbnailRelativePath?: string | null;
+  // For a drone clip: its DJI low-res proxy (.LRF next to the .MP4). Used only
+  // to draw a poster thumbnail (the 4K originals are 10-bit and do not decode in
+  // the browser). Never uploaded.
+  proxyRelativePath?: string | null;
   // Capture time (ms), from the DJI filename stamp when present, else the file's
   // modified time. Used to group HDR bracket bursts and to filter by shoot date.
   capturedAtMs?: number | null;

@@ -143,6 +143,15 @@ export async function scanCard(
   }
   const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
+  // DJI low-res proxies (.LRF) sit next to their .MP4 with the same stem. Index
+  // them by folder + stem so a drone clip can draw a poster thumbnail from its
+  // proxy (the 4K originals are 10-bit and do not decode in the browser). The
+  // proxy itself is never emitted or uploaded.
+  const proxyByKey = new Map<string, string>();
+  for (const e of raw) {
+    if (ext(e.name) === "lrf") proxyByKey.set(`${dirOf(e.relativePath)}::${stem(e.name).toUpperCase()}`, e.relativePath);
+  }
+
   // Which sidecars/thumbnails are attached to a clip (so we don't list them twice).
   const attached = new Set<string>();
   const warnings: string[] = [];
@@ -184,6 +193,7 @@ export async function scanCard(
         sidecarRelativePath: sidecar?.relativePath ?? null,
         sidecarBytes: sidecar?.size ?? null,
         thumbnailRelativePath: thumb?.relativePath ?? null,
+        proxyRelativePath: proxyByKey.get(`${dirOf(e.relativePath)}::${stem(e.name).toUpperCase()}`) ?? null,
         capturedAtMs: captureMs(e.name, e.lastModified),
       });
       continue;
