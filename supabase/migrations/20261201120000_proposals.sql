@@ -173,8 +173,7 @@ select * from (values
       'sections', jsonb_build_array(
         jsonb_build_object('id', 'overview',   'title', 'Brand Overview',         'body', 'A short summary of your goals and how our partnership helps you reach them.'),
         jsonb_build_object('id', 'scope',      'title', 'Scope of Services',      'body', 'The services and deliverables included in your monthly engagement.'),
-        jsonb_build_object('id', 'cadence',    'title', 'Cadence and Reporting',  'body', 'How we work together month to month, from planning through delivery, and how we report on results.'),
-        jsonb_build_object('id', 'investment', 'title', 'Monthly Investment',     'body', 'The recurring monthly investment for the services outlined above.')
+        jsonb_build_object('id', 'cadence',    'title', 'Cadence and Reporting',  'body', 'How we work together month to month, from planning through delivery, and how we report on results.')
       ),
       'lineItems', jsonb_build_array(),
       'terms', 'This agreement runs month to month. Either party may cancel with 30 days written notice. The first month is due on acceptance, and billing recurs on the same date each month. Signed acceptance below authorizes {{brand}} to begin work. Full terms, including the Statement of Work and termination policy, are provided with the executed agreement and are not modified by this summary.'
@@ -190,8 +189,7 @@ select * from (values
       'sections', jsonb_build_array(
         jsonb_build_object('id', 'overview',   'title', 'Brand Overview',    'body', 'A short summary of your goals and what this project delivers.'),
         jsonb_build_object('id', 'scope',      'title', 'Scope of Services', 'body', 'The specific deliverables included in this project.'),
-        jsonb_build_object('id', 'timeline',   'title', 'Timeline',          'body', 'Key milestones and the expected delivery schedule.'),
-        jsonb_build_object('id', 'investment', 'title', 'Investment',        'body', 'A breakdown of the investment for the work outlined above.')
+        jsonb_build_object('id', 'timeline',   'title', 'Timeline',          'body', 'Key milestones and the expected delivery schedule.')
       ),
       'lineItems', jsonb_build_array(),
       'terms', 'This proposal is valid for 30 days. A 50% deposit is due on acceptance, with the balance due on delivery. Signed acceptance below authorizes {{brand}} to begin work. Full terms, including the Statement of Work, are provided with the executed agreement and are not modified by this summary.'
@@ -206,8 +204,7 @@ select * from (values
       'intro', 'This change order adjusts the scope of our current engagement with {{client}}. The following outlines the change and its investment.',
       'sections', jsonb_build_array(
         jsonb_build_object('id', 'summary',    'title', 'Summary of Change', 'body', 'What is changing and why.'),
-        jsonb_build_object('id', 'scope',      'title', 'Updated Scope',     'body', 'The deliverables added or adjusted by this change.'),
-        jsonb_build_object('id', 'investment', 'title', 'Investment',        'body', 'The investment for this change.')
+        jsonb_build_object('id', 'scope',      'title', 'Updated Scope',     'body', 'The deliverables added or adjusted by this change.')
       ),
       'lineItems', jsonb_build_array(),
       'terms', 'This change order amends the existing agreement between {{client}} and {{brand}}. All other terms of the current agreement remain in effect. Signed acceptance below authorizes the change.'
