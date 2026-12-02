@@ -12,7 +12,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, ChevronDown, Check, FileVideo, FileImage, FileAudio, Folder, ListFilter } from "lucide-react";
 import type { ScannedFile } from "@/lib/creator/plan";
-import { formatBytes } from "@/lib/creator/plan";
+import { formatBytes, captureDateKey, captureDateLabel } from "@/lib/creator/plan";
 import { cn } from "@/lib/utils";
 
 type TreeNode = { name: string; path: string; dirs: Map<string, TreeNode>; files: ScannedFile[] };
@@ -182,9 +182,26 @@ export function SourceTree({
 }) {
   const root = useMemo(() => buildTree(files), [files]);
   const topDirs = Array.from(root.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
+
+  // Group files by the day they were shot. A card often holds several shoots;
+  // this is the fastest way to keep just the one you want.
+  const dateGroups = useMemo(() => {
+    const m = new Map<string, { key: string; ms: number; files: ScannedFile[] }>();
+    for (const f of files) {
+      const ms = f.capturedAtMs ?? 0;
+      const key = captureDateKey(ms);
+      const g = m.get(key) ?? { key, ms, files: [] };
+      g.ms = Math.max(g.ms, ms);
+      g.files.push(f);
+      m.set(key, g);
+    }
+    return Array.from(m.values()).sort((a, b) => b.ms - a.ms); // newest shoot first
+  }, [files]);
+  const multiDate = dateGroups.length >= 2;
+
   // Surface the curation automatically when the scan spans more than one folder
-  // (the messy, multi-shoot case); keep it tucked away for a single clean card.
-  const [open, setOpen] = useState(topDirs.length >= 2);
+  // or more than one shoot date; keep it tucked away for a single clean card.
+  const [open, setOpen] = useState(() => topDirs.length >= 2 || multiDate);
 
   const allPaths = useMemo(() => files.map((f) => f.relativePath), [files]);
   const includedCount = files.length - files.reduce((n, f) => n + (excluded.has(f.relativePath) ? 1 : 0), 0);
@@ -199,7 +216,8 @@ export function SourceTree({
           <div className="min-w-0">
             <div className="text-sm font-semibold text-foreground">Include from the card</div>
             <div className="text-[12px] text-muted-foreground">
-              {includedCount} of {files.length} files included. Uncheck anything from another shoot or project.
+              {includedCount} of {files.length} files included.{" "}
+              {multiDate ? "This card holds more than one shoot — pick the date you want." : "Uncheck anything from another shoot or project."}
             </div>
           </div>
         </div>
@@ -210,6 +228,33 @@ export function SourceTree({
 
       {open && (
         <div className="border-t border-border px-2 pb-3 pt-2">
+          {multiDate && (
+            <div className="mb-3 px-2">
+              <div className="mb-1.5 text-[12px] font-medium text-foreground">Shoot date</div>
+              <div className="flex flex-wrap gap-2">
+                {dateGroups.map((g) => {
+                  const tri = triStateOf(g.files, excluded);
+                  return (
+                    <button
+                      key={g.key}
+                      type="button"
+                      onClick={() => onToggle(g.files.map((f) => f.relativePath), tri !== "none")}
+                      className={cn(
+                        "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors",
+                        tri === "none" ? "border-border bg-panel text-muted-foreground hover:bg-secondary" : "border-emerald-600 bg-emerald-600/10 text-foreground"
+                      )}
+                    >
+                      <TriBox state={tri} />
+                      <span>{captureDateLabel(g.ms)}</span>
+                      <span className="text-muted-foreground">
+                        {g.files.length} · {formatBytes(bytesOf(g.files))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="mb-1 flex gap-2 px-2">
             <button type="button" onClick={() => onToggle(allPaths, false)} className="rounded-full border border-border bg-panel px-3 py-1 text-[12px] font-medium text-foreground hover:bg-secondary">
               Include all

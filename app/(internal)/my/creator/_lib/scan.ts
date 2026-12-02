@@ -59,6 +59,19 @@ const stem = (name: string) => {
   return i < 0 ? name : name.slice(0, i);
 };
 
+// Capture time for a file. DJI stamps the full date and time into the name
+// (DJI_YYYYMMDDHHMMSS_####_...), which survives copying off the card; use it
+// when present, and fall back to the file's modified time for everything else
+// (Sony clips, etc.). Drives the "which shoot" date filter.
+function captureMs(name: string, lastModified: number): number {
+  const m = name.match(/DJI_(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/);
+  if (m) {
+    const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])).getTime();
+    if (!Number.isNaN(t)) return t;
+  }
+  return lastModified;
+}
+
 function isThumbnailPath(relativePath: string, name: string): boolean {
   // Sony per-clip thumbnails: M4ROOT/THMBNL/C####T01.JPG
   return /(^|\/)THMBNL(\/|$)/i.test(relativePath) || /^C\d+T\d+\.(JPG|JPEG)$/i.test(name);
@@ -171,6 +184,7 @@ export async function scanCard(
         sidecarRelativePath: sidecar?.relativePath ?? null,
         sidecarBytes: sidecar?.size ?? null,
         thumbnailRelativePath: thumb?.relativePath ?? null,
+        capturedAtMs: captureMs(e.name, e.lastModified),
       });
       continue;
     }
@@ -190,15 +204,15 @@ export async function scanCard(
         sizeBytes: e.size,
         kind: "photo",
         isDrone: looksDrone(e.relativePath, e.name),
-        // lastModified approximates capture time well enough to group HDR
-        // bracket bursts; the camera stamps the file at capture.
-        capturedAtMs: e.lastModified,
+        // DJI filename stamp when present, else lastModified (the camera stamps
+        // the file at capture). Groups HDR bursts and drives the date filter.
+        capturedAtMs: captureMs(e.name, e.lastModified),
       });
       continue;
     }
 
     if (kind === "audio") {
-      files.push({ relativePath: e.relativePath, name: e.name, sizeBytes: e.size, kind: "audio" });
+      files.push({ relativePath: e.relativePath, name: e.name, sizeBytes: e.size, kind: "audio", capturedAtMs: captureMs(e.name, e.lastModified) });
       continue;
     }
 

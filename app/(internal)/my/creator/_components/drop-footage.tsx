@@ -11,7 +11,7 @@ import Link from "next/link";
 import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { buildPlan, formatBytes, joinDropbox, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
+import { buildPlan, formatBytes, joinDropbox, captureDateKey, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
 import { isFileSystemAccessSupported, pickDirectory, scanCard, type ScanOutput } from "../_lib/scan";
 import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
 import { SelectionGrid } from "./selection-grid";
@@ -134,10 +134,10 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
     if (!dir) return;
     setPhase("scanning");
     setBusy("Reading the card...");
-    setExcluded(new Set());
     try {
       const out = await scanCard(dir);
       setScan(out);
+      setExcluded(defaultExcluded(out.files));
     } catch (e) {
       setFolderError(`Could not read the card: ${(e as Error).message}`);
       setPhase("intro");
@@ -682,6 +682,19 @@ function formatEta(seconds: number): string {
   if (mins < 90) return `${mins} minutes`;
   const hrs = (mins / 60).toFixed(1).replace(/\.0$/, "");
   return `${hrs} hours`;
+}
+
+// When a card holds more than one shoot date, start with only the most recent
+// shoot included; older dates are unchecked but one tap away in the curation
+// panel. A single-date card starts fully included (nothing excluded).
+function defaultExcluded(files: ScannedFile[]): Set<string> {
+  const media = files.filter((f) => f.kind === "video" || f.kind === "photo" || f.kind === "audio");
+  const keys = new Set(media.map((f) => captureDateKey(f.capturedAtMs ?? 0)));
+  if (keys.size < 2) return new Set();
+  const newest = Array.from(keys).sort().pop(); // YYYY-MM-DD sorts chronologically
+  const excluded = new Set<string>();
+  for (const f of media) if (captureDateKey(f.capturedAtMs ?? 0) !== newest) excluded.add(f.relativePath);
+  return excluded;
 }
 
 // From a stored absolute dest path and the project root, recover the folder
