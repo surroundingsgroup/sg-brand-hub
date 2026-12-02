@@ -1,28 +1,32 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Outfit, Manrope } from "next/font/google";
+import localFont from "next/font/local";
 import { Toaster } from "@/components/ui/toaster";
 import { SG_MARK_AMBER } from "@/lib/pwa-mark";
 import "./globals.css";
 
-const inter = Inter({
-  subsets: ["latin"],
+// Self-hosted variable fonts (bundled woff2, latin subset) so a deploy never
+// depends on a Google Fonts fetch at build time — that fetch was flaky and
+// failed the build intermittently. Same families and weights as before.
+const inter = localFont({
+  src: "./fonts/inter-var.woff2",
   variable: "--font-inter",
   display: "swap",
+  weight: "100 900",
 });
 
 // LUXE skin fonts — used by the sales command card's forced-charcoal island
 // (Outfit = geometric display + figures, Manrope = body). Scoped there only.
-const outfit = Outfit({
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
+const outfit = localFont({
+  src: "./fonts/outfit-var.woff2",
   variable: "--font-outfit",
   display: "swap",
+  weight: "100 900",
 });
-const manrope = Manrope({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+const manrope = localFont({
+  src: "./fonts/manrope-var.woff2",
   variable: "--font-manrope",
   display: "swap",
+  weight: "200 800",
 });
 
 // Icons point at versioned URLs we control (the real S-mark). Bump `?v=` to
