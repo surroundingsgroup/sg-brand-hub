@@ -1,0 +1,410 @@
+"use client";
+
+// Internal proposal editor. Loads with the proposal built from a deal, lets the
+// rep edit every part, draft narrative with AI, and send it (which ties back to
+// the Monday deal). The client-facing page reads the same record by share token.
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
+import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, inputCls } from "@/components/my/proposal-blocks";
+import { BRAND_PICKER_THEMES, brandTheme } from "@/lib/proposals/branding";
+import type { EmailResult } from "@/lib/proposals/email";
+import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
+import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, countersignProposalAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
+import { cn } from "@/lib/utils";
+
+const BRAND_OPTIONS = BRAND_PICKER_THEMES.map((t) => t.legalName);
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function describeEmail(email: EmailResult): string {
+  if (email.sent) return "emailed to the client";
+  switch (email.reason) {
+    case "no_recipient":
+      return "no contact email on file, so copy the link to send it";
+    case "email_not_configured":
+      return "email is not set up yet, so copy the link to send it";
+    default:
+      return "the email did not go through, so copy the link to send it";
+  }
+}
+
+function fmtSecs(s: number): string {
+  if (s < 60) return `${Math.round(s)}s`;
+  const m = Math.floor(s / 60);
+  const r = Math.round(s % 60);
+  return r ? `${m}m ${r}s` : `${m}m`;
+}
+
+export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: Proposal; appUrl: string; engagement?: SectionEngagement[] }) {
+  const router = useRouter();
+  const [p, setP] = useState<Proposal>(initial);
+  const [content, setContent] = useState<ProposalContent>(initial.content);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [emailing, setEmailing] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [countersign, setCountersign] = useState("");
+  const [countersigning, setCountersigning] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const shareUrl = `${appUrl}/share/proposal/${p.share_token}`;
+  const pdfUrl = `${appUrl}/api/share/proposal/${p.share_token}/pdf`;
+  const theme = useMemo(() => brandTheme(p.brand), [p.brand]);
+  const locked = p.status !== "draft";
+  const closed = p.status === "accepted" || p.status === "declined";
+
+  function patch<K extends keyof Proposal>(key: K, value: Proposal[K]) {
+    setP((prev) => ({ ...prev, [key]: value }));
+    setDirty(true);
+  }
+  function patchContent(next: ProposalContent) {
+    setContent(next);
+    setDirty(true);
+  }
+
+  async function save(): Promise<Proposal | null> {
+    setSaving(true);
+    const r = await saveProposalAction(p.id, {
+      title: p.title,
+      brand: p.brand,
+      accent_color: p.accent_color,
+      client_name: p.client_name,
+      client_contact_name: p.client_contact_name,
+      client_contact_email: p.client_contact_email,
+      content,
+      discount: p.discount,
+    });
+    setSaving(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return null;
+    }
+    setP(r.proposal);
+    setContent(r.proposal.content);
+    setDirty(false);
+    toast.success("Saved");
+    return r.proposal;
+  }
+
+  async function draft() {
+    if (dirty) {
+      const saved = await save();
+      if (!saved) return;
+    }
+    setDrafting(true);
+    const r = await aiDraftAction(p.id);
+    setDrafting(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP(r.proposal);
+    setContent(r.proposal.content);
+    setDirty(false);
+    if (r.usedAi) toast.success("Drafted with AI");
+    else toast.message("AI draft unavailable", { description: r.reason });
+  }
+
+  async function send() {
+    if (dirty) {
+      const saved = await save();
+      if (!saved) return;
+    }
+    const willEmail = !!p.client_contact_email;
+    const prompt = willEmail
+      ? `Send this proposal to ${p.client_contact_email} and mark it sent? This also advances the deal and logs it.`
+      : "Mark this proposal as sent? No contact email is set, so you will copy the link to send it. This also advances the deal and logs it.";
+    if (!window.confirm(prompt)) return;
+    setSending(true);
+    const r = await markSentAction(p.id);
+    setSending(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP(r.proposal);
+    toast.success(`Sent, ${describeEmail(r.email)}.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
+  }
+
+  async function email() {
+    setEmailing(true);
+    const r = await emailProposalAction(p.id);
+    setEmailing(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    if (r.email.sent) toast.success(`Emailed to ${p.client_contact_email}`);
+    else toast.message("Email not sent", { description: describeEmail(r.email) });
+  }
+
+  async function revise() {
+    if (!window.confirm("Re-open this proposal for editing? The client link shows a draft until you send it again.")) return;
+    setRevising(true);
+    const r = await reviseProposalAction(p.id);
+    setRevising(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP(r.proposal);
+    setContent(r.proposal.content);
+    setDirty(false);
+    toast.success("Re-opened for editing");
+  }
+
+  async function doCountersign() {
+    if (!countersign.trim()) {
+      toast.error("Type your name to countersign.");
+      return;
+    }
+    setCountersigning(true);
+    const r = await countersignProposalAction(p.id, countersign.trim());
+    setCountersigning(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP(r.proposal);
+    toast.success("Countersigned");
+  }
+
+  async function remove() {
+    if (!window.confirm("Delete this proposal? This cannot be undone.")) return;
+    const r = await deleteProposalAction(p.id);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    toast.success("Deleted");
+    router.push("/my/proposals");
+  }
+
+  function copyLink() {
+    navigator.clipboard.writeText(shareUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  }
+
+  function setBrand(brand: string) {
+    const t = brandTheme(brand);
+    setP((prev) => ({ ...prev, brand, accent_color: t.accent }));
+    setDirty(true);
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      {/* Header */}
+      <div className="mb-5 flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <StatusBadge status={p.status} />
+          <span className="h-3 w-3 rounded-full" style={{ background: theme.accent }} title={theme.name} />
+          <span className="text-[12px] text-muted-foreground">{theme.name}</span>
+        </div>
+        <input
+          className={cn(inputCls, "text-lg font-semibold")}
+          value={p.title}
+          onChange={(e) => patch("title", e.target.value)}
+          placeholder="Proposal title"
+        />
+      </div>
+
+      {/* Action bar */}
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        {!locked ? (
+          <>
+            <button type="button" onClick={save} disabled={saving || !dirty} className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[13px] font-medium text-background disabled:opacity-40">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} {dirty ? "Save" : "Saved"}
+            </button>
+            <button type="button" onClick={draft} disabled={drafting} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {drafting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Draft with AI
+            </button>
+            <button type="button" onClick={send} disabled={sending} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send to client
+            </button>
+          </>
+        ) : !closed ? (
+          <>
+            <button type="button" onClick={revise} disabled={revising} className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[13px] font-medium text-background disabled:opacity-50">
+              {revising ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Revise
+            </button>
+            <button type="button" onClick={email} disabled={emailing} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {emailing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} Email client
+            </button>
+          </>
+        ) : null}
+        <a href={shareUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
+          <ExternalLink className="h-4 w-4" /> Client page
+        </a>
+        <a href={pdfUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
+          <FileText className="h-4 w-4" /> PDF
+        </a>
+        <button type="button" onClick={remove} className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-muted-foreground hover:text-rose-500">
+          <Trash2 className="h-4 w-4" /> Delete
+        </button>
+      </div>
+
+      {locked ? (
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-border bg-secondary/40 px-3.5 py-3 text-[13px] text-muted-foreground">
+          <Lock className="mt-0.5 h-4 w-4 flex-none" />
+          <span>
+            {closed
+              ? `This proposal is ${p.status} and read only.`
+              : "Sent and locked so it matches what the client sees. Choose Revise to edit, which reopens it as a draft until you send again."}
+          </span>
+        </div>
+      ) : null}
+
+      {/* Share link + tracking */}
+      <div className="mb-6 rounded-xl border border-border bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <input readOnly value={shareUrl} className={cn(inputCls, "flex-1 text-muted-foreground")} />
+          <button type="button" onClick={copyLink} className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
+            {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />} {copied ? "Copied" : "Copy link"}
+          </button>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5"><Eye className="h-3.5 w-3.5" /> {p.view_count} {p.view_count === 1 ? "open" : "opens"}</span>
+          {p.first_viewed_at ? <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" /> First opened {fmtDate(p.first_viewed_at)}</span> : <span>Not opened yet</span>}
+          {p.last_viewed_at && p.last_viewed_at !== p.first_viewed_at ? <span>Last {fmtDate(p.last_viewed_at)}</span> : null}
+          {p.accepted_at ? (
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Accepted by {p.accepted_by_name} {fmtDate(p.accepted_at)}
+            </span>
+          ) : null}
+        </div>
+        {engagement.length ? (
+          <div className="mt-3 border-t border-border pt-3">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              <Clock className="h-3.5 w-3.5" /> Time on sections
+            </div>
+            <div className="space-y-1">
+              {engagement.map((e) => (
+                <div key={e.sectionId} className="flex items-center justify-between text-[12px]">
+                  <span className="truncate pr-3 text-foreground/80">{e.title || e.sectionId}</span>
+                  <span className="flex-none font-medium text-foreground">{fmtSecs(e.seconds)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Agency countersignature (after the client accepts) */}
+      {p.status === "accepted" ? (
+        <div className="mb-6 rounded-xl border border-emerald-500/40 bg-emerald-500/[0.06] p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-700 dark:text-emerald-300">
+            <PenLine className="h-3.5 w-3.5" /> Agency countersignature
+          </div>
+          {p.countersigned_at ? (
+            <p className="mt-2 text-[13px] text-foreground">
+              Countersigned by <span className="font-semibold">{p.countersigned_by_name}</span> on {fmtDate(p.countersigned_at)}. This proposal is fully executed.
+            </p>
+          ) : (
+            <>
+              <p className="mt-1 text-[12px] text-muted-foreground">The client accepted on {fmtDate(p.accepted_at)}. Countersign to finalize.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  className={cn(inputCls, "max-w-xs flex-1")}
+                  style={{ fontFamily: "Georgia, serif", fontStyle: "italic" }}
+                  value={countersign}
+                  onChange={(e) => setCountersign(e.target.value)}
+                  placeholder="Type your name to sign"
+                />
+                <button type="button" onClick={doCountersign} disabled={countersigning} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[13px] font-medium text-white disabled:opacity-50">
+                  {countersigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenLine className="h-4 w-4" />} Countersign
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0 disabled:opacity-80">
+      {/* Deal + client meta */}
+      <Block title="Proposal details">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Labeled label="Brand (delivering)">
+            <select className={inputCls} value={p.brand ?? ""} onChange={(e) => setBrand(e.target.value)}>
+              {!p.brand || BRAND_OPTIONS.includes(p.brand) ? null : <option value={p.brand}>{p.brand}</option>}
+              {BRAND_OPTIONS.map((b) => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+          </Labeled>
+          <Labeled label="Client name">
+            <input className={inputCls} value={p.client_name ?? ""} onChange={(e) => patch("client_name", e.target.value)} />
+          </Labeled>
+          <Labeled label="Contact name">
+            <input className={inputCls} value={p.client_contact_name ?? ""} onChange={(e) => patch("client_contact_name", e.target.value)} placeholder="Who receives this" />
+          </Labeled>
+          <Labeled label="Contact email">
+            <input className={inputCls} type="email" value={p.client_contact_email ?? ""} onChange={(e) => patch("client_contact_email", e.target.value)} placeholder="name@company.com" />
+          </Labeled>
+        </div>
+        <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value.</p>
+      </Block>
+
+      {/* Intro */}
+      <Block title="Intro">
+        <textarea rows={3} className={cn(inputCls, "resize-y leading-relaxed")} value={content.intro ?? ""} onChange={(e) => patchContent({ ...content, intro: e.target.value })} placeholder="A short opening paragraph." />
+      </Block>
+
+      {/* Sections */}
+      <Block title="Sections">
+        <SectionsEditor sections={content.sections} onChange={(sections) => patchContent({ ...content, sections })} />
+      </Block>
+
+      {/* Investment */}
+      <Block title="Investment">
+        <LineItemsEditor items={content.lineItems} onChange={(lineItems) => patchContent({ ...content, lineItems })} currency={p.currency} />
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Labeled label="Discount (one-time)">
+            <input type="number" min={0} className={inputCls} value={p.discount} onChange={(e) => patch("discount", Number(e.target.value))} />
+          </Labeled>
+          <div className="sm:pt-5">
+            <TotalsBar content={content} discount={p.discount} currency={p.currency} />
+          </div>
+        </div>
+      </Block>
+
+      {/* Terms — protected (set by leadership via the template), shown read-only */}
+      <Block title="Terms (locked)">
+        <div className="rounded-lg border border-border bg-secondary/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
+          {content.terms ? <p className="whitespace-pre-wrap">{content.terms}</p> : <p>Terms come from the template and are set by leadership.</p>}
+        </div>
+        <p className="mt-1.5 text-[11px] text-muted-foreground">Terms are protected. To change them, update the template or ask leadership. Full contract terms and the Statement of Work are attached to the executed agreement.</p>
+      </Block>
+      </fieldset>
+
+      <div className="h-10" />
+    </div>
+  );
+}
+
+function Block({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="mb-6">
+      <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{label}</span>
+      {children}
+    </label>
+  );
+}

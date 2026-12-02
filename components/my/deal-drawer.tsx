@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock, Trophy, Sprout, Plane } from "lucide-react";
 import { loadDealDetail, saveDealField, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
+import { DealProposals } from "@/components/my/deal-proposals";
 import { ClientCombo } from "@/components/my/client-combo";
 import { ContactCombo } from "@/components/my/contact-combo";
 import { DEAL_OPTIONS, PIPELINE_STAGES, ACTIVITY_KINDS, type DealDetail, type DealField, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
@@ -392,6 +393,8 @@ export function DealDrawer({
             ) : null}
 
             <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} />
+
+            <DealProposals dealId={dealId} />
 
             {/* Stage — one-tap pipeline + Won/Lost/Nurture, so a deal moves (and
                 closes) without leaving the CRM. Won/Lost confirm once first. */}

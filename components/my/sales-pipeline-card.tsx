@@ -38,6 +38,7 @@ import {
   ChevronRight,
   UserSearch,
   Contact,
+  FileText,
 } from "lucide-react";
 import { SALES_TARGETS, DEFAULT_GOALS, type SalesPipeline, type OpenDeal, type SalesGoals } from "@/lib/monday/sales-pipeline";
 import { stageHsl } from "@/lib/monday/stage-colors";
@@ -665,6 +666,9 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
             <Link href="/my/prospects" className="hidden items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary sm:inline-flex">
               <UserSearch className="h-3.5 w-3.5" /> Prospects
             </Link>
+            <Link href="/my/proposals" className="hidden items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel transition hover:bg-secondary sm:inline-flex">
+              <FileText className="h-3.5 w-3.5" /> Proposals
+            </Link>
             <Link href="/my/pipeline" className="hidden items-center gap-1.5 rounded-lg bg-foreground px-2.5 py-1.5 text-[12px] font-medium text-background transition hover:opacity-90 sm:inline-flex">
               <KanbanSquare className="h-3.5 w-3.5" /> Pipeline board
             </Link>
@@ -695,6 +699,9 @@ export function SalesPipelineCard({ data: bundle, goals, canEditGoals = false, v
                     </Link>
                     <Link href="/my/prospects" onClick={() => setMoreOpen(false)} className="flex items-center gap-2.5 border-t border-border/60 px-4 py-3 text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
                       <UserSearch className="h-4 w-4 flex-none text-muted-foreground" /> Prospects
+                    </Link>
+                    <Link href="/my/proposals" onClick={() => setMoreOpen(false)} className="flex items-center gap-2.5 border-t border-border/60 px-4 py-3 text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
+                      <FileText className="h-4 w-4 flex-none text-muted-foreground" /> Proposals
                     </Link>
                     <button type="button" onClick={() => { setMoreOpen(false); setCustomizeOpen((o) => !o); }} className="flex w-full items-center gap-2.5 border-t border-border/60 px-4 py-3 text-left text-[13.5px] font-medium text-foreground transition-colors active:bg-secondary">
                       <SlidersHorizontal className="h-4 w-4 flex-none text-muted-foreground" /> Customize view
