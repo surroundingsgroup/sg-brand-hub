@@ -136,19 +136,22 @@ export async function fetchCreatorShoots(mondayPersonId: string): Promise<Creato
     const projectIds = Array.from(byProject.keys());
     if (projectIds.length === 0) return { ok: true, shoots: [] };
 
-    // 2. Those projects' details.
-    const projData = await gql<{
-      items: {
-        id: string;
-        name: string;
-        column_values: { id: string; text: string | null; value: string | null }[];
-      }[];
-    }>(
-      `query($ids:[ID!]){ items(ids:$ids){ id name column_values(ids:["${COL_CLIENT}","${COL_SHOOT_DATE}","${COL_BRIEF}","${COL_PROJECT_STATUS}","${COL_DROPBOX_PATH}"]){ id text value } } }`,
-      { ids: projectIds }
-    );
+    // 2. Those projects' details. monday's items(ids:) defaults to limit 25 and
+    // caps at 100 per page, so a creator with shoot tasks across more than 25
+    // projects would silently lose the newest ones (the project they just shot).
+    // Fetch in batches of 100 with an explicit limit and concatenate.
+    type ProjItem = { id: string; name: string; column_values: { id: string; text: string | null; value: string | null }[] };
+    const projItems: ProjItem[] = [];
+    for (let i = 0; i < projectIds.length; i += 100) {
+      const chunk = projectIds.slice(i, i + 100);
+      const projData = await gql<{ items: ProjItem[] }>(
+        `query($ids:[ID!]){ items(ids:$ids, limit:100){ id name column_values(ids:["${COL_CLIENT}","${COL_SHOOT_DATE}","${COL_BRIEF}","${COL_PROJECT_STATUS}","${COL_DROPBOX_PATH}"]){ id text value } } }`,
+        { ids: chunk }
+      );
+      projItems.push(...(projData.items ?? []));
+    }
 
-    const shoots: CreatorShoot[] = (projData.items ?? []).map((it) => {
+    const shoots: CreatorShoot[] = projItems.map((it) => {
       const col = (id: string) => it.column_values.find((c) => c.id === id) ?? null;
       const shootText = col(COL_SHOOT_DATE)?.text ?? null;
       return {
