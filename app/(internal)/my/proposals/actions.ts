@@ -16,12 +16,16 @@ import {
   saveTemplate,
   updateProposal,
   markProposalSent,
+  reviseProposal,
   deleteProposal,
   type ProposalPatch,
 } from "@/lib/proposals/store";
 import { aiDraftProposal } from "@/lib/proposals/draft";
+import { sendProposalEmail, type EmailResult } from "@/lib/proposals/email";
 import { isSalesRole } from "@/lib/sales-access";
 import type { Proposal, ProposalListItem, ProposalTemplate } from "@/lib/proposals/types";
+
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 async function requireSales(): Promise<{ ok: true; email: string; name: string } | { ok: false; error: string }> {
   const supabase = createSupabaseServerClient();
@@ -67,6 +71,11 @@ export async function saveProposalAction(id: string, patch: ProposalPatch): Prom
   const gate = await requireSales();
   if (!gate.ok) return gate;
   try {
+    // A sent proposal is frozen. Edits require Revise first, so a stale editor
+    // tab can't silently overwrite what the client is looking at.
+    const current = await getProposal(id);
+    if (!current) return { ok: false, error: "Proposal not found." };
+    if (current.status !== "draft") return { ok: false, error: "This proposal is locked. Use Revise to edit it, then send again." };
     // Never let the editor set terminal states directly — those come from the client flow.
     const safe: ProposalPatch = { ...patch };
     if (safe.status && !["draft", "sent"].includes(safe.status)) delete safe.status;
@@ -98,11 +107,15 @@ export async function aiDraftAction(id: string): Promise<ProposalActionResult<{ 
 // Mark a proposal sent and tie it back to the deal: log an activity and, if the
 // deal is still early in the pipeline, advance it to "Proposal Sent". Never
 // moves a deal backward and never touches Won/Lost (those fire automations).
-export async function markSentAction(id: string): Promise<ProposalActionResult<{ proposal: Proposal; stageAdvanced: boolean }>> {
+export async function markSentAction(id: string): Promise<ProposalActionResult<{ proposal: Proposal; stageAdvanced: boolean; email: EmailResult }>> {
   const gate = await requireSales();
   if (!gate.ok) return gate;
   try {
     const proposal = await markProposalSent(id);
+
+    // Email the client the link (brand sender, replies go to the rep).
+    const email = await sendProposalEmail(proposal, { appUrl: APP_URL, replyTo: gate.email });
+
     let stageAdvanced = false;
     try {
       const deal = await fetchDealDetail(proposal.deal_id);
@@ -114,16 +127,50 @@ export async function markSentAction(id: string): Promise<ProposalActionResult<{
           await setDealStage(proposal.deal_id, "Proposal Sent");
           stageAdvanced = true;
         }
-        await logDealActivity(proposal.deal_id, "Note", `Proposal sent: ${proposal.title}`, gate.name);
+        const emailNote = email.sent ? ` and emailed to ${proposal.client_contact_email}` : "";
+        await logDealActivity(proposal.deal_id, "Note", `Proposal sent: ${proposal.title}${emailNote}`, gate.name);
       }
     } catch {
       // Tie-back is best-effort; the proposal is still marked sent.
     }
     revalidatePath(`/my/proposals/${id}`);
     revalidatePath("/my/proposals");
-    return { ok: true, proposal, stageAdvanced };
+    return { ok: true, proposal, stageAdvanced, email };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't mark the proposal sent." };
+  }
+}
+
+// Resend the proposal email without changing status (status must be sent/viewed).
+export async function emailProposalAction(id: string): Promise<ProposalActionResult<{ email: EmailResult }>> {
+  const gate = await requireSales();
+  if (!gate.ok) return gate;
+  try {
+    const proposal = await getProposal(id);
+    if (!proposal) return { ok: false, error: "Proposal not found." };
+    if (proposal.status === "draft") return { ok: false, error: "Mark the proposal as sent first." };
+    const email = await sendProposalEmail(proposal, { appUrl: APP_URL, replyTo: gate.email });
+    return { ok: true, email };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Couldn't send the email." };
+  }
+}
+
+// Re-open a sent proposal for editing (back to draft, hash cleared).
+export async function reviseProposalAction(id: string): Promise<ProposalActionResult<{ proposal: Proposal }>> {
+  const gate = await requireSales();
+  if (!gate.ok) return gate;
+  try {
+    const current = await getProposal(id);
+    if (!current) return { ok: false, error: "Proposal not found." };
+    if (current.status === "accepted" || current.status === "declined") {
+      return { ok: false, error: "This proposal is already closed and can't be revised." };
+    }
+    const proposal = await reviseProposal(id);
+    revalidatePath(`/my/proposals/${id}`);
+    return { ok: true, proposal };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Couldn't revise the proposal." };
   }
 }
 

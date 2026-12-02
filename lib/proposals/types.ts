@@ -68,6 +68,7 @@ export type Proposal = {
   recurring_total: number;
 
   share_token: string;
+  content_hash: string | null;
 
   sent_at: string | null;
   first_viewed_at: string | null;

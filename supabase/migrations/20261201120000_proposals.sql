@@ -61,6 +61,10 @@ create table if not exists public.proposals (
 
   share_token text not null unique default replace(gen_random_uuid()::text, '-', ''),
 
+  -- Content frozen at send: a hash of the sections + line items + discount. The
+  -- editor locks once sent; acceptance recomputes this and refuses if it drifted.
+  content_hash text,
+
   sent_at timestamptz,
   first_viewed_at timestamptz,
   last_viewed_at timestamptz,

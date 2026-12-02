@@ -7,11 +7,12 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2 } from "lucide-react";
+import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw } from "lucide-react";
 import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, inputCls } from "@/components/my/proposal-blocks";
 import { BRAND_THEMES, brandTheme } from "@/lib/proposals/branding";
+import type { EmailResult } from "@/lib/proposals/email";
 import type { Proposal, ProposalContent } from "@/lib/proposals/types";
-import { saveProposalAction, aiDraftAction, markSentAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
+import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
 
 const BRAND_OPTIONS = Object.values(BRAND_THEMES).map((t) => t.legalName);
@@ -19,6 +20,18 @@ const BRAND_OPTIONS = Object.values(BRAND_THEMES).map((t) => t.legalName);
 function fmtDate(iso: string | null): string {
   if (!iso) return "";
   return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function describeEmail(email: EmailResult): string {
+  if (email.sent) return "emailed to the client";
+  switch (email.reason) {
+    case "no_recipient":
+      return "no contact email on file, so copy the link to send it";
+    case "email_not_configured":
+      return "email is not set up yet, so copy the link to send it";
+    default:
+      return "the email did not go through, so copy the link to send it";
+  }
 }
 
 export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl: string }) {
@@ -29,11 +42,15 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [sending, setSending] = useState(false);
+  const [emailing, setEmailing] = useState(false);
+  const [revising, setRevising] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const shareUrl = `${appUrl}/share/proposal/${p.share_token}`;
   const pdfUrl = `${appUrl}/api/share/proposal/${p.share_token}/pdf`;
   const theme = useMemo(() => brandTheme(p.brand), [p.brand]);
+  const locked = p.status !== "draft";
+  const closed = p.status === "accepted" || p.status === "declined";
 
   function patch<K extends keyof Proposal>(key: K, value: Proposal[K]) {
     setP((prev) => ({ ...prev, [key]: value }));
@@ -92,7 +109,11 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
       const saved = await save();
       if (!saved) return;
     }
-    if (!window.confirm("Mark this proposal as sent? This advances the deal to Proposal Sent and logs it on the deal.")) return;
+    const willEmail = !!p.client_contact_email;
+    const prompt = willEmail
+      ? `Send this proposal to ${p.client_contact_email} and mark it sent? This also advances the deal and logs it.`
+      : "Mark this proposal as sent? No contact email is set, so you will copy the link to send it. This also advances the deal and logs it.";
+    if (!window.confirm(prompt)) return;
     setSending(true);
     const r = await markSentAction(p.id);
     setSending(false);
@@ -101,7 +122,34 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
       return;
     }
     setP(r.proposal);
-    toast.success(r.stageAdvanced ? "Sent. Deal moved to Proposal Sent." : "Marked as sent");
+    toast.success(`Sent, ${describeEmail(r.email)}.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
+  }
+
+  async function email() {
+    setEmailing(true);
+    const r = await emailProposalAction(p.id);
+    setEmailing(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    if (r.email.sent) toast.success(`Emailed to ${p.client_contact_email}`);
+    else toast.message("Email not sent", { description: describeEmail(r.email) });
+  }
+
+  async function revise() {
+    if (!window.confirm("Re-open this proposal for editing? The client link shows a draft until you send it again.")) return;
+    setRevising(true);
+    const r = await reviseProposalAction(p.id);
+    setRevising(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP(r.proposal);
+    setContent(r.proposal.content);
+    setDirty(false);
+    toast.success("Re-opened for editing");
   }
 
   async function remove() {
@@ -147,15 +195,28 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
 
       {/* Action bar */}
       <div className="mb-5 flex flex-wrap items-center gap-2">
-        <button type="button" onClick={save} disabled={saving || !dirty} className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[13px] font-medium text-background disabled:opacity-40">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} {dirty ? "Save" : "Saved"}
-        </button>
-        <button type="button" onClick={draft} disabled={drafting} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
-          {drafting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Draft with AI
-        </button>
-        <button type="button" onClick={send} disabled={sending} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
-          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Mark as sent
-        </button>
+        {!locked ? (
+          <>
+            <button type="button" onClick={save} disabled={saving || !dirty} className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[13px] font-medium text-background disabled:opacity-40">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} {dirty ? "Save" : "Saved"}
+            </button>
+            <button type="button" onClick={draft} disabled={drafting} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {drafting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Draft with AI
+            </button>
+            <button type="button" onClick={send} disabled={sending} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send to client
+            </button>
+          </>
+        ) : !closed ? (
+          <>
+            <button type="button" onClick={revise} disabled={revising} className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[13px] font-medium text-background disabled:opacity-50">
+              {revising ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Revise
+            </button>
+            <button type="button" onClick={email} disabled={emailing} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {emailing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} Email client
+            </button>
+          </>
+        ) : null}
         <a href={shareUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
           <ExternalLink className="h-4 w-4" /> Client page
         </a>
@@ -166,6 +227,17 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
           <Trash2 className="h-4 w-4" /> Delete
         </button>
       </div>
+
+      {locked ? (
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-border bg-secondary/40 px-3.5 py-3 text-[13px] text-muted-foreground">
+          <Lock className="mt-0.5 h-4 w-4 flex-none" />
+          <span>
+            {closed
+              ? `This proposal is ${p.status} and read only.`
+              : "Sent and locked so it matches what the client sees. Choose Revise to edit, which reopens it as a draft until you send again."}
+          </span>
+        </div>
+      ) : null}
 
       {/* Share link + tracking */}
       <div className="mb-6 rounded-xl border border-border bg-panel p-3">
@@ -187,6 +259,7 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
         </div>
       </div>
 
+      <fieldset disabled={locked} className="m-0 min-w-0 border-0 p-0 disabled:opacity-80">
       {/* Deal + client meta */}
       <Block title="Proposal details">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -238,6 +311,7 @@ export function ProposalEditor({ initial, appUrl }: { initial: Proposal; appUrl:
       <Block title="Terms">
         <textarea rows={4} className={cn(inputCls, "resize-y leading-relaxed")} value={content.terms ?? ""} onChange={(e) => patchContent({ ...content, terms: e.target.value })} placeholder="Payment terms, validity, and what signed acceptance authorizes." />
       </Block>
+      </fieldset>
 
       <div className="h-10" />
     </div>

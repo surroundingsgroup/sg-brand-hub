@@ -8,6 +8,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
 import { computeTotals } from "./totals";
+import { hashProposalContent } from "./content-hash";
 import {
   normalizeContent,
   type Proposal,
@@ -20,7 +21,7 @@ import {
 type Db = SupabaseClient;
 
 const PROPOSAL_COLS =
-  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, created_by, created_at, updated_at";
+  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, created_by, created_at, updated_at";
 
 const LIST_COLS =
   "id, deal_id, title, brand, client_name, status, total, recurring_total, currency, view_count, sent_at, last_viewed_at, accepted_at, updated_at";
@@ -45,6 +46,7 @@ function rowToProposal(r: any): Proposal {
     total: Number(r.total) || 0,
     recurring_total: Number(r.recurring_total) || 0,
     share_token: r.share_token,
+    content_hash: r.content_hash ?? null,
     sent_at: r.sent_at ?? null,
     first_viewed_at: r.first_viewed_at ?? null,
     last_viewed_at: r.last_viewed_at ?? null,
@@ -282,9 +284,28 @@ export async function markProposalSent(id: string): Promise<Proposal> {
   const db = createSupabaseServerClient();
   const current = await getProposal(id);
   if (!current) throw new Error("Proposal not found.");
-  const row: Record<string, unknown> = { status: "sent" };
+  // Freeze the content at send: store the hash the acceptance will be checked
+  // against, so an accepted proposal provably matches what the client saw.
+  const row: Record<string, unknown> = {
+    status: "sent",
+    content_hash: hashProposalContent(current.content, current.discount),
+  };
   if (!current.sent_at) row.sent_at = new Date().toISOString();
   const { data, error } = await db.from("proposals").update(row).eq("id", id).select(PROPOSAL_COLS).single();
+  if (error) throw new Error(error.message);
+  return rowToProposal(data);
+}
+
+/** Re-open a sent proposal for editing: back to draft, clearing the frozen
+ *  hash. It must be re-sent (new hash) before it can be accepted again. */
+export async function reviseProposal(id: string): Promise<Proposal> {
+  const db = createSupabaseServerClient();
+  const { data, error } = await db
+    .from("proposals")
+    .update({ status: "draft", content_hash: null })
+    .eq("id", id)
+    .select(PROPOSAL_COLS)
+    .single();
   if (error) throw new Error(error.message);
   return rowToProposal(data);
 }
@@ -335,11 +356,19 @@ export async function acceptProposal(
   input: { name: string; email?: string | null; signature: string; ip?: string | null }
 ): Promise<{ ok: true; proposal: Proposal } | { ok: false; error: string }> {
   const admin = createSupabaseAdminClient();
-  const { data } = await admin.from("proposals").select("id, status").eq("share_token", token).maybeSingle();
+  const { data } = await admin.from("proposals").select("id, status, content, discount, content_hash").eq("share_token", token).maybeSingle();
   if (!data) return { ok: false, error: "Proposal not found." };
   if (data.status === "accepted") return { ok: false, error: "This proposal was already accepted." };
   if (data.status === "declined") return { ok: false, error: "This proposal was declined." };
   if (data.status === "draft") return { ok: false, error: "This proposal has not been sent yet." };
+
+  // Defensibility: the content must still match what was frozen at send.
+  if (data.content_hash) {
+    const fresh = hashProposalContent(normalizeContent(data.content), Number(data.discount) || 0);
+    if (fresh !== data.content_hash) {
+      return { ok: false, error: "This proposal has changed since it was sent. Please contact us for an updated version before accepting." };
+    }
+  }
 
   const now = new Date().toISOString();
   const { data: updated, error } = await admin
