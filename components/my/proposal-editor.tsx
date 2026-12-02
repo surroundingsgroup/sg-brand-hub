@@ -372,11 +372,6 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
         <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value.</p>
       </Block>
 
-      {/* Intro */}
-      <Block title="Intro">
-        <textarea rows={3} className={cn(inputCls, "resize-y leading-relaxed")} value={content.intro ?? ""} onChange={(e) => patchContent({ ...content, intro: e.target.value })} placeholder="A short opening paragraph." />
-      </Block>
-
       {/* Sections */}
       <Block title="Sections">
         <SectionsEditor sections={content.sections} onChange={(sections) => patchContent({ ...content, sections })} />

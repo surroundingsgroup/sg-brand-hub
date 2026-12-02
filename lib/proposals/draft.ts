@@ -65,14 +65,13 @@ Deal type: ${deal.dealType || "unspecified"}
 Services in scope:
 ${servicesContext(deal.service)}
 
-Rewrite the body of each section below for this client and these services. Keep the same section ids and titles. Also write a short intro paragraph (2 to 3 sentences).
+Rewrite the body of each section below for this client and these services. Keep the same section ids and titles. If a section is titled "Proposal Overview" (or similar), write it as a short introduction to the client's brand and mission plus a recap of what this proposal covers and why. Do not write a separate opening paragraph.
 
 Sections to write (return a body for each id):
 ${JSON.stringify(sectionList, null, 2)}
 
 Return JSON exactly matching:
 {
-  "intro": string,
   "sections": [ { "id": string, "title": string, "body": string } ]
 }`;
 
@@ -93,7 +92,7 @@ Return JSON exactly matching:
     const byId = new Map((parsed.sections ?? []).map((s) => [s.id, s]));
     const next: ProposalContent = {
       ...content,
-      intro: typeof parsed.intro === "string" && parsed.intro.trim() ? parsed.intro.trim() : content.intro,
+      intro: "", // the Proposal Overview section carries the opening; no separate intro
       sections: content.sections.map((s) => {
         const drafted = byId.get(s.id);
         return drafted && typeof drafted.body === "string" && drafted.body.trim()

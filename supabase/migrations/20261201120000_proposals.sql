@@ -169,9 +169,9 @@ select * from (values
     'Ongoing monthly engagement (retainer). Built in the Surroundings or Nautical variant.',
     1,
     jsonb_build_object(
-      'intro', 'Thank you for the opportunity to partner with {{client}}. The following outlines our recommended engagement, the scope of services, and the monthly investment for our work together.',
+      'intro', '',
       'sections', jsonb_build_array(
-        jsonb_build_object('id', 'overview',   'title', 'Brand Overview',         'body', 'A short summary of your goals and how our partnership helps you reach them.'),
+        jsonb_build_object('id', 'overview',   'title', 'Proposal Overview',      'body', 'A short introduction to {{client}} and what this proposal covers.'),
         jsonb_build_object('id', 'scope',      'title', 'Scope of Services',      'body', 'The services and deliverables included in your monthly engagement.'),
         jsonb_build_object('id', 'cadence',    'title', 'Cadence and Reporting',  'body', 'How we work together month to month, from planning through delivery, and how we report on results.')
       ),
@@ -185,9 +185,9 @@ select * from (values
     'Fixed-scope project with a one-time investment. Built in the Surroundings or Nautical variant.',
     2,
     jsonb_build_object(
-      'intro', 'Thank you for the opportunity to work with {{client}}. The following outlines the project, the scope of services, and the investment.',
+      'intro', '',
       'sections', jsonb_build_array(
-        jsonb_build_object('id', 'overview',   'title', 'Brand Overview',    'body', 'A short summary of your goals and what this project delivers.'),
+        jsonb_build_object('id', 'overview',   'title', 'Proposal Overview', 'body', 'A short introduction to {{client}} and what this proposal covers.'),
         jsonb_build_object('id', 'scope',      'title', 'Scope of Services', 'body', 'The specific deliverables included in this project.'),
         jsonb_build_object('id', 'timeline',   'title', 'Timeline',          'body', 'Key milestones and the expected delivery schedule.')
       ),
