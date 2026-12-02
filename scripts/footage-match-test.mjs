@@ -27,6 +27,11 @@ const FIXTURE = [
   ["Mystic Powerboats", "Mystic Powerboats | C5000 Lake Test Created On 07.19.2026"],
   ["Pier 66", "Pier 66 | Marina Reopening Created On 11.11.2025"],
   ["Sanlorenzo Americas", "Sanlorenzo Americas | SL120 Yacht Tour Created On 05.20.2025"],
+  // Common-word distractors: these are the junk that a loose matcher floats up
+  // for "... content ... 2025" when the real target is not indexed/typed well.
+  ["Alexa Abbate", "Alexa Abbate | Home Listing Style Content - Feb 2026 Created On 02.26.2026"],
+  ["Arcadia 331", "Arcadia 331 | October Content Shoot Created On 10.14.2025"],
+  ["Arcadia 331", "Arcadia 331 | December Content Shoot Created On 12.16.2025"],
 ];
 
 const rows = FIXTURE.map(([client, project], i) => ({
@@ -43,6 +48,11 @@ const CASES = [
   ["Scout 435", "435 LXF Li-Ion and 288 Dorado"],
   ["AOA Mystic C4000 M5200", "AOA M5200 X C4000"],
   ["Sanlorenzo Captain Francisco", "126 San Lorenzo SD Professional Listing"],
+  // Half-sentence, real-world phrasing with filler ("pull … links from") and
+  // common words ("content", "2025") — must still land on the Mystic project,
+  // not the Alexa Abbate / Arcadia "content 2025" distractors.
+  ["pull mystic 5200 content links from 2025", "AOA M5200 X C4000"],
+  ["get me the world cat dealer meeting footage", "World Cat 2025 DM & New Model Launch"],
 ];
 
 let failed = 0;
@@ -64,6 +74,15 @@ const aoa = rankMatches("AOA Mystic C4000 M5200", rows, 10);
 const hasOlder = aoa.some((r) => r.project === "C4000 and M5200");
 console.log(`\n${hasOlder ? "PASS" : "FAIL"}  older "C4000 and M5200" also appears for the AOA query`);
 if (!hasOlder) failed++;
+
+// A query whose distinctive words match nothing in the index must return NO
+// results, not a page of common-word junk ("content 2025").
+const junk = rankMatches("pull the zelmont 9900 content links from 2025", rows, 10);
+console.log(`\n${junk.length === 0 ? "PASS" : "FAIL"}  no-match query returns nothing (got ${junk.length})`);
+if (junk.length !== 0) {
+  failed++;
+  junk.slice(0, 3).forEach((r, i) => console.log(`   ${i + 1}. [${r.score.toFixed(3)}] ${r.client} / ${r.project}`));
+}
 
 console.log(`\n${failed === 0 ? "ALL PASS" : failed + " FAILED"}`);
 process.exit(failed === 0 ? 0 : 1);
