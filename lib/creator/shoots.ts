@@ -150,9 +150,10 @@ export async function fetchCreatorShoots(mondayPersonId: string): Promise<Creato
       };
     });
 
-    // Soonest shoot first; undated shoots fall to the end.
+    // Most recent shoot first (the one you just shot is at the top); undated
+    // shoots fall to the end.
     shoots.sort((a, b) => {
-      if (a.shootDateIso && b.shootDateIso) return a.shootDateIso.localeCompare(b.shootDateIso);
+      if (a.shootDateIso && b.shootDateIso) return b.shootDateIso.localeCompare(a.shootDateIso);
       if (a.shootDateIso) return -1;
       if (b.shootDateIso) return 1;
       return a.projectName.localeCompare(b.projectName);

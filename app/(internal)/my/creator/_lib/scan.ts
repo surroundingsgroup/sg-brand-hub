@@ -45,6 +45,10 @@ type RawEntry = { relativePath: string; name: string; handle: FsFileHandle; size
 const VIDEO_EXT = new Set(["mp4", "mov", "mxf", "m4v", "avi"]);
 const PHOTO_EXT = new Set(["jpg", "jpeg", "heic", "heif", "arw", "dng", "raw", "cr2", "cr3", "nef", "tif", "tiff", "png"]);
 const AUDIO_EXT = new Set(["wav", "aac", "mp3", "flac", "aif", "aiff"]);
+// Camera/drone proxy and system files that are not footage: DJI low-res proxies
+// (.lrf), databases (.db), and similar. Skipped silently so they do not clutter
+// the plan as "unrecognized".
+const IGNORE_EXT = new Set(["lrf", "db", "dat", "idx", "thm", "ctg", "bnp", "inp", "int", "ind"]);
 
 const ext = (name: string) => {
   const i = name.lastIndexOf(".");
@@ -132,6 +136,7 @@ export async function scanCard(
   const files: ScannedFile[] = [];
 
   for (const e of raw) {
+    if (IGNORE_EXT.has(ext(e.name))) continue; // DJI proxy (.lrf), db, and similar non-footage files
     const kind = kindFor(e.name, e.relativePath);
 
     if (kind === "video") {

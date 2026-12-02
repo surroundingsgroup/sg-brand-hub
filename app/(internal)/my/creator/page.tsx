@@ -3,35 +3,20 @@
 // soonest first, each with its upload status (not started, uploading, uploaded).
 
 import Link from "next/link";
-import { ArrowLeft, Camera, ChevronRight, Clock } from "lucide-react";
+import { ArrowLeft, Camera } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { findMondayPerson } from "@/lib/monday/deal-intake";
 import { fetchCreatorShoots, type CreatorShoot } from "@/lib/creator/shoots";
 import { PageContainer } from "@/components/shell/page-container";
-import { Badge } from "@/components/ui/badge";
+import { ShootsList, type UploadStatus } from "./_components/shoots-list";
 
 export const dynamic = "force-dynamic";
-
-type UploadStatus = "not_started" | "uploading" | "uploaded";
 
 function statusFor(rows: { monday_project_id: string; status: string }[], projectId: string): UploadStatus {
   const mine = rows.filter((r) => r.monday_project_id === projectId);
   if (mine.some((r) => r.status === "done")) return "uploaded";
   if (mine.some((r) => r.status === "in_progress")) return "uploading";
   return "not_started";
-}
-
-function StatusBadge({ status }: { status: UploadStatus }) {
-  if (status === "uploaded") return <Badge variant="success">Uploaded</Badge>;
-  if (status === "uploading") return <Badge variant="warning">Uploading</Badge>;
-  return <Badge variant="muted">Not started</Badge>;
-}
-
-function shootLabel(shoot: CreatorShoot): string {
-  if (!shoot.shootDate) return "No shoot date";
-  const d = new Date(shoot.shootDateIso ?? shoot.shootDate);
-  if (isNaN(d.getTime())) return shoot.shootDate;
-  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 }
 
 export default async function CreatorShootsPage() {
@@ -49,6 +34,8 @@ export default async function CreatorShootsPage() {
     const { data } = await supabase.from("creator_uploads").select("monday_project_id, status").in("monday_project_id", projectIds);
     statusRows = (data ?? []) as { monday_project_id: string; status: string }[];
   }
+  const statuses: Record<string, UploadStatus> = {};
+  for (const s of result.shoots) statuses[s.projectId] = statusFor(statusRows, s.projectId);
 
   return (
     <PageContainer>
@@ -75,38 +62,7 @@ export default async function CreatorShootsPage() {
       ) : result.shoots.length === 0 ? (
         <EmptyNote title="No shoots assigned to you" body="When a shoot or footage task is assigned to you on monday, it shows up here." />
       ) : (
-        <ul className="flex flex-col gap-3">
-          {result.shoots.map((shoot) => {
-            const status = statusFor(statusRows, shoot.projectId);
-            return (
-              <li key={shoot.projectId}>
-                <Link
-                  href={`/my/creator/${shoot.projectId}`}
-                  className="group flex items-center gap-4 rounded-xl bg-panel p-4 shadow-panel transition-colors hover:bg-secondary/40 md:p-5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-[15px] font-semibold text-foreground">{shoot.clientName ?? "Client"}</span>
-                      <span className="text-foreground/30">/</span>
-                      <span className="truncate text-[15px] text-foreground">{shoot.projectName}</span>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5" />
-                        {shootLabel(shoot)}
-                      </span>
-                      {shoot.tasks.slice(0, 3).map((t) => (
-                        <span key={t.id}>{t.type ?? t.name}</span>
-                      ))}
-                    </div>
-                  </div>
-                  <StatusBadge status={status} />
-                  <ChevronRight className="h-5 w-5 flex-shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        <ShootsList shoots={result.shoots} statuses={statuses} />
       )}
     </PageContainer>
   );
