@@ -94,8 +94,19 @@ export async function fetchCreatorShoots(mondayPersonId: string): Promise<Creato
         };
       }[];
     }>(
-      `query($p:ItemsQuery){ boards(ids:[${SUBITEMS_BOARD}]){ items_page(limit:200, query_params:$p){ items{ id name parent_item{ id } column_values(ids:["${COL_STATUS}","${COL_DUE}","${COL_TYPE}"]){ id text } } } } }`,
-      { p: { rules: [{ column_id: COL_OWNER, compare_value: [`person-${mondayPersonId}`], operator: "any_of" }] } }
+      `query($p:ItemsQuery){ boards(ids:[${SUBITEMS_BOARD}]){ items_page(limit:500, query_params:$p){ items{ id name parent_item{ id } column_values(ids:["${COL_STATUS}","${COL_DUE}","${COL_TYPE}"]){ id text } } } } }`,
+      // A busy creator owns hundreds of sub-items, so the default page cut off
+      // the newest projects. Restrict to dated tasks and order by date
+      // descending, so the most recent shoots come back first and fit the page.
+      {
+        p: {
+          rules: [
+            { column_id: COL_OWNER, compare_value: [`person-${mondayPersonId}`], operator: "any_of" },
+            { column_id: COL_DUE, compare_value: [], operator: "is_not_empty" },
+          ],
+          order_by: [{ column_id: COL_DUE, direction: "desc" }],
+        },
+      }
     );
 
     const subs = subData.boards?.[0]?.items_page?.items ?? [];
