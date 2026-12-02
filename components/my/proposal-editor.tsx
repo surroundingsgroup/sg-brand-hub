@@ -377,9 +377,12 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
         </div>
       </Block>
 
-      {/* Terms */}
-      <Block title="Terms">
-        <textarea rows={4} className={cn(inputCls, "resize-y leading-relaxed")} value={content.terms ?? ""} onChange={(e) => patchContent({ ...content, terms: e.target.value })} placeholder="Payment terms, validity, and what signed acceptance authorizes." />
+      {/* Terms — protected (set by leadership via the template), shown read-only */}
+      <Block title="Terms (locked)">
+        <div className="rounded-lg border border-border bg-secondary/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
+          {content.terms ? <p className="whitespace-pre-wrap">{content.terms}</p> : <p>Terms come from the template and are set by leadership.</p>}
+        </div>
+        <p className="mt-1.5 text-[11px] text-muted-foreground">Terms are protected. To change them, update the template or ask leadership. Full contract terms and the Statement of Work are attached to the executed agreement.</p>
       </Block>
       </fieldset>
 

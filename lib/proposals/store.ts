@@ -219,6 +219,13 @@ export async function createProposalFromDeal(
     ];
   }
 
+  // Personalize the template: fill {{client}} and {{brand}} tokens in the intro,
+  // section bodies, and terms so a new proposal reads for this client and brand.
+  const fill = (s: string | undefined) => (s ?? "").replaceAll("{{client}}", clientName).replaceAll("{{brand}}", theme.name);
+  content.intro = fill(content.intro);
+  content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
+  content.terms = fill(content.terms);
+
   const totals = computeTotals(content, 0);
 
   const insertRow = {

@@ -54,7 +54,7 @@ Rules:
 - Do NOT use em dashes. Do NOT use emojis. Use commas, periods, or parentheses instead.
 - Never invent prices, dates, or guarantees. Speak to scope and value, not numbers.
 - Keep each section to 2 to 5 sentences. No headings inside a section body.
-- Address the client by name where natural.
+- Address the client by name where natural, and write in the first person plural (we, our team). Frame the work as a partnership.
 - Return ONLY valid JSON, no markdown fences, no commentary.`;
 
   const user = `Draft the proposal narrative for this engagement.

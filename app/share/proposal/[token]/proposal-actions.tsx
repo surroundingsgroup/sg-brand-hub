@@ -103,12 +103,18 @@ export function AcceptPanel({
   token,
   accent,
   fg,
+  ink,
+  line,
+  muted,
   contactName,
   contactEmail,
 }: {
   token: string;
   accent: string;
   fg: string;
+  ink: string;
+  line: string;
+  muted: string;
   contactName: string | null;
   contactEmail: string | null;
 }) {
@@ -143,9 +149,9 @@ export function AcceptPanel({
   const inputStyle = "w-full rounded-lg border border-black/15 bg-white px-3 py-2.5 text-[15px] text-neutral-900 outline-none focus:border-black/40";
 
   return (
-    <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm md:p-7">
-      <h3 className="text-xl font-semibold text-neutral-900">Approve this proposal</h3>
-      <p className="mt-1 text-[14px] text-neutral-500">Sign below to accept. Your acceptance and the date are recorded and sent to our team.</p>
+    <div className="rounded-2xl border bg-white p-5 shadow-sm md:p-7" style={{ borderColor: line }}>
+      <h3 className="text-xl font-semibold" style={{ color: ink }}>Approve this proposal</h3>
+      <p className="mt-1 text-[14px]" style={{ color: muted }}>Sign below to accept. Your acceptance and the date are recorded and sent to our team.</p>
 
       <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">

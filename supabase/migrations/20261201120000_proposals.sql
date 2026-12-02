@@ -155,42 +155,62 @@ create policy "proposal_section_views_ro"
   to authenticated using (true);
 
 -- ── Seed templates ────────────────────────────────────────────────────────────
--- Two starting points so the tool works out of the box. The section bodies are
--- scaffolding; the AI draft step rewrites them against the deal's services.
+-- The real SG template set (SOP AM-CONTRACT): General Proposal, One-Time
+-- Package, Change Order. A proposal is created in the brand variant of the deal.
+-- {{client}} and {{brand}} are filled in at creation. Reps edit scope, services,
+-- and line items; the terms summary is protected. Section bodies are scaffolding
+-- the AI draft rewrites against the deal's services. Line items are left empty so
+-- the deal's value (the source of truth) seeds the first one.
 insert into public.proposal_templates (name, deal_type, description, sort, content)
 select * from (values
   (
-    'One Time Project',
-    'One Time',
-    'Fixed-scope project with a single investment total.',
+    'General Proposal',
+    'Retainer',
+    'Ongoing monthly engagement (retainer). Built in the Surroundings or Nautical variant.',
     1,
     jsonb_build_object(
-      'intro', 'Thank you for the opportunity to partner with you. The following outlines our recommended approach, scope, and investment for this project.',
+      'intro', 'Thank you for the opportunity to partner with {{client}}. The following outlines our recommended engagement, the scope of services, and the monthly investment for our work together.',
       'sections', jsonb_build_array(
-        jsonb_build_object('id', 'overview',   'title', 'Overview',             'body', 'A short summary of your goals and how we will help you reach them.'),
-        jsonb_build_object('id', 'scope',      'title', 'Scope of Work',        'body', 'The specific deliverables included in this engagement.'),
-        jsonb_build_object('id', 'timeline',   'title', 'Timeline',             'body', 'Key milestones and the expected delivery schedule.'),
-        jsonb_build_object('id', 'investment', 'title', 'Investment',           'body', 'A breakdown of the investment for the work outlined above.')
+        jsonb_build_object('id', 'overview',   'title', 'Overview',               'body', 'A short summary of your goals and how our partnership helps you reach them.'),
+        jsonb_build_object('id', 'scope',      'title', 'Scope of Services',      'body', 'The services and deliverables included in your monthly engagement.'),
+        jsonb_build_object('id', 'cadence',    'title', 'Cadence and Reporting',  'body', 'How we work together month to month, from planning through delivery, and how we report on results.'),
+        jsonb_build_object('id', 'investment', 'title', 'Monthly Investment',     'body', 'The recurring monthly investment for the services outlined above.')
       ),
       'lineItems', jsonb_build_array(),
-      'terms', 'This proposal is valid for 30 days. A 50% deposit is due on acceptance, with the balance due on delivery. Signed acceptance below authorizes Surroundings Group to begin work.'
+      'terms', 'This agreement runs month to month. Either party may cancel with 30 days written notice. The first month is due on acceptance, and billing recurs on the same date each month. Signed acceptance below authorizes {{brand}} to begin work. Full terms, including the Statement of Work and termination policy, are provided with the executed agreement and are not modified by this summary.'
     )::jsonb
   ),
   (
-    'Monthly Retainer',
-    'Retainer',
-    'Ongoing monthly engagement billed as a recurring retainer.',
+    'One-Time Package',
+    'One Time',
+    'Fixed-scope project with a one-time investment. Built in the Surroundings or Nautical variant.',
     2,
     jsonb_build_object(
-      'intro', 'Thank you for the opportunity to partner with you. The following outlines our recommended ongoing engagement, scope, and monthly investment.',
+      'intro', 'Thank you for the opportunity to work with {{client}}. The following outlines the project, the scope of services, and the investment.',
       'sections', jsonb_build_array(
-        jsonb_build_object('id', 'overview',   'title', 'Overview',             'body', 'A short summary of your goals and how our ongoing partnership supports them.'),
-        jsonb_build_object('id', 'scope',      'title', 'What is Included',     'body', 'The services and deliverables included each month.'),
-        jsonb_build_object('id', 'cadence',    'title', 'Cadence & Reporting',  'body', 'How we work together month to month and how we report on results.'),
-        jsonb_build_object('id', 'investment', 'title', 'Monthly Investment',   'body', 'The recurring monthly investment for the retainer.')
+        jsonb_build_object('id', 'overview',   'title', 'Overview',          'body', 'A short summary of your goals and what this project delivers.'),
+        jsonb_build_object('id', 'scope',      'title', 'Scope of Services', 'body', 'The specific deliverables included in this project.'),
+        jsonb_build_object('id', 'timeline',   'title', 'Timeline',          'body', 'Key milestones and the expected delivery schedule.'),
+        jsonb_build_object('id', 'investment', 'title', 'Investment',        'body', 'A breakdown of the investment for the work outlined above.')
       ),
       'lineItems', jsonb_build_array(),
-      'terms', 'This retainer runs month to month with a 30-day notice to cancel. The first month is due on acceptance. Signed acceptance below authorizes Surroundings Group to begin work.'
+      'terms', 'This proposal is valid for 30 days. A 50% deposit is due on acceptance, with the balance due on delivery. Signed acceptance below authorizes {{brand}} to begin work. Full terms, including the Statement of Work, are provided with the executed agreement and are not modified by this summary.'
+    )::jsonb
+  ),
+  (
+    'Change Order',
+    null,
+    'Add to or adjust the scope of a current engagement.',
+    3,
+    jsonb_build_object(
+      'intro', 'This change order adjusts the scope of our current engagement with {{client}}. The following outlines the change and its investment.',
+      'sections', jsonb_build_array(
+        jsonb_build_object('id', 'summary',    'title', 'Summary of Change', 'body', 'What is changing and why.'),
+        jsonb_build_object('id', 'scope',      'title', 'Updated Scope',     'body', 'The deliverables added or adjusted by this change.'),
+        jsonb_build_object('id', 'investment', 'title', 'Investment',        'body', 'The investment for this change.')
+      ),
+      'lineItems', jsonb_build_array(),
+      'terms', 'This change order amends the existing agreement between {{client}} and {{brand}}. All other terms of the current agreement remain in effect. Signed acceptance below authorizes the change.'
     )::jsonb
   )
 ) as v(name, deal_type, description, sort, content)

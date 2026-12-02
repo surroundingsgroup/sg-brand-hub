@@ -53,9 +53,10 @@ const styles = StyleSheet.create({
 
 export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const theme = brandTheme(proposal.brand);
-  const accent = proposal.accent_color || theme.accent;
-  const fg = readableOn(accent);
-  const subtle = fg === "#FFFFFF" ? "rgba(255,255,255,0.78)" : "rgba(17,17,17,0.65)";
+  const heroBg = theme.heroBg;
+  const heroFg = theme.heroFg;
+  const subtle = readableOn(heroBg) === "#FFFFFF" ? "rgba(255,255,255,0.78)" : "rgba(17,17,17,0.65)";
+  const figure = theme.accentText;
   const c = proposal.content;
   const totals = computeTotals(c, proposal.discount);
   const hasRecurring = c.lineItems.some((li) => li.recurring);
@@ -69,17 +70,17 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
     <Document title={`${proposal.client_name ?? "Proposal"} — Proposal`}>
       {/* Cover */}
       <Page size="LETTER" style={[styles.page, styles.cover]}>
-        <View style={[styles.coverFill, { backgroundColor: accent }]} />
-        <Text style={[styles.eyebrow, { color: fg, opacity: 0.85 }]}>PROPOSAL</Text>
-        <Text style={[styles.eyebrowRight, { color: fg, opacity: 0.85 }]}>{date.toUpperCase()}</Text>
+        <View style={[styles.coverFill, { backgroundColor: heroBg }]} />
+        <Text style={[styles.eyebrow, { color: heroFg, opacity: 0.85 }]}>PROPOSAL</Text>
+        <Text style={[styles.eyebrowRight, { color: heroFg, opacity: 0.85 }]}>{date.toUpperCase()}</Text>
         <View style={styles.coverTitleWrap}>
-          <Text style={[styles.coverTitle, { color: fg, fontSize: titleSize }]}>{proposal.client_name}</Text>
+          <Text style={[styles.coverTitle, { color: heroFg, fontSize: titleSize }]}>{proposal.client_name}</Text>
           <Text style={[styles.coverSub, { color: subtle }]}>
             {preparedFor ? `Prepared for ${preparedFor} by ${theme.name}` : `Prepared by ${theme.name}`}
           </Text>
         </View>
         <View style={styles.coverFooter}>
-          <Text style={[styles.coverFooterText, { color: fg, opacity: 0.6 }]}>{theme.name.toUpperCase()}</Text>
+          <Text style={[styles.coverFooterText, { color: heroFg, opacity: 0.6 }]}>{theme.name.toUpperCase()}</Text>
         </View>
       </Page>
 
@@ -130,13 +131,13 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
               {hasOneTime ? (
                 <View style={styles.grandRow}>
                   <Text style={styles.grandLabel}>{hasRecurring ? "One-time total" : "Total"}</Text>
-                  <Text style={[styles.grandValue, { color: accent }]}>{money(totals.total, proposal.currency)}</Text>
+                  <Text style={[styles.grandValue, { color: figure }]}>{money(totals.total, proposal.currency)}</Text>
                 </View>
               ) : null}
               {hasRecurring ? (
                 <View style={styles.grandRow}>
                   <Text style={styles.grandLabel}>Monthly</Text>
-                  <Text style={[styles.grandValue, { color: accent }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
+                  <Text style={[styles.grandValue, { color: figure }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
                 </View>
               ) : null}
             </View>
