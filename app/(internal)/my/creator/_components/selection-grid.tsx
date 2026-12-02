@@ -83,8 +83,10 @@ export function SelectionGrid({
   onBulkPhotos: (pick: FilePick) => void;
 }) {
   const cameraVideos = files.filter((f) => f.kind === "video" && !f.isDrone);
-  const droneMedia = files.filter((f) => (f.kind === "video" || f.kind === "photo") && f.isDrone);
-  const photos = files.filter((f) => f.kind === "photo" && !f.isDrone);
+  const droneVideos = files.filter((f) => f.kind === "video" && f.isDrone);
+  // Camera and drone photos both go through the select flow (same tiles,
+  // Select / Skip, HDR stacks); routing sends them to their own Photos folders.
+  const photos = files.filter((f) => f.kind === "photo");
 
   return (
     <div className="flex flex-col gap-8">
@@ -101,7 +103,7 @@ export function SelectionGrid({
 
       {photos.length > 0 && (
         <section>
-          <SectionHead icon={<ImageIcon className="h-4 w-4" />} title="Photos" count={photos.length} hint="Photos upload to Photos. Mark selects to also copy them into Photo Selects. HDR bracket sets are grouped into one tile." />
+          <SectionHead icon={<ImageIcon className="h-4 w-4" />} title="Photos" count={photos.length} hint="Camera and drone photos. Each uploads to its Photos folder; mark selects to also copy them into Photo Selects. HDR bracket sets are grouped into one tile." />
           <div className="mb-3 flex flex-wrap gap-2">
             <BulkButton onClick={() => onBulkPhotos("select")}>Mark all as selects</BulkButton>
             <BulkButton onClick={() => onBulkPhotos("skip")}>Skip all</BulkButton>
@@ -111,11 +113,11 @@ export function SelectionGrid({
         </section>
       )}
 
-      {droneMedia.length > 0 && (
+      {droneVideos.length > 0 && (
         <section>
-          <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone" count={droneMedia.length} hint="Drone media files into the Drone folder. Mark anything you do not want uploaded." />
+          <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone video files into RAW/Video/Drone. Mark anything you do not want uploaded. (Drone photos are in Photos above.)" />
           <div className="flex flex-col gap-1.5">
-            {droneMedia.map((f) => (
+            {droneVideos.map((f) => (
               <SimpleRow
                 key={f.relativePath}
                 name={f.name}
@@ -147,6 +149,7 @@ function SectionHead({ icon, title, count, hint }: { icon: React.ReactNode; titl
 const PICK_STYLE: Record<string, string> = {
   "on-camera": "ring-2 ring-emerald-500",
   "b-roll": "ring-2 ring-sky-500",
+  "talking-head": "ring-2 ring-amber-500",
   ng: "ring-2 ring-rose-500 opacity-60",
 };
 
@@ -163,6 +166,7 @@ function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles:
         {url ? <PreviewImg url={url} orientation={1} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
         {pick === "on-camera" && <Tag className="bg-emerald-600">On-Camera</Tag>}
         {pick === "b-roll" && <Tag className="bg-sky-600">B-Roll</Tag>}
+        {pick === "talking-head" && <Tag className="bg-amber-600">Talking Head</Tag>}
         {pick === "ng" && <Tag className="bg-rose-600">NG</Tag>}
       </div>
       <div className="p-2">
@@ -172,9 +176,10 @@ function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles:
           {file.fps ? ` · ${file.fps}` : ""}
           {file.gamma ? ` · ${file.gamma}` : ""}
         </div>
-        <div className="mt-2 flex gap-1">
+        <div className="mt-2 grid grid-cols-2 gap-1">
           <PickButton active={pick === "on-camera"} tone="emerald" onClick={() => set("on-camera")}>On-Cam</PickButton>
           <PickButton active={pick === "b-roll"} tone="sky" onClick={() => set("b-roll")}>B-Roll</PickButton>
+          <PickButton active={pick === "talking-head"} tone="amber" onClick={() => set("talking-head")}>Talking Head</PickButton>
           <PickButton active={pick === "ng"} tone="rose" onClick={() => set("ng")}>NG</PickButton>
         </div>
       </div>
@@ -189,6 +194,7 @@ function Tag({ children, className }: { children: React.ReactNode; className?: s
 const TONE: Record<string, string> = {
   emerald: "data-[active=true]:bg-emerald-600 data-[active=true]:text-white data-[active=true]:border-emerald-600",
   sky: "data-[active=true]:bg-sky-600 data-[active=true]:text-white data-[active=true]:border-sky-600",
+  amber: "data-[active=true]:bg-amber-600 data-[active=true]:text-white data-[active=true]:border-amber-600",
   rose: "data-[active=true]:bg-rose-600 data-[active=true]:text-white data-[active=true]:border-rose-600",
 };
 

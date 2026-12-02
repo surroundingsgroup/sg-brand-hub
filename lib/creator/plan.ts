@@ -76,7 +76,7 @@ export type SourceKind = "video" | "photo" | "audio" | "thumbnail" | "other";
 // The creator's pick for a file. Video: on-camera / b-roll / ng. Photo:
 // select / skip. Absent or "none" means unflagged (still uploaded, except
 // photos never carry ng and videos never carry select).
-export type FilePick = "on-camera" | "b-roll" | "ng" | "select" | "skip" | "none";
+export type FilePick = "on-camera" | "b-roll" | "talking-head" | "ng" | "select" | "skip" | "none";
 
 // One source file, as the browser scanner describes it. relativePath is the
 // path within the chosen card folder, forward-slashed.
@@ -105,6 +105,7 @@ export type ScannedFile = {
 export type PlanCategory =
   | "On-Camera"
   | "B-Roll Selects"
+  | "Talking Head"
   | "Unflagged"
   | "Drone"
   | "Audio"
@@ -161,15 +162,23 @@ const RAW = "RAW";
 function suffix(initials: string): string {
   return initials ? ` (${initials})` : "";
 }
-function cameraFolder(model: string | null | undefined, initials: string): string {
-  return `${RAW}/${cameraLabel(model)}${suffix(initials)}`;
+// Ground footage: one folder per camera body under RAW/Video, each holding the
+// On-Camera / B-Roll / Talking Head / Unflagged breakdown.
+function cameraVideoFolder(model: string | null | undefined, initials: string): string {
+  return `${RAW}/Video/${cameraLabel(model)}${suffix(initials)}`;
 }
-function droneFolder(initials: string): string {
-  return `${RAW}/Drone${suffix(initials)}`;
+// Drone video sits beside the camera folders under RAW/Video.
+function droneVideoFolder(initials: string): string {
+  return `${RAW}/Video/Drone${suffix(initials)}`;
 }
-function photosFolder(initials: string): string {
-  return `${RAW}/Photos${suffix(initials)}`;
+// Raw photos split by source so the editor knows what came from where.
+function cameraPhotosFolder(initials: string): string {
+  return `${RAW}/Photos/Camera${suffix(initials)}`;
 }
+function dronePhotosFolder(initials: string): string {
+  return `${RAW}/Photos/Drone${suffix(initials)}`;
+}
+// Selects are the curated set regardless of source: one flat folder.
 function photoSelectsFolder(initials: string): string {
   return `Photo Selects${suffix(initials)}`;
 }
@@ -186,7 +195,7 @@ const BRACKET_WINDOW_MS = 2200;
 const BRACKET_MIN = 3;
 const BRACKET_MAX = 5;
 
-function assignHdrGroups(photos: ScannedFile[]): Map<string, string> {
+function assignHdrGroups(photos: ScannedFile[], prefix = "hdr"): Map<string, string> {
   const groups = new Map<string, string>(); // relativePath -> group id
   const timed = photos
     .filter((p) => typeof p.capturedAtMs === "number")
@@ -204,7 +213,7 @@ function assignHdrGroups(photos: ScannedFile[]): Map<string, string> {
     const run = j - i;
     if (run >= BRACKET_MIN && run <= BRACKET_MAX) {
       groupSeq++;
-      const id = `hdr-${String(groupSeq).padStart(3, "0")}`;
+      const id = `${prefix}-${String(groupSeq).padStart(3, "0")}`;
       for (let k = i; k < j; k++) groups.set(timed[k].relativePath, id);
     }
     i = j;
@@ -219,7 +228,12 @@ function assignHdrGroups(photos: ScannedFile[]): Map<string, string> {
  * stack; the planner uses the same grouping internally.
  */
 export function photoHdrGroups(files: ScannedFile[]): Map<string, string> {
-  return assignHdrGroups(files.filter((f) => f.kind === "photo" && !f.isDrone));
+  // Group camera and drone photos in separate passes: a bracket set comes from
+  // one device, and separate passes keep their ids from colliding.
+  const groups = new Map<string, string>();
+  for (const [k, v] of assignHdrGroups(files.filter((f) => f.kind === "photo" && !f.isDrone), "cam")) groups.set(k, v);
+  for (const [k, v] of assignHdrGroups(files.filter((f) => f.kind === "photo" && f.isDrone), "drn")) groups.set(k, v);
+  return groups;
 }
 
 // ----------------------------------------------------------------------------
@@ -230,7 +244,7 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
   const { initials } = opts;
   const items: PlanItem[] = [];
 
-  const hdr = assignHdrGroups(files.filter((f) => f.kind === "photo" && !f.isDrone));
+  const hdr = photoHdrGroups(files);
 
   for (const f of files) {
     const pick = f.pick ?? "none";
@@ -254,11 +268,13 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
       continue;
     }
 
-    if (f.isDrone && (f.kind === "video" || f.kind === "photo")) {
+    // Drone VIDEO files into RAW/Video/Drone. Drone PHOTOS are not caught here;
+    // they fall through to the photo block and go through the select flow.
+    if (f.isDrone && f.kind === "video") {
       if (pick === "ng") {
         items.push({ ...base, category: "NG", destFolders: [], upload: false, skipReason: "Marked NG", flag: "ng" });
       } else {
-        items.push({ ...base, category: "Drone", destFolders: [droneFolder(initials)], upload: true, flag: null });
+        items.push({ ...base, category: "Drone", destFolders: [droneVideoFolder(initials)], upload: true, flag: null });
       }
       continue;
     }
@@ -277,15 +293,19 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
         skipReason = "Marked NG";
       } else if (pick === "on-camera") {
         category = "On-Camera";
-        dest = [`${cameraFolder(f.camera, initials)}/On-Camera`];
+        dest = [`${cameraVideoFolder(f.camera, initials)}/On-Camera`];
         flag = "on-camera";
       } else if (pick === "b-roll") {
         category = "B-Roll Selects";
-        dest = [`${cameraFolder(f.camera, initials)}/B-Roll Selects`];
+        dest = [`${cameraVideoFolder(f.camera, initials)}/B-Roll`];
         flag = "b-roll";
+      } else if (pick === "talking-head") {
+        category = "Talking Head";
+        dest = [`${cameraVideoFolder(f.camera, initials)}/Talking Head`];
+        flag = "talking-head";
       } else {
         category = "Unflagged";
-        dest = [`${cameraFolder(f.camera, initials)}/Unflagged`];
+        dest = [`${cameraVideoFolder(f.camera, initials)}/Unflagged`];
         flag = null;
       }
       items.push({ ...base, category, destFolders: dest, upload, flag, skipReason });
@@ -312,19 +332,21 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
 
     if (f.kind === "photo") {
       const group = hdr.get(f.relativePath) ?? null;
+      // Raw photos file by source (camera vs drone); selects all land together.
+      const photosDest = f.isDrone ? dronePhotosFolder(initials) : cameraPhotosFolder(initials);
       if (pick === "skip") {
         items.push({ ...base, category: "Skipped", destFolders: [], upload: false, skipReason: "Marked skip", flag: "skip", hdrGroup: group });
       } else if (pick === "select") {
         items.push({
           ...base,
           category: "Photo Selects",
-          destFolders: [photosFolder(initials), photoSelectsFolder(initials)],
+          destFolders: [photosDest, photoSelectsFolder(initials)],
           upload: true,
           flag: "select",
           hdrGroup: group,
         });
       } else {
-        items.push({ ...base, category: "Photos", destFolders: [photosFolder(initials)], upload: true, flag: null, hdrGroup: group });
+        items.push({ ...base, category: "Photos", destFolders: [photosDest], upload: true, flag: null, hdrGroup: group });
       }
       continue;
     }

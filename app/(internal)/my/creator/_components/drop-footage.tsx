@@ -110,7 +110,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
     (pick: FilePick) => {
       setPicks((prev) => {
         const next = { ...prev };
-        for (const f of includedFiles) if (f.kind === "photo" && !f.isDrone) next[f.relativePath] = pick;
+        for (const f of includedFiles) if (f.kind === "photo") next[f.relativePath] = pick;
         return next;
       });
     },
