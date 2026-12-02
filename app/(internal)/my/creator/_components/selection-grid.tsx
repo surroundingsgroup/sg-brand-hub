@@ -16,6 +16,7 @@ import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
 import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
+import { PhotoLightbox, type LightboxItem } from "./photo-lightbox";
 import { cn } from "@/lib/utils";
 
 type Picks = Record<string, FilePick>;
@@ -249,6 +250,11 @@ function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; 
   const [limit, setLimit] = useState(150);
   const groups = useMemo(() => photoHdrGroups(photos), [photos]);
   const units = useMemo(() => buildUnits(photos, groups), [photos, groups]);
+  const items = useMemo<LightboxItem[]>(
+    () => units.map((u) => (u.kind === "stack" ? { id: u.id, files: u.files, isStack: true } : { id: u.file.relativePath, files: [u.file], isStack: false })),
+    [units]
+  );
+  const [lightbox, setLightbox] = useState<number | null>(null);
   const selects = photos.filter((p) => picks[p.relativePath] === "select").length;
   const skips = photos.filter((p) => picks[p.relativePath] === "skip").length;
   const stacks = units.filter((u) => u.kind === "stack").length;
@@ -264,11 +270,11 @@ function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; 
       {open && (
         <div className="border-t border-border p-3">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-            {units.slice(0, limit).map((u) =>
+            {units.slice(0, limit).map((u, i) =>
               u.kind === "stack" ? (
-                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} />
+                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} onOpen={() => setLightbox(i)} />
               ) : (
-                <PhotoCard key={u.file.relativePath} file={u.file} handles={handles} pick={picks[u.file.relativePath] ?? "none"} onPick={onPick} />
+                <PhotoCard key={u.file.relativePath} file={u.file} handles={handles} pick={picks[u.file.relativePath] ?? "none"} onPick={onPick} onOpen={() => setLightbox(i)} />
               )
             )}
           </div>
@@ -279,11 +285,14 @@ function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; 
           )}
         </div>
       )}
+      {lightbox !== null && (
+        <PhotoLightbox items={items} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} onClose={() => setLightbox(null)} />
+      )}
     </div>
   );
 }
 
-function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void }) {
+function PhotoCard({ file, handles, pick, onPick, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; onOpen: () => void }) {
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(file.relativePath);
     if (!h) return null;
@@ -291,11 +300,11 @@ function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles
   });
   return (
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", pick === "select" && "ring-2 ring-emerald-500", pick === "skip" && "ring-2 ring-rose-500 opacity-60")}>
-      <div className="relative aspect-square bg-secondary">
+      <button type="button" onClick={onOpen} className="relative block aspect-square w-full bg-secondary" title="Open larger">
         {url ? <PreviewImg url={url} orientation={orientation} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImageIcon className="h-5 w-5" /></div>}
         {pick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
         {pick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
-      </div>
+      </button>
       <div className="p-1.5">
         <div className="truncate text-[10px] text-muted-foreground" title={file.name}>{file.name}</div>
         <div className="mt-1 flex gap-1">
@@ -313,8 +322,8 @@ function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles
 
 // One tile for an HDR bracket set: a single preview (the middle frame) and a
 // Select/Skip that applies to every frame in the stack at once.
-function StackCard({ files, handles, picks, onPick }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void }) {
-  const rep = files[Math.floor(files.length / 2)] ?? files[0];
+function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; onOpen: () => void }) {
+  const rep = files[files.length - 1] ?? files[0]; // last frame = brightest in a 0,-,+ bracket
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(rep.relativePath);
     if (!h) return null;
@@ -328,14 +337,14 @@ function StackCard({ files, handles, picks, onPick }: { files: ScannedFile[]; ha
   };
   return (
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", groupPick === "select" && "ring-2 ring-emerald-500", groupPick === "skip" && "ring-2 ring-rose-500 opacity-60")}>
-      <div className="relative aspect-square bg-secondary">
+      <button type="button" onClick={onOpen} className="relative block aspect-square w-full bg-secondary" title="Open larger">
         {url ? <PreviewImg url={url} orientation={orientation} alt={rep.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Layers className="h-5 w-5" /></div>}
         <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
           <Layers className="h-2.5 w-2.5" /> HDR x{files.length}
         </span>
         {groupPick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
         {groupPick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
-      </div>
+      </button>
       <div className="p-1.5">
         <div className="truncate text-[10px] text-muted-foreground" title={files.map((f) => f.name).join(", ")}>
           {rep.name} +{files.length - 1}
