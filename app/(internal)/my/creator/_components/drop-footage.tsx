@@ -27,6 +27,8 @@ export type CreatorProjectHeader = {
 
 type Phase = "intro" | "unsupported" | "scanning" | "review" | "uploading" | "done";
 type Folder = { path: string; url: string | null };
+type SkippedRow = { relativePath: string; reason: string; bytes: number };
+type DoneSummary = { folders: { path: string; fileCount: number; bytes: number }[]; uploadFiles: number; uploadBytes: number; skipped: SkippedRow[]; folderUrl: string | null };
 
 export function DropFootage({ project, initials, creatorEmail }: { project: CreatorProjectHeader; initials: string; creatorEmail: string }) {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
@@ -41,6 +43,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
+  const [doneSummary, setDoneSummary] = useState<DoneSummary | null>(null);
   const uploaderRef = useRef<FootageUploader | null>(null);
   const uploadIdRef = useRef<string | null>(null);
 
@@ -229,22 +232,34 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   }
 
   async function finish(uploadId: string, folderPath: string) {
-    if (!plan) {
-      // Resume path: no live plan; still post completion from stored totals.
+    // Build the completion summary from the manifest (the source of truth),
+    // so the monday update and the Done screen are accurate on both fresh and
+    // resumed uploads, and reflect what actually landed (not just the plan).
+    const { data: rows } = await supabase.from("creator_upload_files").select("dest_path, bytes, status").eq("upload_id", uploadId).eq("status", "done");
+    const folderMap = new Map<string, { path: string; fileCount: number; bytes: number }>();
+    let uploadFiles = 0;
+    let uploadBytes = 0;
+    for (const r of (rows ?? []) as { dest_path: string | null; bytes: number }[]) {
+      if (!r.dest_path) continue;
+      uploadFiles += 1;
+      uploadBytes += r.bytes;
+      const key = relativeDest(r.dest_path, folderPath);
+      const cur = folderMap.get(key) ?? { path: key, fileCount: 0, bytes: 0 };
+      cur.fileCount += 1;
+      cur.bytes += r.bytes;
+      folderMap.set(key, cur);
     }
+    const { data: upRow } = await supabase.from("creator_uploads").select("skipped").eq("id", uploadId).maybeSingle();
+    const skipped = ((upRow as { skipped: SkippedRow[] } | null)?.skipped ?? []) as SkippedRow[];
+    const folders = Array.from(folderMap.values()).sort((a, b) => a.path.localeCompare(b.path));
+    const summary: DoneSummary = { folders, uploadFiles, uploadBytes, skipped, folderUrl: folder?.url ?? null };
+    setDoneSummary(summary);
+
     try {
       await fetch("/api/creator/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          uploadId,
-          projectId: project.projectId,
-          folderPath,
-          folderUrl: folder?.url ?? null,
-          totals: plan ? { uploadFiles: plan.totals.uploadFiles, uploadBytes: plan.totals.uploadBytes } : undefined,
-          folders: plan?.folders ?? [],
-          skipped: plan?.skipped ?? [],
-        }),
+        body: JSON.stringify({ uploadId, projectId: project.projectId, folderPath, folderUrl: folder?.url ?? null, totals: { uploadFiles, uploadBytes }, folders, skipped }),
       });
     } catch {
       // The monday update is best-effort from the client's view; the record is
@@ -321,8 +336,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
 
       {phase === "done" && (
         <DoneStep
-          plan={plan}
-          folder={folder}
+          summary={doneSummary}
           briefUrl={project.briefUrl}
           notes={notes}
           onNotes={setNotes}
@@ -497,16 +511,14 @@ function ProgressStep({ progress, onPause, onResume, onRetry }: { progress: Uplo
 }
 
 function DoneStep({
-  plan,
-  folder,
+  summary,
   briefUrl,
   notes,
   onNotes,
   onSaveNotes,
   savingNotes,
 }: {
-  plan: UploadPlan | null;
-  folder: Folder | null;
+  summary: DoneSummary | null;
   briefUrl: string | null;
   notes: string;
   onNotes: (s: string) => void;
@@ -519,31 +531,31 @@ function DoneStep({
         <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
         <h2 className="mt-2 text-lg font-semibold text-foreground">Footage uploaded</h2>
         <p className="mt-1 text-[13px] text-muted-foreground">
-          {plan ? `${plan.totals.uploadFiles} files, ${formatBytes(plan.totals.uploadBytes)}.` : "Your footage is in Dropbox."} The project is marked footage-in on monday.
+          {summary ? `${summary.uploadFiles} files, ${formatBytes(summary.uploadBytes)}.` : "Your footage is in Dropbox."} The project is marked footage-in on monday.
         </p>
-        {folder?.url && (
-          <a href={folder.url} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+        {summary?.folderUrl && (
+          <a href={summary.folderUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
             Open the Dropbox folder <ExternalLink className="h-3.5 w-3.5" />
           </a>
         )}
       </div>
 
-      {plan && (
+      {summary && (
         <div className="rounded-xl bg-panel p-4 shadow-panel">
           <div className="mb-2 text-sm font-semibold text-foreground">Summary</div>
           <ul className="flex flex-col gap-1 text-[13px]">
-            {plan.folders.map((f) => (
+            {summary.folders.map((f) => (
               <li key={f.path} className="flex items-center justify-between gap-3 border-b border-border/40 py-1 last:border-0">
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">{f.path}</span>
                 <span className="text-muted-foreground">{f.fileCount} · {formatBytes(f.bytes)}</span>
               </li>
             ))}
           </ul>
-          {plan.skipped.length > 0 && (
+          {summary.skipped.length > 0 && (
             <details className="mt-3">
-              <summary className="cursor-pointer text-[12px] font-medium text-muted-foreground">{plan.skipped.length} skipped (NG or deselected)</summary>
+              <summary className="cursor-pointer text-[12px] font-medium text-muted-foreground">{summary.skipped.length} skipped (NG or deselected)</summary>
               <ul className="mt-1 max-h-40 overflow-y-auto text-[12px] text-muted-foreground">
-                {plan.skipped.map((s) => (
+                {summary.skipped.map((s) => (
                   <li key={s.relativePath} className="truncate">{s.relativePath} ({s.reason})</li>
                 ))}
               </ul>

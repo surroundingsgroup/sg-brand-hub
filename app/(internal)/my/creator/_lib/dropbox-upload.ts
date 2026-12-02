@@ -60,6 +60,7 @@ export class FootageUploader {
 
   private overallTotal = 0;
   private overallDoneBytes = 0; // committed bytes from finished files
+  private inFlight = new Map<string, number>(); // source path -> bytes uploaded so far (for files still uploading)
   private filesDone = 0;
   private current: { name: string; bytes: number; total: number } | null = null;
   private firstError: string | null = null;
@@ -98,9 +99,11 @@ export class FootageUploader {
   }
 
   private emit(phase: UploadProgress["phase"]) {
+    let inFlightBytes = 0;
+    for (const b of this.inFlight.values()) inFlightBytes += b;
     this.onProgress({
       phase,
-      overallBytes: this.overallDoneBytes + (this.current?.bytes ?? 0),
+      overallBytes: Math.min(this.overallTotal, this.overallDoneBytes + inFlightBytes),
       overallTotal: this.overallTotal,
       filesDone: this.filesDone,
       filesTotal: this.tasks.length,
@@ -170,6 +173,7 @@ export class FootageUploader {
     const total = file.size;
     const dest0 = joinDropbox(this.projectPath, task.destFolders[0], task.name);
     this.current = { name: task.name, bytes: 0, total };
+    this.inFlight.set(task.relativePath, 0);
     await this.setFileStatus(task.relativePath, { status: "uploading", dest_path: dest0 });
 
     const hasher = createHasher();
@@ -200,6 +204,7 @@ export class FootageUploader {
           if (!app.ok) throw new Error(`upload_session/append failed (${app.status})`);
         }
         offset = end;
+        this.inFlight.set(task.relativePath, offset);
         this.current = { name: task.name, bytes: offset, total };
         this.emit("uploading");
       }
@@ -231,6 +236,7 @@ export class FootageUploader {
     }
 
     await this.setFileStatus(task.relativePath, { status: "done", content_hash: localHash, dropbox_session: null });
+    this.inFlight.delete(task.relativePath);
     this.overallDoneBytes += total;
     this.filesDone += 1;
     this.current = null;
@@ -261,6 +267,7 @@ export class FootageUploader {
           await this.uploadOne(task);
           this.emit(this.paused ? "paused" : "uploading");
         } catch (e) {
+          this.inFlight.delete(task.relativePath);
           if ((e as Error).message === "aborted") return;
           const msg = `${task.name}: ${(e as Error).message}`;
           if (!this.firstError) this.firstError = msg;
