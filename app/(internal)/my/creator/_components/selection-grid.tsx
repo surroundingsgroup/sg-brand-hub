@@ -11,9 +11,47 @@ import { Check, Film, Image as ImageIcon, Plane, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
+import { photoPreviewUrl } from "../_lib/raw-preview";
 import { cn } from "@/lib/utils";
 
 type Picks = Record<string, FilePick>;
+
+// Lazy-load an object URL when the element scrolls into view; revoke on unmount.
+function useInViewUrl(load: () => Promise<string | null>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let cancelled = false;
+    let made: string | null = null;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          load().then((u) => {
+            if (cancelled) {
+              if (u) URL.revokeObjectURL(u);
+              return;
+            }
+            made = u;
+            setUrl(u);
+          });
+        }
+      },
+      { rootMargin: "300px" }
+    );
+    io.observe(el);
+    return () => {
+      cancelled = true;
+      io.disconnect();
+      if (made) URL.revokeObjectURL(made);
+    };
+    // Load once when first in view; the loader closes over stable inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { ref, url };
+}
 
 export function SelectionGrid({
   files,
@@ -53,7 +91,7 @@ export function SelectionGrid({
             <BulkButton onClick={() => onBulkPhotos("skip")}>Skip all</BulkButton>
             <BulkButton onClick={() => onBulkPhotos("none")}>Clear</BulkButton>
           </div>
-          <PhotoList photos={photos} picks={picks} onPick={onPick} />
+          <PhotoList photos={photos} handles={handles} picks={picks} onPick={onPick} />
         </section>
       )}
 
@@ -97,38 +135,7 @@ const PICK_STYLE: Record<string, string> = {
 };
 
 function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    let revoked: string | null = null;
-    let cancelled = false;
-    const el = ref.current;
-    if (!el || !file.thumbnailRelativePath) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          io.disconnect();
-          thumbnailUrl(handles, file.thumbnailRelativePath).then((u) => {
-            if (cancelled) {
-              if (u) URL.revokeObjectURL(u);
-              return;
-            }
-            revoked = u;
-            setUrl(u);
-          });
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    io.observe(el);
-    return () => {
-      cancelled = true;
-      io.disconnect();
-      if (revoked) URL.revokeObjectURL(revoked);
-    };
-  }, [file.thumbnailRelativePath, handles]);
-
+  const { ref, url } = useInViewUrl(() => thumbnailUrl(handles, file.thumbnailRelativePath));
   const set = (p: FilePick) => onPick(file.relativePath, pick === p ? "none" : p);
 
   return (
@@ -188,10 +195,12 @@ function BulkButton({ onClick, children }: { onClick: () => void; children: Reac
   );
 }
 
-// Photos can number in the thousands; keep the default render cheap and only
-// mount the per-photo rows when the creator expands the list.
-function PhotoList({ photos, picks, onPick }: { photos: ScannedFile[]; picks: Picks; onPick: (p: string, pick: FilePick) => void }) {
+// Photos can number in the thousands; keep the default render cheap. The grid
+// mounts only when the creator expands it, renders in pages, and decodes each
+// preview lazily as it scrolls into view.
+function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void }) {
   const [open, setOpen] = useState(false);
+  const [limit, setLimit] = useState(300);
   const selects = photos.filter((p) => picks[p.relativePath] === "select").length;
   const skips = photos.filter((p) => picks[p.relativePath] === "skip").length;
   return (
@@ -201,24 +210,48 @@ function PhotoList({ photos, picks, onPick }: { photos: ScannedFile[]; picks: Pi
         <span className="text-muted-foreground">{open ? "Hide" : "Pick individually"}</span>
       </button>
       {open && (
-        <div className="max-h-96 overflow-y-auto border-t border-border">
-          {photos.map((p) => {
-            const pick = picks[p.relativePath] ?? "none";
-            return (
-              <div key={p.relativePath} className="flex items-center gap-2 border-b border-border/50 px-4 py-1.5 last:border-0">
-                <span className="min-w-0 flex-1 truncate text-[12px] text-foreground" title={p.relativePath}>{p.name}</span>
-                <span className="text-[11px] text-muted-foreground">{formatBytes(p.sizeBytes)}</span>
-                <button type="button" onClick={() => onPick(p.relativePath, pick === "select" ? "none" : "select")} className={cn("rounded-md border border-border px-2 py-0.5 text-[11px] font-medium", pick === "select" ? "border-emerald-600 bg-emerald-600 text-white" : "bg-panel text-foreground hover:bg-secondary")}>
-                  <Check className="h-3 w-3" />
-                </button>
-                <button type="button" onClick={() => onPick(p.relativePath, pick === "skip" ? "none" : "skip")} className={cn("rounded-md border border-border px-2 py-0.5 text-[11px] font-medium", pick === "skip" ? "border-rose-600 bg-rose-600 text-white" : "bg-panel text-foreground hover:bg-secondary")}>
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })}
+        <div className="border-t border-border p-3">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+            {photos.slice(0, limit).map((p) => (
+              <PhotoCard key={p.relativePath} file={p} handles={handles} pick={picks[p.relativePath] ?? "none"} onPick={onPick} />
+            ))}
+          </div>
+          {photos.length > limit && (
+            <div className="mt-3 text-center">
+              <BulkButton onClick={() => setLimit((l) => l + 300)}>Show {Math.min(300, photos.length - limit)} more</BulkButton>
+            </div>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void }) {
+  const { ref, url } = useInViewUrl(async () => {
+    const h = handles.get(file.relativePath);
+    if (!h) return null;
+    return photoPreviewUrl(await h.getFile());
+  });
+  return (
+    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", pick === "select" && "ring-2 ring-emerald-500", pick === "skip" && "ring-2 ring-rose-500 opacity-60")}>
+      <div className="relative aspect-square bg-secondary">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {url ? <img src={url} alt={file.name} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImageIcon className="h-5 w-5" /></div>}
+        {pick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
+        {pick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
+      </div>
+      <div className="p-1.5">
+        <div className="truncate text-[10px] text-muted-foreground" title={file.name}>{file.name}</div>
+        <div className="mt-1 flex gap-1">
+          <PickButton active={pick === "select"} tone="emerald" onClick={() => onPick(file.relativePath, pick === "select" ? "none" : "select")}>
+            <Check className="mx-auto h-3 w-3" />
+          </PickButton>
+          <PickButton active={pick === "skip"} tone="rose" onClick={() => onPick(file.relativePath, pick === "skip" ? "none" : "skip")}>
+            <X className="mx-auto h-3 w-3" />
+          </PickButton>
+        </div>
+      </div>
     </div>
   );
 }
