@@ -3,6 +3,11 @@
 import { NextResponse } from "next/server";
 import { generateProposalPdfByToken } from "@/lib/proposals/pdf";
 
+// The PDF must always reflect the proposal's current content (it carries the
+// no-store header), so never serve it from Next's route cache.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export async function GET(_request: Request, { params }: { params: { token: string } }) {
   try {
     const pdf = await generateProposalPdfByToken(params.token);
