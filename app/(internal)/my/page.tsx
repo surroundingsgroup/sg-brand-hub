@@ -11,6 +11,7 @@ import {
   Briefcase,
   CalendarClock,
   CalendarDays,
+  FolderSearch,
   Handshake,
   Heart,
   ListChecks,
@@ -256,6 +257,7 @@ export default async function MyHubPage() {
           <Shortcut href="/my/deal" icon={<Handshake className="h-4 w-4" />} title="New deal" line="Log a deal or prospect" />
           <Shortcut href="/my/case-study" icon={<Trophy className="h-4 w-4" />} title="Case study" line="Submit a win to showcase" />
           <Shortcut href="/my/creator" icon={<Video className="h-4 w-4" />} title="Creator" line="Drop and sort your shoot footage" />
+          <Shortcut href="/my/footage" icon={<FolderSearch className="h-4 w-4" />} title="Find footage" line="Search shoots across Dropbox and the NAS" />
           <ShareIntakeCard />
           <Shortcut href="https://mail.google.com/chat/" external icon={<MessagesSquare className="h-4 w-4" />} title="Google Chat" line="Open team chat" />
           <Shortcut href="/my/team" icon={<Users className="h-4 w-4" />} title="Team" line="Directory, org chart, birthdays" />

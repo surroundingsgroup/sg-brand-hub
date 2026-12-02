@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadSalesDashboard } from "@/lib/monday/sales-dashboard";
 import { loadAccountHealth } from "@/lib/scope/accounts";
 import { fetchTimeOffSoon } from "@/lib/pto/team";
+import { searchFootageText } from "@/lib/footage/search";
 
 export type AssistantTool = { name: string; description: string; input_schema: { type: "object"; properties: Record<string, unknown>; required?: string[] } };
 
@@ -33,6 +34,12 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
     name: "time_off",
     description: "Time off from the Time Off Request board: who is out today, and approved upcoming time off over the next ~6 weeks with dates. Use for who's out, who's covering, or planning around absences.",
     input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "find_footage",
+    description:
+      "Find a shoot's project folder by what someone remembers about it (client, boat, project, person). Searches the footage index across Dropbox and the NAS archive and returns the top matching projects with where they live and the folder path. Use for 'where is the footage for X', 'find the X shoot', or locating a project's files. It returns locations and paths only; to get a share link, use the Find footage page.",
+    input_schema: { type: "object", properties: { query: { type: "string", description: "What the person remembers about the shoot." } }, required: ["query"] },
   },
 ];
 
@@ -147,6 +154,7 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
     if (name === "clients_accounts") return await clientsText(supabase);
     if (name === "team_directory") return await teamText(supabase, typeof input?.query === "string" ? input.query : undefined);
     if (name === "time_off") return await timeOffText();
+    if (name === "find_footage") return await searchFootageText(typeof input?.query === "string" ? input.query : "");
     return `Unknown tool: ${name}.`;
   } catch {
     return `Couldn't load ${name} right now.`;
