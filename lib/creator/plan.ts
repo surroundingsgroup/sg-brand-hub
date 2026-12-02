@@ -196,6 +196,16 @@ function assignHdrGroups(photos: ScannedFile[]): Map<string, string> {
   return groups;
 }
 
+/**
+ * HDR bracket groups for the photos in a scanned file list, as a map from each
+ * photo's relativePath to its bracket-set id. Photos not in a bracket set are
+ * absent from the map. Exposed so the selection grid can show one tile per
+ * stack; the planner uses the same grouping internally.
+ */
+export function photoHdrGroups(files: ScannedFile[]): Map<string, string> {
+  return assignHdrGroups(files.filter((f) => f.kind === "photo" && !f.isDrone));
+}
+
 // ----------------------------------------------------------------------------
 // Build the plan
 // ----------------------------------------------------------------------------

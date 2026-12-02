@@ -5,21 +5,27 @@
 // still uploads; picking only promotes or excludes. There is no camera flag to
 // read (verified: A7 III / A7S III / FX3 do not write one), so this is where
 // selects come from.
+//
+// Photos: thumbnails come from the ARW's embedded preview, shown upright using
+// the raw's EXIF orientation. HDR bracket sets (3 to 5 frames in a burst) are
+// grouped into one tile so you pick the whole stack at once.
 
-import { useEffect, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, Plane, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Film, Image as ImageIcon, Layers, Plane, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
-import { cameraLabel, formatBytes } from "@/lib/creator/plan";
+import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
-import { photoPreviewUrl } from "../_lib/raw-preview";
+import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
 import { cn } from "@/lib/utils";
 
 type Picks = Record<string, FilePick>;
+type Loaded = { url: string; orientation?: number };
 
-// Lazy-load an object URL when the element scrolls into view; revoke on unmount.
-function useInViewUrl(load: () => Promise<string | null>) {
+// Lazy-load a preview (object URL + orientation) when the element scrolls into
+// view; revoke on unmount.
+function useInViewUrl(load: () => Promise<Loaded | null>) {
   const ref = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState<string | null>(null);
+  const [state, setState] = useState<{ url: string; orientation: number } | null>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -29,13 +35,15 @@ function useInViewUrl(load: () => Promise<string | null>) {
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           io.disconnect();
-          load().then((u) => {
+          load().then((r) => {
             if (cancelled) {
-              if (u) URL.revokeObjectURL(u);
+              if (r?.url) URL.revokeObjectURL(r.url);
               return;
             }
-            made = u;
-            setUrl(u);
+            if (r?.url) {
+              made = r.url;
+              setState({ url: r.url, orientation: r.orientation ?? 1 });
+            }
           });
         }
       },
@@ -50,7 +58,14 @@ function useInViewUrl(load: () => Promise<string | null>) {
     // Load once when first in view; the loader closes over stable inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return { ref, url };
+  return { ref, url: state?.url ?? null, orientation: state?.orientation ?? 1 };
+}
+
+// An <img> that shows the preview upright for its EXIF orientation.
+function PreviewImg({ url, orientation, alt }: { url: string; orientation: number; alt: string }) {
+  const style = orientation !== 1 ? ({ transform: orientationTransform(orientation), imageOrientation: "none" } as React.CSSProperties) : undefined;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt={alt} className="h-full w-full object-cover" style={style} />;
 }
 
 export function SelectionGrid({
@@ -85,7 +100,7 @@ export function SelectionGrid({
 
       {photos.length > 0 && (
         <section>
-          <SectionHead icon={<ImageIcon className="h-4 w-4" />} title="Photos" count={photos.length} hint="Photos upload to Photos. Mark selects to also copy them into Photo Selects." />
+          <SectionHead icon={<ImageIcon className="h-4 w-4" />} title="Photos" count={photos.length} hint="Photos upload to Photos. Mark selects to also copy them into Photo Selects. HDR bracket sets are grouped into one tile." />
           <div className="mb-3 flex flex-wrap gap-2">
             <BulkButton onClick={() => onBulkPhotos("select")}>Mark all as selects</BulkButton>
             <BulkButton onClick={() => onBulkPhotos("skip")}>Skip all</BulkButton>
@@ -135,14 +150,16 @@ const PICK_STYLE: Record<string, string> = {
 };
 
 function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void }) {
-  const { ref, url } = useInViewUrl(() => thumbnailUrl(handles, file.thumbnailRelativePath));
+  const { ref, url } = useInViewUrl(async () => {
+    const u = await thumbnailUrl(handles, file.thumbnailRelativePath);
+    return u ? { url: u } : null;
+  });
   const set = (p: FilePick) => onPick(file.relativePath, pick === p ? "none" : p);
 
   return (
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", PICK_STYLE[pick])}>
       <div className="relative aspect-video bg-secondary">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {url ? <img src={url} alt={file.name} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
+        {url ? <PreviewImg url={url} orientation={1} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
         {pick === "on-camera" && <Tag className="bg-emerald-600">On-Camera</Tag>}
         {pick === "b-roll" && <Tag className="bg-sky-600">B-Roll</Tag>}
         {pick === "ng" && <Tag className="bg-rose-600">NG</Tag>}
@@ -165,7 +182,7 @@ function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles:
 }
 
 function Tag({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <span className={cn("absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white", className)}>{children}</span>;
+  return <span className={cn("absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white", className)}>{children}</span>;
 }
 
 const TONE: Record<string, string> = {
@@ -195,30 +212,69 @@ function BulkButton({ onClick, children }: { onClick: () => void; children: Reac
   );
 }
 
+// A photo tile or an HDR-stack tile, built from the scan order with bracket sets
+// collapsed into one unit.
+type PhotoUnit = { kind: "single"; file: ScannedFile } | { kind: "stack"; id: string; files: ScannedFile[] };
+
+function buildUnits(photos: ScannedFile[], groups: Map<string, string>): PhotoUnit[] {
+  const byGroup = new Map<string, ScannedFile[]>();
+  for (const p of photos) {
+    const g = groups.get(p.relativePath);
+    if (g) {
+      const list = byGroup.get(g) ?? [];
+      list.push(p);
+      byGroup.set(g, list);
+    }
+  }
+  const emitted = new Set<string>();
+  const units: PhotoUnit[] = [];
+  for (const p of photos) {
+    const g = groups.get(p.relativePath);
+    if (g) {
+      if (!emitted.has(g)) {
+        emitted.add(g);
+        units.push({ kind: "stack", id: g, files: byGroup.get(g) ?? [p] });
+      }
+    } else {
+      units.push({ kind: "single", file: p });
+    }
+  }
+  return units;
+}
+
 // Photos can number in the thousands; keep the default render cheap. The grid
-// mounts only when the creator expands it, renders in pages, and decodes each
-// preview lazily as it scrolls into view.
+// mounts only when expanded, renders in pages, and decodes each preview lazily.
 function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void }) {
   const [open, setOpen] = useState(false);
-  const [limit, setLimit] = useState(300);
+  const [limit, setLimit] = useState(150);
+  const groups = useMemo(() => photoHdrGroups(photos), [photos]);
+  const units = useMemo(() => buildUnits(photos, groups), [photos, groups]);
   const selects = photos.filter((p) => picks[p.relativePath] === "select").length;
   const skips = photos.filter((p) => picks[p.relativePath] === "skip").length;
+  const stacks = units.filter((u) => u.kind === "stack").length;
   return (
     <div className="rounded-lg border border-border bg-panel/50">
       <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between px-4 py-2.5 text-[13px] font-medium text-foreground">
-        <span>{selects} selects, {skips} skipped, {photos.length - selects - skips} unflagged</span>
+        <span>
+          {selects} selects, {skips} skipped, {photos.length - selects - skips} unflagged
+          {stacks > 0 ? ` · ${stacks} HDR ${stacks === 1 ? "stack" : "stacks"}` : ""}
+        </span>
         <span className="text-muted-foreground">{open ? "Hide" : "Pick individually"}</span>
       </button>
       {open && (
         <div className="border-t border-border p-3">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-            {photos.slice(0, limit).map((p) => (
-              <PhotoCard key={p.relativePath} file={p} handles={handles} pick={picks[p.relativePath] ?? "none"} onPick={onPick} />
-            ))}
+            {units.slice(0, limit).map((u) =>
+              u.kind === "stack" ? (
+                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} />
+              ) : (
+                <PhotoCard key={u.file.relativePath} file={u.file} handles={handles} pick={picks[u.file.relativePath] ?? "none"} onPick={onPick} />
+              )
+            )}
           </div>
-          {photos.length > limit && (
+          {units.length > limit && (
             <div className="mt-3 text-center">
-              <BulkButton onClick={() => setLimit((l) => l + 300)}>Show {Math.min(300, photos.length - limit)} more</BulkButton>
+              <BulkButton onClick={() => setLimit((l) => l + 150)}>Show {Math.min(150, units.length - limit)} more</BulkButton>
             </div>
           )}
         </div>
@@ -228,7 +284,7 @@ function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; 
 }
 
 function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void }) {
-  const { ref, url } = useInViewUrl(async () => {
+  const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(file.relativePath);
     if (!h) return null;
     return photoPreviewUrl(await h.getFile());
@@ -236,8 +292,7 @@ function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles
   return (
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", pick === "select" && "ring-2 ring-emerald-500", pick === "skip" && "ring-2 ring-rose-500 opacity-60")}>
       <div className="relative aspect-square bg-secondary">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {url ? <img src={url} alt={file.name} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImageIcon className="h-5 w-5" /></div>}
+        {url ? <PreviewImg url={url} orientation={orientation} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImageIcon className="h-5 w-5" /></div>}
         {pick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
         {pick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
       </div>
@@ -248,6 +303,48 @@ function PhotoCard({ file, handles, pick, onPick }: { file: ScannedFile; handles
             <Check className="mx-auto h-3 w-3" />
           </PickButton>
           <PickButton active={pick === "skip"} tone="rose" onClick={() => onPick(file.relativePath, pick === "skip" ? "none" : "skip")}>
+            <X className="mx-auto h-3 w-3" />
+          </PickButton>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// One tile for an HDR bracket set: a single preview (the middle frame) and a
+// Select/Skip that applies to every frame in the stack at once.
+function StackCard({ files, handles, picks, onPick }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void }) {
+  const rep = files[Math.floor(files.length / 2)] ?? files[0];
+  const { ref, url, orientation } = useInViewUrl(async () => {
+    const h = handles.get(rep.relativePath);
+    if (!h) return null;
+    return photoPreviewUrl(await h.getFile());
+  });
+  const states = files.map((f) => picks[f.relativePath] ?? "none");
+  const groupPick: FilePick = states.every((s) => s === "select") ? "select" : states.every((s) => s === "skip") ? "skip" : "none";
+  const setAll = (p: FilePick) => {
+    const next: FilePick = groupPick === p ? "none" : p;
+    files.forEach((f) => onPick(f.relativePath, next));
+  };
+  return (
+    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", groupPick === "select" && "ring-2 ring-emerald-500", groupPick === "skip" && "ring-2 ring-rose-500 opacity-60")}>
+      <div className="relative aspect-square bg-secondary">
+        {url ? <PreviewImg url={url} orientation={orientation} alt={rep.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Layers className="h-5 w-5" /></div>}
+        <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+          <Layers className="h-2.5 w-2.5" /> HDR x{files.length}
+        </span>
+        {groupPick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
+        {groupPick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
+      </div>
+      <div className="p-1.5">
+        <div className="truncate text-[10px] text-muted-foreground" title={files.map((f) => f.name).join(", ")}>
+          {rep.name} +{files.length - 1}
+        </div>
+        <div className="mt-1 flex gap-1">
+          <PickButton active={groupPick === "select"} tone="emerald" onClick={() => setAll("select")}>
+            <Check className="mx-auto h-3 w-3" />
+          </PickButton>
+          <PickButton active={groupPick === "skip"} tone="rose" onClick={() => setAll("skip")}>
             <X className="mx-auto h-3 w-3" />
           </PickButton>
         </div>

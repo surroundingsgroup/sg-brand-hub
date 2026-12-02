@@ -4,8 +4,12 @@
 // larger preview). We parse the TIFF IFD chain to find the offsets, then slice
 // just those bytes out of the file. We never read or decode the whole raw.
 //
-// JPEG/PNG/WebP are returned as-is (the browser renders them). HEIC and unknown
-// types return null and the grid falls back to a filename tile.
+// We also read the EXIF orientation (IFD0 tag 0x0112) so the grid can rotate
+// portrait shots upright (the embedded preview is stored in sensor/landscape
+// orientation and carries no rotation of its own).
+//
+// JPEG/PNG/WebP are returned as-is (the browser applies their own orientation).
+// HEIC and unknown types return null and the grid falls back to a filename tile.
 
 const RAW_EXT = new Set(["arw", "dng", "nef", "cr2", "cr3", "tif", "tiff", "raf", "rw2", "orf", "sr2"]);
 const DIRECT_EXT = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
@@ -15,12 +19,11 @@ function ext(name: string): string {
   return i < 0 ? "" : name.slice(i + 1).toLowerCase();
 }
 
-// Walk the TIFF IFD chain in the file header and collect every embedded JPEG
-// (offset,length) pointed to by JPEGInterchangeFormat (0x0201) /
-// JPEGInterchangeFormatLength (0x0202). Returns the largest, which is the best
-// preview. The IFD structures live near the start; the JPEG bytes they point to
-// are sliced straight from the file, wherever they are.
-async function extractEmbeddedJpeg(file: File): Promise<Blob | null> {
+// Walk the TIFF IFD chain in the file header, collect every embedded JPEG
+// (0x0201 offset / 0x0202 length) and read IFD0 orientation (0x0112). Returns
+// the largest JPEG (best preview). IFD structures live near the start; the JPEG
+// bytes they point to are sliced straight from the file, wherever they are.
+async function extractEmbeddedJpeg(file: File): Promise<{ blob: Blob; orientation: number } | null> {
   const headSize = Math.min(file.size, 1024 * 1024);
   const head = new DataView(await file.slice(0, headSize).arrayBuffer());
   if (headSize < 8) return null;
@@ -39,6 +42,7 @@ async function extractEmbeddedJpeg(file: File): Promise<Blob | null> {
   const typeSize: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
   const candidates: { offset: number; length: number }[] = [];
   const visited = new Set<number>();
+  let orientation = 1; // EXIF orientation from IFD0 (0x0112): 1 normal, 6/8 rotated 90
 
   const walk = (ifdOff: number, depth: number) => {
     if (depth > 5 || ifdOff <= 0 || visited.has(ifdOff) || ifdOff + 2 > headSize) return;
@@ -66,6 +70,8 @@ async function extractEmbeddedJpeg(file: File): Promise<Blob | null> {
         for (let k = 0; k < num; k++) subIfds.push(u32(ptr + k * 4));
       } else if (tag === 0x8769) {
         exifIfd = u32(valOff);
+      } else if (tag === 0x0112 && depth === 0) {
+        orientation = asLong() || 1;
       }
     }
     if (jpegOff > 0 && jpegLen > 0) candidates.push({ offset: jpegOff, length: jpegLen });
@@ -84,28 +90,54 @@ async function extractEmbeddedJpeg(file: File): Promise<Blob | null> {
     if (c.length < 1000 || c.offset + c.length > file.size) continue;
     const blob = file.slice(c.offset, c.offset + c.length);
     const sig = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-    if (sig[0] === 0xff && sig[1] === 0xd8) return new Blob([blob], { type: "image/jpeg" });
+    if (sig[0] === 0xff && sig[1] === 0xd8) return { blob: new Blob([blob], { type: "image/jpeg" }), orientation };
   }
   return null;
 }
 
+export type PhotoPreview = { url: string; orientation: number };
+
 /**
- * An object URL for a photo preview, or null if we cannot make one. The caller
- * revokes it. For raws we extract the embedded JPEG; for JPEG/PNG we use the
- * file directly.
+ * An object URL for a photo preview plus its EXIF orientation (1 normal, 3/6/8
+ * rotated), or null if we cannot make one. The caller revokes the url. For raws
+ * we extract the embedded JPEG and read orientation from the raw; for JPEG/PNG
+ * we use the file directly (orientation 1; the browser applies its own).
  */
-export async function photoPreviewUrl(file: File): Promise<string | null> {
+export async function photoPreviewUrl(file: File): Promise<PhotoPreview | null> {
   const e = ext(file.name);
   try {
-    if (DIRECT_EXT.has(e)) return URL.createObjectURL(file);
-    if (RAW_EXT.has(e)) {
-      const jpeg = await extractEmbeddedJpeg(file);
-      return jpeg ? URL.createObjectURL(jpeg) : null;
-    }
-    // Unknown (e.g. HEIC): try the embedded-JPEG path in case it is TIFF-based.
-    const jpeg = await extractEmbeddedJpeg(file);
-    return jpeg ? URL.createObjectURL(jpeg) : null;
+    if (DIRECT_EXT.has(e)) return { url: URL.createObjectURL(file), orientation: 1 };
+    // RAW and unknown (e.g. HEIC) both go through the embedded-JPEG path.
+    const res = await extractEmbeddedJpeg(file);
+    return res ? { url: URL.createObjectURL(res.blob), orientation: res.orientation } : null;
   } catch {
     return null;
   }
+}
+
+/** CSS transform to display an image upright for an EXIF orientation value. */
+export function orientationTransform(orientation: number): string {
+  switch (orientation) {
+    case 2:
+      return "scaleX(-1)";
+    case 3:
+      return "rotate(180deg)";
+    case 4:
+      return "scaleX(-1) rotate(180deg)";
+    case 5:
+      return "scaleX(-1) rotate(90deg)";
+    case 6:
+      return "rotate(90deg)";
+    case 7:
+      return "scaleX(-1) rotate(270deg)";
+    case 8:
+      return "rotate(270deg)";
+    default:
+      return "";
+  }
+}
+
+/** Portrait when the orientation rotates the sensor's landscape frame 90 degrees. */
+export function isPortrait(orientation: number): boolean {
+  return orientation >= 5 && orientation <= 8;
 }
