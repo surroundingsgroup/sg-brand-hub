@@ -53,6 +53,21 @@ export function initialsFromName(name: string | null | undefined): string {
 }
 
 // ----------------------------------------------------------------------------
+// Capture dates (for the "which shoot" filter)
+// ----------------------------------------------------------------------------
+
+/** Local calendar-day key (YYYY-MM-DD) for a capture timestamp in ms. */
+export function captureDateKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Short human label (e.g. "Tue, Dec 2") for a capture timestamp in ms. */
+export function captureDateLabel(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+// ----------------------------------------------------------------------------
 // Types
 // ----------------------------------------------------------------------------
 
@@ -81,7 +96,8 @@ export type ScannedFile = {
   // For a video: its camera thumbnail (M4ROOT/THMBNL), used only to preview the
   // clip in the selection grid. Ignored by the planner.
   thumbnailRelativePath?: string | null;
-  // For a photo: capture time (ms) used only to group HDR bracket bursts.
+  // Capture time (ms), from the DJI filename stamp when present, else the file's
+  // modified time. Used to group HDR bracket bursts and to filter by shoot date.
   capturedAtMs?: number | null;
   pick?: FilePick | null;
 };
