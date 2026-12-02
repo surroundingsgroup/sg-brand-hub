@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { KanbanSquare, Contact, UserSearch } from "lucide-react";
+import { KanbanSquare, Contact, UserSearch, FileText } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { PageContainer } from "@/components/shell/page-container";
 import { SalesDashboard } from "@/components/my/sales-dashboard";
@@ -51,6 +51,12 @@ export default async function SalesDashboardPage() {
           className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
         >
           <KanbanSquare className="h-3.5 w-3.5" /> Board
+        </Link>
+        <Link
+          href="/my/proposals"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
+        >
+          <FileText className="h-3.5 w-3.5" /> Proposals
         </Link>
         <Link
           href="/my/contacts"

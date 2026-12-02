@@ -1,0 +1,120 @@
+"use client";
+
+// Client-facing accept / decline for a proposal, plus the open-tracking ping.
+// Rendered only while the proposal is live (sent or viewed).
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { recordViewAction, acceptProposalAction, declineProposalAction } from "./actions";
+
+export function ViewPing({ token }: { token: string }) {
+  useEffect(() => {
+    recordViewAction(token, {
+      userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
+      referrer: typeof document !== "undefined" ? document.referrer || null : null,
+    });
+  }, [token]);
+  return null;
+}
+
+export function AcceptPanel({
+  token,
+  accent,
+  fg,
+  contactName,
+  contactEmail,
+}: {
+  token: string;
+  accent: string;
+  fg: string;
+  contactName: string | null;
+  contactEmail: string | null;
+}) {
+  const router = useRouter();
+  const [name, setName] = useState(contactName ?? "");
+  const [email, setEmail] = useState(contactEmail ?? "");
+  const [signature, setSignature] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState("");
+
+  async function accept() {
+    setError(null);
+    if (!name.trim()) return setError("Please enter your name.");
+    if (!signature.trim()) return setError("Type your name below to sign and accept.");
+    setBusy(true);
+    const r = await acceptProposalAction(token, { name: name.trim(), email: email.trim() || null, signature: signature.trim() });
+    setBusy(false);
+    if (!r.ok) return setError(r.error);
+    router.refresh();
+  }
+
+  async function decline() {
+    setBusy(true);
+    const r = await declineProposalAction(token, reason.trim() || null);
+    setBusy(false);
+    if (!r.ok) return setError(r.error);
+    router.refresh();
+  }
+
+  const inputStyle = "w-full rounded-lg border border-black/15 bg-white px-3 py-2.5 text-[15px] text-neutral-900 outline-none focus:border-black/40";
+
+  return (
+    <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm md:p-7">
+      <h3 className="text-xl font-semibold text-neutral-900">Approve this proposal</h3>
+      <p className="mt-1 text-[14px] text-neutral-500">Sign below to accept. Your acceptance and the date are recorded and sent to our team.</p>
+
+      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 block text-[12px] font-medium text-neutral-500">Full name</span>
+          <input className={inputStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[12px] font-medium text-neutral-500">Email (optional)</span>
+          <input className={inputStyle} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
+        </label>
+      </div>
+      <label className="mt-3 block">
+        <span className="mb-1 block text-[12px] font-medium text-neutral-500">Signature (type your full name)</span>
+        <input className={`${inputStyle} font-signature text-[20px]`} style={{ fontFamily: "Georgia, serif", fontStyle: "italic" }} value={signature} onChange={(e) => setSignature(e.target.value)} placeholder="Type your name to sign" />
+      </label>
+
+      {error ? <p className="mt-3 text-[13px] font-medium text-rose-600">{error}</p> : null}
+
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={accept}
+          disabled={busy}
+          className="inline-flex items-center justify-center rounded-full px-6 py-3 text-[15px] font-semibold disabled:opacity-50"
+          style={{ backgroundColor: accent, color: fg }}
+        >
+          {busy ? "Submitting..." : "Accept and sign"}
+        </button>
+        {!declining ? (
+          <button type="button" onClick={() => setDeclining(true)} className="text-[14px] text-neutral-500 underline-offset-4 hover:underline">
+            Not ready?
+          </button>
+        ) : null}
+      </div>
+
+      {declining ? (
+        <div className="mt-4 rounded-xl border border-black/10 bg-neutral-50 p-4">
+          <label className="block">
+            <span className="mb-1 block text-[12px] font-medium text-neutral-500">Let us know what to adjust (optional)</span>
+            <textarea rows={2} className={inputStyle} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Timing, budget, scope..." />
+          </label>
+          <div className="mt-3 flex items-center gap-3">
+            <button type="button" onClick={decline} disabled={busy} className="rounded-full border border-black/15 bg-white px-4 py-2 text-[14px] font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50">
+              Send and decline
+            </button>
+            <button type="button" onClick={() => setDeclining(false)} className="text-[14px] text-neutral-500 hover:underline">
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

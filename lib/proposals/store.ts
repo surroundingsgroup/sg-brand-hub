@@ -1,0 +1,380 @@
+// Data access for the proposal tool. Internal reads/writes use the caller's
+// (RLS-authenticated) server client; the public share / tracking / accept paths
+// use the service-role admin client, since the share token is the auth there.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { fetchDealDetail } from "@/lib/monday/pipeline-board";
+import { brandTheme } from "./branding";
+import { computeTotals } from "./totals";
+import {
+  normalizeContent,
+  type Proposal,
+  type ProposalContent,
+  type ProposalListItem,
+  type ProposalStatus,
+  type ProposalTemplate,
+} from "./types";
+
+type Db = SupabaseClient;
+
+const PROPOSAL_COLS =
+  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, created_by, created_at, updated_at";
+
+const LIST_COLS =
+  "id, deal_id, title, brand, client_name, status, total, recurring_total, currency, view_count, sent_at, last_viewed_at, accepted_at, updated_at";
+
+function rowToProposal(r: any): Proposal {
+  return {
+    id: r.id,
+    deal_id: r.deal_id,
+    template_id: r.template_id ?? null,
+    client_brand_id: r.client_brand_id ?? null,
+    title: r.title,
+    brand: r.brand ?? null,
+    accent_color: r.accent_color ?? null,
+    client_name: r.client_name ?? null,
+    client_contact_name: r.client_contact_name ?? null,
+    client_contact_email: r.client_contact_email ?? null,
+    status: r.status as ProposalStatus,
+    content: normalizeContent(r.content),
+    currency: r.currency ?? "USD",
+    subtotal: Number(r.subtotal) || 0,
+    discount: Number(r.discount) || 0,
+    total: Number(r.total) || 0,
+    recurring_total: Number(r.recurring_total) || 0,
+    share_token: r.share_token,
+    sent_at: r.sent_at ?? null,
+    first_viewed_at: r.first_viewed_at ?? null,
+    last_viewed_at: r.last_viewed_at ?? null,
+    view_count: Number(r.view_count) || 0,
+    accepted_at: r.accepted_at ?? null,
+    accepted_by_name: r.accepted_by_name ?? null,
+    accepted_by_email: r.accepted_by_email ?? null,
+    signature_name: r.signature_name ?? null,
+    declined_at: r.declined_at ?? null,
+    decline_reason: r.decline_reason ?? null,
+    created_by: r.created_by ?? null,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+function rowToListItem(r: any): ProposalListItem {
+  return {
+    id: r.id,
+    deal_id: r.deal_id,
+    title: r.title,
+    brand: r.brand ?? null,
+    client_name: r.client_name ?? null,
+    status: r.status as ProposalStatus,
+    total: Number(r.total) || 0,
+    recurring_total: Number(r.recurring_total) || 0,
+    currency: r.currency ?? "USD",
+    view_count: Number(r.view_count) || 0,
+    sent_at: r.sent_at ?? null,
+    last_viewed_at: r.last_viewed_at ?? null,
+    accepted_at: r.accepted_at ?? null,
+    updated_at: r.updated_at,
+  };
+}
+
+function rowToTemplate(r: any): ProposalTemplate {
+  return {
+    id: r.id,
+    name: r.name,
+    deal_type: r.deal_type ?? null,
+    brand: r.brand ?? null,
+    description: r.description ?? null,
+    content: normalizeContent(r.content),
+    is_active: !!r.is_active,
+    sort: Number(r.sort) || 0,
+  };
+}
+
+// ── Templates ─────────────────────────────────────────────────────────────────
+
+export async function listTemplates(opts: { activeOnly?: boolean } = {}): Promise<ProposalTemplate[]> {
+  const db = createSupabaseServerClient();
+  let q = db.from("proposal_templates").select("*").order("sort", { ascending: true });
+  if (opts.activeOnly) q = q.eq("is_active", true);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(rowToTemplate);
+}
+
+export async function getTemplate(id: string, db: Db = createSupabaseServerClient()): Promise<ProposalTemplate | null> {
+  const { data, error } = await db.from("proposal_templates").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? rowToTemplate(data) : null;
+}
+
+export async function saveTemplate(
+  input: { id?: string; name: string; deal_type?: string | null; brand?: string | null; description?: string | null; content: ProposalContent; is_active?: boolean; sort?: number },
+  createdBy: string | null
+): Promise<ProposalTemplate> {
+  const db = createSupabaseServerClient();
+  const row = {
+    name: input.name,
+    deal_type: input.deal_type ?? null,
+    brand: input.brand ?? null,
+    description: input.description ?? null,
+    content: input.content,
+    is_active: input.is_active ?? true,
+    sort: input.sort ?? 0,
+  };
+  if (input.id) {
+    const { data, error } = await db.from("proposal_templates").update(row).eq("id", input.id).select("*").single();
+    if (error) throw new Error(error.message);
+    return rowToTemplate(data);
+  }
+  const { data, error } = await db
+    .from("proposal_templates")
+    .insert({ ...row, created_by: createdBy })
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return rowToTemplate(data);
+}
+
+// Pick a sensible default template for a deal type (falls back to the first active one).
+async function defaultTemplateForDealType(dealType: string, db: Db): Promise<ProposalTemplate | null> {
+  const { data } = await db.from("proposal_templates").select("*").eq("is_active", true).order("sort", { ascending: true });
+  const all = (data ?? []).map(rowToTemplate);
+  if (all.length === 0) return null;
+  const match = all.find((t) => (t.deal_type ?? "").toLowerCase() === dealType.toLowerCase());
+  return match ?? all[0];
+}
+
+// ── Proposals (internal) ──────────────────────────────────────────────────────
+
+export async function listProposals(): Promise<ProposalListItem[]> {
+  const db = createSupabaseServerClient();
+  const { data, error } = await db.from("proposals").select(LIST_COLS).order("updated_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(rowToListItem);
+}
+
+export async function listProposalsForDeal(dealId: string): Promise<ProposalListItem[]> {
+  const db = createSupabaseServerClient();
+  const { data, error } = await db
+    .from("proposals")
+    .select(LIST_COLS)
+    .eq("deal_id", dealId)
+    .order("updated_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(rowToListItem);
+}
+
+export async function getProposal(id: string): Promise<Proposal | null> {
+  const db = createSupabaseServerClient();
+  const { data, error } = await db.from("proposals").select(PROPOSAL_COLS).eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? rowToProposal(data) : null;
+}
+
+/** Build a new proposal from a Monday deal. Pulls client / services / value off
+ *  the deal and seeds content from a template. */
+export async function createProposalFromDeal(
+  dealId: string,
+  opts: { templateId?: string | null; createdBy: string | null }
+): Promise<Proposal> {
+  const db = createSupabaseServerClient();
+  const deal = await fetchDealDetail(dealId);
+  if (!deal) throw new Error("Deal not found on the Deals board.");
+
+  const template = opts.templateId
+    ? await getTemplate(opts.templateId, db)
+    : await defaultTemplateForDealType(deal.dealType || "", db);
+
+  const clientName = deal.property || deal.company || deal.name;
+  const theme = brandTheme(deal.brand);
+  const isRetainer = /retainer|recurring|mix/i.test(deal.dealType || "");
+
+  const content: ProposalContent = template
+    ? JSON.parse(JSON.stringify(template.content))
+    : { intro: "", sections: [], lineItems: [], terms: "" };
+
+  // Seed a single line item from the deal's value + services so totals are live
+  // immediately. The rep (or the AI draft) refines this.
+  if (!content.lineItems || content.lineItems.length === 0) {
+    const label = deal.service.length ? deal.service.join(", ") : isRetainer ? "Monthly retainer" : "Project";
+    content.lineItems = [
+      {
+        id: "li0",
+        label,
+        description: "",
+        qty: 1,
+        unitPrice: deal.value || 0,
+        recurring: isRetainer,
+        cadence: isRetainer ? "per month" : undefined,
+      },
+    ];
+  }
+
+  const totals = computeTotals(content, 0);
+
+  const insertRow = {
+    deal_id: dealId,
+    template_id: template?.id ?? null,
+    title: `${clientName} — ${template?.name ?? "Proposal"}`,
+    brand: deal.brand || theme.legalName,
+    accent_color: theme.accent,
+    client_name: clientName,
+    status: "draft" as ProposalStatus,
+    content,
+    currency: "USD",
+    subtotal: totals.subtotal,
+    discount: 0,
+    total: totals.total,
+    recurring_total: totals.recurring,
+    created_by: opts.createdBy,
+  };
+
+  const { data, error } = await db.from("proposals").insert(insertRow).select(PROPOSAL_COLS).single();
+  if (error) throw new Error(error.message);
+  return rowToProposal(data);
+}
+
+export type ProposalPatch = Partial<{
+  title: string;
+  brand: string | null;
+  accent_color: string | null;
+  client_name: string | null;
+  client_contact_name: string | null;
+  client_contact_email: string | null;
+  content: ProposalContent;
+  discount: number;
+  status: ProposalStatus;
+  template_id: string | null;
+}>;
+
+/** Update a proposal. When content or discount changes, totals are recomputed
+ *  server-side so the stored subtotal/total can be trusted by list + reporting. */
+export async function updateProposal(id: string, patch: ProposalPatch): Promise<Proposal> {
+  const db = createSupabaseServerClient();
+
+  const row: Record<string, any> = {};
+  for (const k of ["title", "brand", "accent_color", "client_name", "client_contact_name", "client_contact_email", "status", "template_id"] as const) {
+    if (patch[k] !== undefined) row[k] = patch[k];
+  }
+
+  if (patch.content !== undefined || patch.discount !== undefined) {
+    const current = patch.content === undefined ? await getProposal(id) : null;
+    const content = patch.content ?? current?.content ?? { sections: [], lineItems: [] };
+    const discount = patch.discount ?? current?.discount ?? 0;
+    const totals = computeTotals(content, discount);
+    row.content = content;
+    row.discount = totals.discount;
+    row.subtotal = totals.subtotal;
+    row.total = totals.total;
+    row.recurring_total = totals.recurring;
+  }
+
+  const { data, error } = await db.from("proposals").update(row).eq("id", id).select(PROPOSAL_COLS).single();
+  if (error) throw new Error(error.message);
+  return rowToProposal(data);
+}
+
+/** Mark a proposal as sent (first time it leaves draft). */
+export async function markProposalSent(id: string): Promise<Proposal> {
+  const db = createSupabaseServerClient();
+  const current = await getProposal(id);
+  if (!current) throw new Error("Proposal not found.");
+  const row: Record<string, unknown> = { status: "sent" };
+  if (!current.sent_at) row.sent_at = new Date().toISOString();
+  const { data, error } = await db.from("proposals").update(row).eq("id", id).select(PROPOSAL_COLS).single();
+  if (error) throw new Error(error.message);
+  return rowToProposal(data);
+}
+
+export async function deleteProposal(id: string): Promise<void> {
+  const db = createSupabaseServerClient();
+  const { error } = await db.from("proposals").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+// ── Public (admin client — token is the auth) ─────────────────────────────────
+
+export async function getProposalByToken(token: string): Promise<Proposal | null> {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin.from("proposals").select(PROPOSAL_COLS).eq("share_token", token).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? rowToProposal(data) : null;
+}
+
+/** Record a client open. Increments view_count, stamps first/last view, and on
+ *  the first view bumps status sent -> viewed. Best-effort: never throws. */
+export async function recordProposalView(token: string, meta: { userAgent?: string | null; referrer?: string | null }): Promise<void> {
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin
+    .from("proposals")
+    .select("id, status, view_count, first_viewed_at")
+    .eq("share_token", token)
+    .maybeSingle();
+  if (!data) return;
+  const now = new Date().toISOString();
+  const update: Record<string, unknown> = {
+    view_count: (Number(data.view_count) || 0) + 1,
+    last_viewed_at: now,
+  };
+  if (!data.first_viewed_at) update.first_viewed_at = now;
+  if (data.status === "sent") update.status = "viewed";
+  await admin.from("proposals").update(update).eq("id", data.id);
+  await admin.from("proposal_views").insert({
+    proposal_id: data.id,
+    user_agent: meta.userAgent ?? null,
+    referrer: meta.referrer ?? null,
+  });
+}
+
+/** Client accepts the proposal (typed e-signature). Only valid from sent/viewed. */
+export async function acceptProposal(
+  token: string,
+  input: { name: string; email?: string | null; signature: string; ip?: string | null }
+): Promise<{ ok: true; proposal: Proposal } | { ok: false; error: string }> {
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin.from("proposals").select("id, status").eq("share_token", token).maybeSingle();
+  if (!data) return { ok: false, error: "Proposal not found." };
+  if (data.status === "accepted") return { ok: false, error: "This proposal was already accepted." };
+  if (data.status === "declined") return { ok: false, error: "This proposal was declined." };
+  if (data.status === "draft") return { ok: false, error: "This proposal has not been sent yet." };
+
+  const now = new Date().toISOString();
+  const { data: updated, error } = await admin
+    .from("proposals")
+    .update({
+      status: "accepted",
+      accepted_at: now,
+      accepted_by_name: input.name,
+      accepted_by_email: input.email ?? null,
+      signature_name: input.signature,
+      signature_ip: input.ip ?? null,
+    })
+    .eq("id", data.id)
+    .select(PROPOSAL_COLS)
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, proposal: rowToProposal(updated) };
+}
+
+/** Client declines the proposal. */
+export async function declineProposal(
+  token: string,
+  reason?: string | null
+): Promise<{ ok: true; proposal: Proposal } | { ok: false; error: string }> {
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin.from("proposals").select("id, status").eq("share_token", token).maybeSingle();
+  if (!data) return { ok: false, error: "Proposal not found." };
+  if (data.status === "accepted") return { ok: false, error: "This proposal was already accepted." };
+  const now = new Date().toISOString();
+  const { data: updated, error } = await admin
+    .from("proposals")
+    .update({ status: "declined", declined_at: now, decline_reason: reason ?? null })
+    .eq("id", data.id)
+    .select(PROPOSAL_COLS)
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, proposal: rowToProposal(updated) };
+}

@@ -1,0 +1,168 @@
+-- Native proposal tool — replaces Proposify. A proposal is built FROM a deal on
+-- the Monday Deals board (9889817939). Monday stays the source of truth: the deal
+-- id links every proposal back to its deal; the proposal pulls client / services /
+-- value from the deal and never owns that data.
+--
+-- Three tables:
+--   proposal_templates  reusable starting points (One Time, Retainer, ...)
+--   proposals           a client-facing proposal tied to one deal
+--   proposal_views      individual open events for the client-link tracking
+--
+-- Internal reads/writes are gated to the sales team in the server actions /
+-- API routes (same pattern as the pipeline). The client-facing share page,
+-- open tracking, and the accept/sign flow all run through the service-role
+-- admin client (the share token is the auth), so no anon policies are needed.
+
+-- ── Templates ─────────────────────────────────────────────────────────────────
+create table if not exists public.proposal_templates (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  deal_type text,                         -- maps to the deal's Deal type (nullable = any)
+  brand text,                             -- Surroundings / Nautical / Hive (nullable = any)
+  description text,
+  content jsonb not null default '{}'::jsonb,  -- { intro, sections[], lineItems[], terms }
+  is_active boolean not null default true,
+  sort int not null default 0,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists proposal_templates_active_idx on public.proposal_templates(is_active, sort);
+
+drop trigger if exists proposal_templates_set_updated_at on public.proposal_templates;
+create trigger proposal_templates_set_updated_at
+  before update on public.proposal_templates
+  for each row execute function public.set_updated_at();
+
+-- ── Proposals ─────────────────────────────────────────────────────────────────
+create table if not exists public.proposals (
+  id uuid primary key default gen_random_uuid(),
+  deal_id text not null,                  -- Monday Deals item id (source of truth link)
+  template_id uuid references public.proposal_templates(id) on delete set null,
+  client_brand_id uuid references public.brands(id) on delete set null,  -- optional client-brand link
+
+  title text not null,
+  brand text,                             -- SG sub-brand doing the work (for theming)
+  accent_color text,                      -- per-brand accent override (hex)
+
+  client_name text,                       -- pulled from the deal (company / property)
+  client_contact_name text,
+  client_contact_email text,
+
+  status text not null default 'draft',   -- draft | sent | viewed | accepted | declined
+  content jsonb not null default '{}'::jsonb,  -- { intro, sections[], lineItems[], terms, notes }
+
+  currency text not null default 'USD',
+  subtotal numeric not null default 0,
+  discount numeric not null default 0,
+  total numeric not null default 0,
+  recurring_total numeric not null default 0,  -- sum of recurring (retainer) line items
+
+  share_token text not null unique default replace(gen_random_uuid()::text, '-', ''),
+
+  sent_at timestamptz,
+  first_viewed_at timestamptz,
+  last_viewed_at timestamptz,
+  view_count int not null default 0,
+
+  accepted_at timestamptz,
+  accepted_by_name text,
+  accepted_by_email text,
+  signature_name text,                    -- typed e-signature
+  signature_ip text,
+  declined_at timestamptz,
+  decline_reason text,
+
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  constraint proposals_status_chk
+    check (status in ('draft', 'sent', 'viewed', 'accepted', 'declined'))
+);
+
+create index if not exists proposals_deal_idx on public.proposals(deal_id);
+create index if not exists proposals_status_idx on public.proposals(status);
+create index if not exists proposals_updated_idx on public.proposals(updated_at desc);
+create unique index if not exists proposals_share_token_idx on public.proposals(share_token);
+
+drop trigger if exists proposals_set_updated_at on public.proposals;
+create trigger proposals_set_updated_at
+  before update on public.proposals
+  for each row execute function public.set_updated_at();
+
+-- ── Open tracking ─────────────────────────────────────────────────────────────
+create table if not exists public.proposal_views (
+  id uuid primary key default gen_random_uuid(),
+  proposal_id uuid not null references public.proposals(id) on delete cascade,
+  viewed_at timestamptz not null default now(),
+  user_agent text,
+  referrer text
+);
+
+create index if not exists proposal_views_proposal_idx on public.proposal_views(proposal_id, viewed_at desc);
+
+-- ── RLS ───────────────────────────────────────────────────────────────────────
+-- Internal tool: any signed-in SG user (sales gate enforced in the app layer).
+-- Public share / tracking / accept run through the admin client, which bypasses RLS.
+alter table public.proposal_templates enable row level security;
+alter table public.proposals enable row level security;
+alter table public.proposal_views enable row level security;
+
+drop policy if exists "proposal_templates_rw" on public.proposal_templates;
+create policy "proposal_templates_rw"
+  on public.proposal_templates for all
+  to authenticated using (true) with check (true);
+
+drop policy if exists "proposals_rw" on public.proposals;
+create policy "proposals_rw"
+  on public.proposals for all
+  to authenticated using (true) with check (true);
+
+drop policy if exists "proposal_views_ro" on public.proposal_views;
+create policy "proposal_views_ro"
+  on public.proposal_views for select
+  to authenticated using (true);
+
+-- ── Seed templates ────────────────────────────────────────────────────────────
+-- Two starting points so the tool works out of the box. The section bodies are
+-- scaffolding; the AI draft step rewrites them against the deal's services.
+insert into public.proposal_templates (name, deal_type, description, sort, content)
+select * from (values
+  (
+    'One Time Project',
+    'One Time',
+    'Fixed-scope project with a single investment total.',
+    1,
+    jsonb_build_object(
+      'intro', 'Thank you for the opportunity to partner with you. The following outlines our recommended approach, scope, and investment for this project.',
+      'sections', jsonb_build_array(
+        jsonb_build_object('id', 'overview',   'title', 'Overview',             'body', 'A short summary of your goals and how we will help you reach them.'),
+        jsonb_build_object('id', 'scope',      'title', 'Scope of Work',        'body', 'The specific deliverables included in this engagement.'),
+        jsonb_build_object('id', 'timeline',   'title', 'Timeline',             'body', 'Key milestones and the expected delivery schedule.'),
+        jsonb_build_object('id', 'investment', 'title', 'Investment',           'body', 'A breakdown of the investment for the work outlined above.')
+      ),
+      'lineItems', jsonb_build_array(),
+      'terms', 'This proposal is valid for 30 days. A 50% deposit is due on acceptance, with the balance due on delivery. Signed acceptance below authorizes Surroundings Group to begin work.'
+    )::jsonb
+  ),
+  (
+    'Monthly Retainer',
+    'Retainer',
+    'Ongoing monthly engagement billed as a recurring retainer.',
+    2,
+    jsonb_build_object(
+      'intro', 'Thank you for the opportunity to partner with you. The following outlines our recommended ongoing engagement, scope, and monthly investment.',
+      'sections', jsonb_build_array(
+        jsonb_build_object('id', 'overview',   'title', 'Overview',             'body', 'A short summary of your goals and how our ongoing partnership supports them.'),
+        jsonb_build_object('id', 'scope',      'title', 'What is Included',     'body', 'The services and deliverables included each month.'),
+        jsonb_build_object('id', 'cadence',    'title', 'Cadence & Reporting',  'body', 'How we work together month to month and how we report on results.'),
+        jsonb_build_object('id', 'investment', 'title', 'Monthly Investment',   'body', 'The recurring monthly investment for the retainer.')
+      ),
+      'lineItems', jsonb_build_array(),
+      'terms', 'This retainer runs month to month with a 30-day notice to cancel. The first month is due on acceptance. Signed acceptance below authorizes Surroundings Group to begin work.'
+    )::jsonb
+  )
+) as v(name, deal_type, description, sort, content)
+where not exists (select 1 from public.proposal_templates);

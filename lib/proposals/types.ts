@@ -1,0 +1,133 @@
+// Shared types for the native proposal tool. A proposal is a client-facing
+// document built FROM a deal on the Monday Deals board; the deal id is the tie
+// back and Monday stays the source of truth for client / services / value.
+
+export type ProposalStatus = "draft" | "sent" | "viewed" | "accepted" | "declined";
+
+export const PROPOSAL_STATUSES: ProposalStatus[] = ["draft", "sent", "viewed", "accepted", "declined"];
+
+// A single priced line item. `recurring` marks retainer / monthly items so the
+// client page can split one-time from recurring investment.
+export type ProposalLineItem = {
+  id: string;
+  label: string;
+  description?: string;
+  qty: number;
+  unitPrice: number;
+  recurring: boolean;
+  cadence?: string; // e.g. "per month" when recurring
+};
+
+// A narrative block on the proposal (Overview, Scope of Work, ...).
+export type ProposalSection = {
+  id: string;
+  title: string;
+  body: string;
+};
+
+export type ProposalContent = {
+  intro?: string;
+  sections: ProposalSection[];
+  lineItems: ProposalLineItem[];
+  terms?: string;
+  notes?: string;
+};
+
+export type ProposalTemplate = {
+  id: string;
+  name: string;
+  deal_type: string | null;
+  brand: string | null;
+  description: string | null;
+  content: ProposalContent;
+  is_active: boolean;
+  sort: number;
+};
+
+export type Proposal = {
+  id: string;
+  deal_id: string;
+  template_id: string | null;
+  client_brand_id: string | null;
+
+  title: string;
+  brand: string | null;
+  accent_color: string | null;
+
+  client_name: string | null;
+  client_contact_name: string | null;
+  client_contact_email: string | null;
+
+  status: ProposalStatus;
+  content: ProposalContent;
+
+  currency: string;
+  subtotal: number;
+  discount: number;
+  total: number;
+  recurring_total: number;
+
+  share_token: string;
+
+  sent_at: string | null;
+  first_viewed_at: string | null;
+  last_viewed_at: string | null;
+  view_count: number;
+
+  accepted_at: string | null;
+  accepted_by_name: string | null;
+  accepted_by_email: string | null;
+  signature_name: string | null;
+  declined_at: string | null;
+  decline_reason: string | null;
+
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+// Lean shape for list views.
+export type ProposalListItem = {
+  id: string;
+  deal_id: string;
+  title: string;
+  brand: string | null;
+  client_name: string | null;
+  status: ProposalStatus;
+  total: number;
+  recurring_total: number;
+  currency: string;
+  view_count: number;
+  sent_at: string | null;
+  last_viewed_at: string | null;
+  accepted_at: string | null;
+  updated_at: string;
+};
+
+// Normalize whatever JSON is stored in `content` into a safe ProposalContent.
+export function normalizeContent(raw: unknown): ProposalContent {
+  const c = (raw ?? {}) as Partial<ProposalContent>;
+  return {
+    intro: typeof c.intro === "string" ? c.intro : "",
+    sections: Array.isArray(c.sections)
+      ? c.sections.map((s, i) => ({
+          id: (s && typeof s.id === "string" && s.id) || `s${i}`,
+          title: (s && typeof s.title === "string" && s.title) || "Section",
+          body: (s && typeof s.body === "string" && s.body) || "",
+        }))
+      : [],
+    lineItems: Array.isArray(c.lineItems)
+      ? c.lineItems.map((li, i) => ({
+          id: (li && typeof li.id === "string" && li.id) || `li${i}`,
+          label: (li && typeof li.label === "string" && li.label) || "",
+          description: li && typeof li.description === "string" ? li.description : "",
+          qty: li && Number.isFinite(Number(li.qty)) ? Number(li.qty) : 1,
+          unitPrice: li && Number.isFinite(Number(li.unitPrice)) ? Number(li.unitPrice) : 0,
+          recurring: !!(li && li.recurring),
+          cadence: li && typeof li.cadence === "string" ? li.cadence : undefined,
+        }))
+      : [],
+    terms: typeof c.terms === "string" ? c.terms : "",
+    notes: typeof c.notes === "string" ? c.notes : "",
+  };
+}

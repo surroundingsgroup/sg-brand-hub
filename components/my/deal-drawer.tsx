@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock } from "lucide-react";
 import { loadDealDetail, saveDealField, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails } from "@/app/(internal)/my/pipeline/actions";
+import { DealProposals } from "@/components/my/deal-proposals";
 import { DEAL_OPTIONS, ACTIVITY_KINDS, type DealDetail, type DealField, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
 import type { DealReplyStatus } from "@/lib/deals/email-status";
 import { stageHsl } from "@/lib/monday/stage-colors";
@@ -322,6 +323,8 @@ export function DealDrawer({
             ) : null}
 
             <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} />
+
+            <DealProposals dealId={dealId} />
 
             <div className="grid grid-cols-2 gap-3">
               <SelectField label="Stage" field="stage" value={deal.stage} />
