@@ -4,8 +4,9 @@
 // list and the priced line-item table with live one-time / recurring totals.
 // Pure presentational state — the parent owns persistence.
 
-import { Plus, Trash2, ArrowUp, ArrowDown, Repeat } from "lucide-react";
+import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck } from "lucide-react";
 import { computeTotals, money } from "@/lib/proposals/totals";
+import { parseBody } from "@/lib/proposals/richtext";
 import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus } from "@/lib/proposals/types";
 import { cn } from "@/lib/utils";
 
@@ -67,17 +68,45 @@ export function SectionsEditor({ sections, onChange }: { sections: ProposalSecti
             </div>
           </div>
           <textarea
-            rows={4}
-            className={cn(inputCls, "resize-y leading-relaxed")}
+            rows={5}
+            className={cn(inputCls, "resize-y font-mono text-[12.5px] leading-relaxed")}
             value={s.body}
             onChange={(e) => update(i, { body: e.target.value })}
-            placeholder="Write this section, or use Draft with AI to fill it from the deal."
+            placeholder={"Write this section, or use Draft with AI.\n\n- Start a line with a dash for a bullet\n  - Indent two spaces for a sub-point\nA line directly above bullets becomes a bold heading."}
           />
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            Use <code className="rounded bg-secondary px-1 py-0.5">-</code> for a bullet, indent two spaces for a sub-point, and a line just above bullets becomes a bold heading.
+          </p>
+          {s.body.trim() ? <BulletPreview body={s.body} /> : null}
         </div>
       ))}
       <button type="button" onClick={add} className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-border px-3 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground">
         <Plus className="h-4 w-4" /> Add section
       </button>
+    </div>
+  );
+}
+
+// Live render of how a section body will read on the client page / PDF.
+function BulletPreview({ body }: { body: string }) {
+  const blocks = parseBody(body);
+  if (!blocks.length) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-dashed border-border bg-secondary/20 p-3">
+      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Preview</div>
+      <div className="space-y-1">
+        {blocks.map((b, i) => {
+          if (b.kind === "label") return <div key={i} className="mt-2 text-[13px] font-bold text-foreground first:mt-0">{b.text}</div>;
+          if (b.kind === "para") return <p key={i} className="text-[13px] leading-relaxed text-foreground/80">{b.text}</p>;
+          const sub = b.level === 1;
+          return (
+            <div key={i} className={cn("flex gap-2 text-[13px] text-foreground/80", sub ? "ml-5" : "ml-1")}>
+              <span className="mt-[7px] h-1 w-1 flex-none rounded-full bg-foreground/50" />
+              <span>{b.text}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -103,6 +132,13 @@ export function LineItemsEditor({ items, onChange, currency = "USD" }: { items: 
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
+            <textarea
+              rows={2}
+              className={cn(inputCls, "mt-2 resize-y leading-relaxed")}
+              value={li.description ?? ""}
+              onChange={(e) => update(i, { description: e.target.value })}
+              placeholder="Optional sub-header shown under the item (what's included, details)"
+            />
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="text-[11px] text-muted-foreground">
                 Qty
@@ -132,6 +168,39 @@ export function LineItemsEditor({ items, onChange, currency = "USD" }: { items: 
                   {li.recurring ? <span className="ml-1 text-[10px] font-normal text-muted-foreground">/mo</span> : null}
                 </div>
               </div>
+            </div>
+            {/* Package options: let the client pick this item on the share page */}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => update(i, { selectable: !li.selectable, selected: !li.selectable ? true : undefined })}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
+                  li.selectable ? "border-accent/50 bg-accent-soft text-accent-foreground" : "border-border bg-panel text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <SquareCheck className="h-3.5 w-3.5" /> {li.selectable ? "Client chooses this" : "Always included"}
+              </button>
+              {li.selectable ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => update(i, { selected: li.selected === false })}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
+                      li.selected !== false ? "border-foreground/30 bg-secondary text-foreground" : "border-border bg-panel text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Check className="h-3.5 w-3.5" /> {li.selected !== false ? "Checked by default" : "Unchecked by default"}
+                  </button>
+                  <input
+                    className={cn(inputCls, "h-[32px] max-w-[200px] flex-1 text-[12px]")}
+                    value={li.group ?? ""}
+                    onChange={(e) => update(i, { group: e.target.value || undefined })}
+                    placeholder="Group (e.g. Individual Projects)"
+                  />
+                </>
+              ) : null}
             </div>
           </div>
         );

@@ -1,8 +1,8 @@
 import { Document, Page, View, Text, StyleSheet, Font } from "@react-pdf/renderer";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
-import { computeTotals, money } from "@/lib/proposals/totals";
+import { computeTotals, isIncluded, money } from "@/lib/proposals/totals";
 import { parseBody, type BodyBlock } from "@/lib/proposals/richtext";
-import type { Proposal } from "@/lib/proposals/types";
+import type { Proposal, ProposalLineItem } from "@/lib/proposals/types";
 
 Font.registerHyphenationCallback((word) => [word]);
 
@@ -47,6 +47,9 @@ const styles = StyleSheet.create({
   invItemQty: { width: 38, textAlign: "right", fontSize: 10, color: MUTED },
   invItemPrice: { width: 90, textAlign: "right", fontSize: 12, fontFamily: "Helvetica-Bold", color: INK },
   invItemDesc: { paddingHorizontal: 13, paddingTop: 0, paddingBottom: 11, fontSize: 9, color: MUTED, lineHeight: 1.45 },
+  invGroupLabel: { fontSize: 8, letterSpacing: 1, fontFamily: "Helvetica-Bold", paddingHorizontal: 13, paddingTop: 9, paddingBottom: 3, borderTopWidth: 0.4, borderTopColor: LINE, backgroundColor: "#f4f2ee" },
+  invCheckCell: { width: 20, paddingTop: 1 },
+  invCheckBox: { width: 10, height: 10, borderWidth: 1, borderRadius: 2 },
   invSubRow: { flexDirection: "row", alignItems: "center", minHeight: 18, paddingVertical: 3, paddingHorizontal: 13, borderTopWidth: 0.4, borderTopColor: LINE },
   invSubLabel: { width: 354, textAlign: "right", paddingRight: 10, fontSize: 9.5 },
   invSubValue: { width: 90, textAlign: "right", fontSize: 9.5 },
@@ -77,9 +80,13 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const discountColor = theme.discountText;
   const upper = theme.headingUppercase;
   const c = proposal.content;
+  // The PDF is static: it shows the rep's default package (the items whose
+  // default `selected` flag is on, plus every non-selectable item).
   const totals = computeTotals(c, proposal.discount);
-  const hasRecurring = c.lineItems.some((li) => li.recurring);
-  const hasOneTime = c.lineItems.some((li) => !li.recurring);
+  const hasRecurring = c.lineItems.some((li) => li.recurring && isIncluded(li, null));
+  const hasOneTime = c.lineItems.some((li) => !li.recurring && isIncluded(li, null));
+  const hasSelectable = c.lineItems.some((li) => li.selectable);
+  const accent = theme.accent;
   const date = new Date(proposal.sent_at || proposal.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   const preparedFor = proposal.client_contact_name || proposal.client_name || "";
   const len = (proposal.client_name ?? "").length;
@@ -126,19 +133,31 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
                 <Text style={[styles.invHeadPrice, { color: tableHeadFg }]}>PRICE</Text>
               </View>
 
-              {/* Line items: fixed-width Text columns in a min-height row, with the
-                  description as a sibling line. react-pdf collapses a flex row whose
-                  child text wraps, so the label stays single-line (ellipsis via maxLines). */}
-              {c.lineItems.flatMap((li) => {
-                const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
-                return [
-                  <View key={`${li.id}-row`} style={styles.invItemRow}>
-                    <Text style={styles.invItemLabel}>{li.label || "Item"}</Text>
-                    <Text style={styles.invItemQty}>{li.qty}</Text>
-                    <Text style={styles.invItemPrice}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
-                  </View>,
-                  li.description ? <Text key={`${li.id}-desc`} style={styles.invItemDesc}>{li.description}</Text> : null,
-                ];
+              {/* Line items, grouped. Fixed-width Text columns in a min-height row, with
+                  the description as a sibling line (react-pdf collapses a flex row whose
+                  child View wraps). Selectable items get a checkbox reflecting the
+                  rep's default package; unchosen items render muted. */}
+              {pdfGroupItems(c.lineItems).flatMap((g, gi) => {
+                const out: JSX.Element[] = [];
+                if (g.label) out.push(<Text key={`gl${gi}`} style={[styles.invGroupLabel, { color: headingColor }]}>{g.label.toUpperCase()}</Text>);
+                for (const li of g.items) {
+                  const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+                  const checked = isIncluded(li, null);
+                  out.push(
+                    <View key={`${li.id}-row`} style={styles.invItemRow}>
+                      {hasSelectable ? (
+                        <View style={styles.invCheckCell}>
+                          {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
+                        </View>
+                      ) : null}
+                      <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label || "Item"}</Text>
+                      <Text style={styles.invItemQty}>{li.qty}</Text>
+                      <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
+                    </View>
+                  );
+                  if (li.description) out.push(<Text key={`${li.id}-desc`} style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{li.description}</Text>);
+                }
+                return out;
               })}
 
               {/* Subtotal + discount */}
@@ -199,6 +218,20 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
       </Page>
     </Document>
   );
+}
+
+function pdfGroupItems(items: ProposalLineItem[]): Array<{ label: string; items: ProposalLineItem[] }> {
+  const order: string[] = [];
+  const map = new Map<string, ProposalLineItem[]>();
+  for (const li of items) {
+    const key = li.group ?? "";
+    if (!map.has(key)) {
+      map.set(key, []);
+      order.push(key);
+    }
+    map.get(key)!.push(li);
+  }
+  return order.map((label) => ({ label, items: map.get(label)! }));
 }
 
 function pdfBlock(b: BodyBlock, key: string, accent: string) {

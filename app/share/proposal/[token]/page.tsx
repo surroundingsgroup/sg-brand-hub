@@ -3,9 +3,8 @@ import { unstable_noStore as noStore } from "next/cache";
 import { CheckCircle2, FileText } from "lucide-react";
 import { getProposalByToken } from "@/lib/proposals/store";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
-import { computeTotals, money } from "@/lib/proposals/totals";
 import { parseBody } from "@/lib/proposals/richtext";
-import { ViewPing, AcceptPanel, SectionDwellTracker } from "./proposal-actions";
+import { ViewPing, InvestmentAndAccept, SectionDwellTracker } from "./proposal-actions";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -37,13 +36,10 @@ export default async function ProposalSharePage({ params }: { params: { token: s
   const headingStyle: React.CSSProperties = { fontFamily: theme.headingFont, textTransform: theme.headingUppercase ? "uppercase" : "none" };
 
   const content = p.content;
-  const totals = computeTotals(content, p.discount);
   const isLive = p.status === "sent" || p.status === "viewed";
   const dateLabel = fmtDate(p.sent_at || p.created_at);
   const preparedFor = p.client_contact_name || p.client_name || "";
 
-  const oneTimeItems = content.lineItems.filter((li) => !li.recurring);
-  const recurringItems = content.lineItems.filter((li) => li.recurring);
   const trackedSections = [
     ...content.sections.map((s) => ({ id: s.id, title: s.title })),
     ...(content.lineItems.length ? [{ id: "investment", title: "Investment" }] : []),
@@ -118,79 +114,25 @@ export default async function ProposalSharePage({ params }: { params: { token: s
           </section>
         ))}
 
-        {/* Investment */}
-        {content.lineItems.length > 0 ? (
-          <section data-proposal-section="investment" className="mt-14 border-t pt-10" style={{ borderColor: line }}>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{String(content.sections.length + 1).padStart(2, "0")}</div>
-            <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>Investment</h2>
-
-            <div className="mt-7 overflow-hidden rounded-2xl" style={{ backgroundColor: "#ffffff", boxShadow: "0 26px 64px -30px rgba(15,30,45,0.55)" }}>
-              {/* Table header */}
-              <div className="flex items-center px-6 py-3.5 text-[11px] font-bold uppercase tracking-[0.16em]" style={{ backgroundColor: tableHeadBg, color: tableHeadFg }}>
-                <div className="flex-1">Item</div>
-                <div className="w-12 flex-none text-right">Qty</div>
-                <div className="w-36 flex-none text-right">Price</div>
-              </div>
-
-              {/* Line items */}
-              {content.lineItems.map((li, idx) => {
-                const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
-                return (
-                  <div key={li.id} className="flex items-start px-6 py-5" style={{ borderTop: idx > 0 ? `1px solid ${line}` : undefined }}>
-                    <div className="min-w-0 flex-1 pr-4">
-                      <div className="text-[16px] font-bold leading-snug" style={{ color: ink }}>{li.label || "Item"}</div>
-                      {li.description ? <div className="mt-1.5 text-[13.5px] leading-[1.55]" style={{ color: muted }}>{li.description}</div> : null}
-                    </div>
-                    <div className="w-12 flex-none pt-1 text-right text-[14px]" style={{ color: muted }}>{li.qty}</div>
-                    <div className="w-36 flex-none pt-0.5 text-right">
-                      <span className="text-[17px] font-bold" style={{ color: ink }}>{money(lineAmt, p.currency)}</span>
-                      {li.recurring ? <span className="block text-[11px] font-medium" style={{ color: muted }}>{li.cadence || "per month"}</span> : null}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Subtotal + discount */}
-              {oneTimeItems.length > 0 && totals.discount > 0 ? (
-                <div className="px-6 py-4" style={{ borderTop: `1px solid ${line}`, backgroundColor: "rgba(15,30,45,0.02)" }}>
-                  <div className="ml-auto max-w-[300px] space-y-2">
-                    <div className="flex items-center justify-between text-[14px]"><span style={{ color: muted }}>Subtotal</span><span style={{ color: ink }}>{money(totals.subtotal, p.currency)}</span></div>
-                    <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: discountText }}>Discount</span><span style={{ color: discountText }}>-{money(totals.discount, p.currency)}</span></div>
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Total rows */}
-              {oneTimeItems.length > 0 ? (
-                <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg }}>
-                  <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">{recurringItems.length > 0 ? "One-time Total" : "Total"}</div>
-                  <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(totals.total, p.currency)}</div>
-                </div>
-              ) : null}
-              {recurringItems.length > 0 ? (
-                <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg, borderTop: oneTimeItems.length > 0 ? "1px solid rgba(255,255,255,0.14)" : undefined }}>
-                  <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">Monthly Total</div>
-                  <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(totals.recurring, p.currency)}<span className="text-[13px] font-semibold opacity-80">/mo</span></div>
-                </div>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-
-        {/* Terms */}
-        {content.terms ? (
-          <section className="mt-14 border-t pt-10" style={{ borderColor: line }}>
-            <h2 className="text-[16px] font-bold tracking-wide" style={{ ...headingStyle, color: headingColor }}>Terms</h2>
-            <p className="mt-3 whitespace-pre-wrap text-[14px] leading-[1.7]" style={{ color: muted }}>{content.terms}</p>
-          </section>
-        ) : null}
-
-        {/* Accept */}
-        {isLive ? (
-          <section className="mt-14">
-            <AcceptPanel token={p.share_token} accent={accent} fg={readableOn(accent)} ink={ink} line={line} muted={muted} contactName={p.client_contact_name} contactEmail={p.client_contact_email} />
-          </section>
-        ) : null}
+        {/* Investment (with optional package checkboxes), terms, and accept */}
+        <InvestmentAndAccept
+          token={p.share_token}
+          status={p.status}
+          content={content}
+          discount={p.discount}
+          currency={p.currency}
+          sectionNumber={String(content.sections.length + 1).padStart(2, "0")}
+          headingStyle={headingStyle}
+          theme={{ ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg: readableOn(accent) }}
+          contactName={p.client_contact_name}
+          contactEmail={p.client_contact_email}
+          terms={content.terms ? (
+            <section className="mt-14 border-t pt-10" style={{ borderColor: line }}>
+              <h2 className="text-[16px] font-bold tracking-wide" style={{ ...headingStyle, color: headingColor }}>Terms</h2>
+              <p className="mt-3 whitespace-pre-wrap text-[14px] leading-[1.7]" style={{ color: muted }}>{content.terms}</p>
+            </section>
+          ) : null}
+        />
 
         <footer className="mt-16 border-t pt-8 text-center text-[12px]" style={{ borderColor: line, color: muted }}>
           Prepared by {theme.name}

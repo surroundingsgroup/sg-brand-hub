@@ -7,7 +7,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
-import { computeTotals } from "./totals";
+import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
 import { proposalContractTerms } from "./contract-terms";
 import {
@@ -437,7 +437,7 @@ export async function getSectionEngagement(proposalId: string): Promise<SectionE
 /** Client accepts the proposal (typed e-signature). Only valid from sent/viewed. */
 export async function acceptProposal(
   token: string,
-  input: { name: string; email?: string | null; signature: string; ip?: string | null }
+  input: { name: string; email?: string | null; signature: string; ip?: string | null; selection?: string[] | null }
 ): Promise<{ ok: true; proposal: Proposal } | { ok: false; error: string }> {
   const admin = createSupabaseAdminClient();
   const { data } = await admin.from("proposals").select("id, status, content, discount, content_hash").eq("share_token", token).maybeSingle();
@@ -446,13 +446,27 @@ export async function acceptProposal(
   if (data.status === "declined") return { ok: false, error: "This proposal was declined." };
   if (data.status === "draft") return { ok: false, error: "This proposal has not been sent yet." };
 
-  // Defensibility: the content must still match what was frozen at send.
+  const content = normalizeContent(data.content);
+  const discount = Number(data.discount) || 0;
+
+  // Defensibility: the offered content must still match what was frozen at send.
+  // (The acceptedSelection recorded below is not part of the hash.)
   if (data.content_hash) {
-    const fresh = hashProposalContent(normalizeContent(data.content), Number(data.discount) || 0);
+    const fresh = hashProposalContent(content, discount);
     if (fresh !== data.content_hash) {
       return { ok: false, error: "This proposal has changed since it was sent. Please contact us for an updated version before accepting." };
     }
   }
+
+  // Resolve the client's package choice (selectable items only), then recompute
+  // the totals from it so the accepted figures match what they chose.
+  const selectableIds = new Set(content.lineItems.filter((li) => li.selectable).map((li) => li.id));
+  const hasSelectable = selectableIds.size > 0;
+  const chosen = hasSelectable
+    ? new Set((input.selection ?? Array.from(defaultSelection(content))).filter((id) => selectableIds.has(id)))
+    : null;
+  const totals = computeTotals(content, discount, chosen);
+  const nextContent: ProposalContent = hasSelectable ? { ...content, acceptedSelection: Array.from(chosen ?? []) } : content;
 
   const now = new Date().toISOString();
   const { data: updated, error } = await admin
@@ -464,6 +478,10 @@ export async function acceptProposal(
       accepted_by_email: input.email ?? null,
       signature_name: input.signature,
       signature_ip: input.ip ?? null,
+      content: nextContent,
+      subtotal: totals.subtotal,
+      total: totals.total,
+      recurring_total: totals.recurring,
     })
     .eq("id", data.id)
     .select(PROPOSAL_COLS)
