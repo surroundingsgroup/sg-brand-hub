@@ -59,7 +59,11 @@ async function gql<T>(query: string, variables: Record<string, unknown> = {}): P
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: token, "API-Version": "2024-10" },
     body: JSON.stringify({ query, variables }),
-    next: { revalidate: 30 },
+    // My shoots must reflect monday right now: a creator who just shot a project
+    // needs to see it immediately. Caching (even 30s) let Vercel's Data Cache
+    // serve a stale list across deploys, hiding the newest shoots. Match
+    // lib/monday/my-tasks.ts and never cache.
+    cache: "no-store",
   });
   const json = (await res.json()) as { data?: T; errors?: { message: string }[] };
   if (json.errors?.length) throw new Error(json.errors.map((e) => e.message).join("; "));
