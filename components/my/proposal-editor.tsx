@@ -113,25 +113,38 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
     else toast.message("AI draft unavailable", { description: r.reason });
   }
 
-  async function send() {
+  // Two ways to send, both of which freeze the content and advance the deal:
+  // email the client directly, or just mark it sent and copy the link to share
+  // it yourself.
+  async function send(sendEmail: boolean) {
     if (dirty) {
       const saved = await save();
       if (!saved) return;
     }
-    const willEmail = !!p.client_contact_email;
-    const prompt = willEmail
-      ? `Send this proposal to ${p.client_contact_email} and mark it sent? This also advances the deal and logs it.`
-      : "Mark this proposal as sent? No contact email is set, so you will copy the link to send it. This also advances the deal and logs it.";
+    const prompt = sendEmail
+      ? `Email this proposal to ${p.client_contact_email} and mark it sent? This freezes the content, advances the deal, and logs it.`
+      : "Mark this proposal as sent and copy the client link? This freezes the content, advances the deal, and logs it.";
     if (!window.confirm(prompt)) return;
     setSending(true);
-    const r = await markSentAction(p.id);
+    const r = await markSentAction(p.id, { sendEmail });
     setSending(false);
     if (!r.ok) {
       toast.error(r.error);
       return;
     }
     setP(r.proposal);
-    toast.success(`Sent, ${describeEmail(r.email)}.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
+    if (sendEmail) {
+      toast.success(`Sent, ${describeEmail(r.email)}.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
+    } else {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      } catch {
+        // clipboard may be blocked; the link is in the field above either way
+      }
+      toast.success(`Marked sent, link copied.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
+    }
   }
 
   async function email() {
@@ -228,8 +241,13 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
             <button type="button" onClick={draft} disabled={drafting} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
               {drafting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Draft with AI
             </button>
-            <button type="button" onClick={send} disabled={sending} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
-              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send to client
+            {p.client_contact_email ? (
+              <button type="button" onClick={() => send(true)} disabled={sending} title={`Email to ${p.client_contact_email}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Email to client
+              </button>
+            ) : null}
+            <button type="button" onClick={() => send(false)} disabled={sending} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />} Copy link &amp; mark sent
             </button>
           </>
         ) : !closed ? (

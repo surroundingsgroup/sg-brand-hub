@@ -108,14 +108,20 @@ export async function aiDraftAction(id: string): Promise<ProposalActionResult<{ 
 // Mark a proposal sent and tie it back to the deal: log an activity and, if the
 // deal is still early in the pipeline, advance it to "Proposal Sent". Never
 // moves a deal backward and never touches Won/Lost (those fire automations).
-export async function markSentAction(id: string): Promise<ProposalActionResult<{ proposal: Proposal; stageAdvanced: boolean; email: EmailResult }>> {
+export async function markSentAction(
+  id: string,
+  opts?: { sendEmail?: boolean }
+): Promise<ProposalActionResult<{ proposal: Proposal; stageAdvanced: boolean; email: EmailResult }>> {
   const gate = await requireSales();
   if (!gate.ok) return gate;
   try {
     const proposal = await markProposalSent(id);
 
-    // Email the client the link (brand sender, replies go to the rep).
-    const email = await sendProposalEmail(proposal, { appUrl: APP_URL, replyTo: gate.email });
+    // Either email the client the link (brand sender, replies go to the rep) or,
+    // for the copy-link flow, just mark it sent so the rep can share it their way.
+    const email: EmailResult = opts?.sendEmail
+      ? await sendProposalEmail(proposal, { appUrl: APP_URL, replyTo: gate.email })
+      : { sent: false, reason: "not_requested" };
 
     let stageAdvanced = false;
     try {

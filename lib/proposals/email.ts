@@ -9,7 +9,7 @@ import type { Proposal } from "./types";
 
 export type EmailResult =
   | { sent: true }
-  | { sent: false; reason: "email_not_configured" | "no_recipient" | "send_failed"; detail?: string };
+  | { sent: false; reason: "email_not_configured" | "no_recipient" | "send_failed" | "not_requested"; detail?: string };
 
 // Resolve the "from" for a brand: a per-brand verified sender if set, else a
 // generic proposal sender, else the hub's existing intake sender. A bare
