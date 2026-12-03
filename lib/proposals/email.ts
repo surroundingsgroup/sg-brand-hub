@@ -36,20 +36,26 @@ function escapeHtml(s: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export async function sendProposalEmail(proposal: Proposal, opts: { appUrl: string; replyTo?: string | null }): Promise<EmailResult> {
+export async function sendProposalEmail(
+  proposal: Proposal,
+  opts: { appUrl: string; replyTo?: string | null; recipients?: string[]; greetingName?: string | null }
+): Promise<EmailResult> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = resolveFrom(proposal.brand);
   if (!apiKey || !from) return { sent: false, reason: "email_not_configured" };
 
-  const to = (proposal.client_contact_email ?? "").trim();
-  if (!to) return { sent: false, reason: "no_recipient" };
+  // Recipients default to the contact; a caller can target the signer, the
+  // contact, or both. Deduped and trimmed.
+  const raw = opts.recipients && opts.recipients.length ? opts.recipients : [proposal.client_contact_email ?? ""];
+  const to = Array.from(new Set(raw.map((e) => (e ?? "").trim()).filter(Boolean)));
+  if (!to.length) return { sent: false, reason: "no_recipient" };
 
   const theme = brandTheme(proposal.brand);
   const accent = proposal.accent_color || theme.accent;
   const fg = readableOn(accent);
   const shareUrl = `${opts.appUrl}/share/proposal/${proposal.share_token}`;
   const totals = computeTotals(proposal.content, proposal.discount);
-  const greetingName = proposal.client_contact_name || proposal.client_name || "there";
+  const greetingName = opts.greetingName || proposal.client_contact_name || proposal.client_name || "there";
 
   const headline =
     totals.recurring > 0 && totals.total > 0
@@ -80,7 +86,7 @@ export async function sendProposalEmail(proposal: Proposal, opts: { appUrl: stri
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from,
-        to: [to],
+        to,
         reply_to: opts.replyTo || undefined,
         subject: `Your proposal from ${theme.name}`,
         html,

@@ -40,11 +40,38 @@ In no event shall either Party be liable to the other Party for any indirect, in
 const GOVERNING_LAW = `GOVERNING LAW
 This Agreement shall be governed by and construed in accordance with the laws of the state of Florida. Any disputes arising from this Agreement shall be subject to the exclusive jurisdiction of the courts located in Hillsborough County, Florida.`;
 
-const TERM = `SERVICE AGREEMENT TERM
-This Agreement shall commence on the Effective Date and shall remain in effect for an Initial Term of twelve (12) months, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive twelve (12) month Renewal Terms unless either party provides written notice of non-renewal at least ninety (90) days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon thirty (30) days' prior written notice to the Client.`;
+// Retainer term variants. Standard is 12 months with 90-day notice; shorter
+// commitments (6 months / 60 or 30 days) are used case-by-case and picked in the
+// editor's terms control.
+export type RetainerVariant = "standard" | "six_sixty" | "six_thirty";
+export const RETAINER_VARIANTS: { value: RetainerVariant; label: string; months: number; notice: number }[] = [
+  { value: "standard", label: "Standard — 12 months, 90-day notice", months: 12, notice: 90 },
+  { value: "six_sixty", label: "6 months, 60-day notice", months: 6, notice: 60 },
+  { value: "six_thirty", label: "6 months, 30-day notice", months: 6, notice: 30 },
+];
 
-const TERMINATION = `TERMINATION
-This Agreement may be terminated by either party with ninety (90) days' written notice (or the notice period stated in the Service Agreement Term, if shorter). The Client will not be subject to early termination fees but remains responsible for payment of all Services rendered and any approved expenses incurred up to the effective termination date. The Service Provider may terminate immediately in the event of a material breach by the Client, including non-payment.`;
+function numWord(n: number): string {
+  const map: Record<number, string> = { 6: "six (6)", 12: "twelve (12)", 30: "thirty (30)", 60: "sixty (60)", 90: "ninety (90)" };
+  return map[n] ?? `${n}`;
+}
+
+function retainerSpec(v: RetainerVariant) {
+  return RETAINER_VARIANTS.find((x) => x.value === v) ?? RETAINER_VARIANTS[0];
+}
+
+function termClause(v: RetainerVariant): string {
+  const s = retainerSpec(v);
+  const m = numWord(s.months);
+  const n = numWord(s.notice);
+  return `SERVICE AGREEMENT TERM
+This Agreement shall commence on the Effective Date and shall remain in effect for an Initial Term of ${m} months, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive ${m} month Renewal Terms unless either party provides written notice of non-renewal at least ${n} days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon thirty (30) days' prior written notice to the Client.`;
+}
+
+function terminationClause(v: RetainerVariant): string {
+  const n = numWord(retainerSpec(v).notice);
+  return `TERMINATION
+This Agreement may be terminated by either party with ${n} days' written notice. The Client will not be subject to early termination fees but remains responsible for payment of all Services rendered and any approved expenses incurred up to the effective termination date. The Service Provider may terminate immediately in the event of a material breach by the Client, including non-payment.`;
+}
 
 const NON_SOLICITATION = `NON-SOLICITATION
 During the term of this Agreement and for a period of twelve months after its termination or expiration, neither party shall directly or indirectly solicit, hire, or engage the services of any employee, contractor, or agent of the other party involved in the performance of this Agreement, without prior written consent. This clause shall not prohibit general employment advertisements or the hiring of individuals who respond to such advertisements through publicly available channels.`;
@@ -93,16 +120,27 @@ export function contractKind(opts: { dealType?: string | null; templateName?: st
 }
 
 /** The composed Statement of Work & Contract for an agreement kind (protected
- *  terms). A change order is a short amendment, not the full SOW. */
-export function statementOfWork(kind: ContractKind): string {
+ *  terms). A change order is a short amendment, not the full SOW. The retainer
+ *  variant (term length + notice) defaults to standard. */
+export function statementOfWork(kind: ContractKind, opts?: { retainerVariant?: RetainerVariant }): string {
   if (kind === "change_order") return CHANGE_ORDER_TERMS;
+  const variant = opts?.retainerVariant ?? "standard";
   const parts: string[] = [HEADER, SCOPE, CONFIDENTIALITY, IP, INDEMNIFICATION, LIABILITY, GOVERNING_LAW];
-  if (kind === "retainer") parts.push(TERM, TERMINATION);
+  if (kind === "retainer") parts.push(termClause(variant), terminationClause(variant));
   parts.push(NON_SOLICITATION, SPECIALIZED, TRAVEL);
   if (kind === "one_time") parts.push(VALIDITY, PAYMENT_ONE_TIME, CANCELLATION_PROJECT);
   if (kind === "retainer") parts.push(PAYMENT_MONTHLY);
   parts.push(CANCELLATION, CLOSING);
   return parts.join("\n\n");
+}
+
+/** Best-effort recovery of the kind from already-composed terms text, for
+ *  proposals created before the kind was stored on the content. */
+export function inferKindFromTerms(terms: string | null | undefined): ContractKind {
+  const t = terms ?? "";
+  if (/This Change Order amends/i.test(t)) return "change_order";
+  if (/SERVICE AGREEMENT TERM/i.test(t)) return "retainer"; // only the retainer has this clause
+  return "one_time";
 }
 
 // A change order amends an existing agreement; it does not restate the full SOW.
