@@ -1,12 +1,20 @@
 // Surroundings Group's real protected contract language, transcribed from the
-// "SG - 2026" Proposify template's "Statement of Work & Contract" section. These
-// are the protected terms (SOP AM-CONTRACT): reps never edit them. The composer
-// assembles the shared clauses plus the payment clause(s) that match the deal
-// type. The contracting entity is Surroundings Group LLC regardless of the
-// client-facing brand (Nautical Network is a brand of the same entity). Dollar
-// amounts are not inlined here; the Investment section carries the numbers.
+// "SG - 2026" Proposify template's "Statement of Work & Contract" section and
+// updated 2026-12-03 per leadership (client owns deliverables on full payment;
+// one-time projects billed 100% on execution; 1.5%/mo late fee). These are the
+// protected terms (SOP AM-CONTRACT): reps never edit them. The composer assembles
+// the shared clauses plus the clauses that match the agreement kind. The
+// contracting entity is Surroundings Group LLC regardless of the client-facing
+// brand (Nautical Network is a brand of the same entity). Dollar amounts are not
+// inlined here; the Investment section carries the numbers.
 //
-// {{client}} and {{brand}} are filled in at creation.
+// The agreement kind is driven by the TEMPLATE the rep picks (General Proposal =>
+// retainer, One-Time Package => one-time, Change Order => amendment), falling back
+// to the deal type. That one rule removes the old "mix" double-payment-clause bug
+// and the "renewal" one-time/monthly mismatch.
+//
+// Reference language: docs/proposal-contract-terms.md.
+// {{client}}, {{brand}}, and {{entity}} are filled in at creation.
 
 const HEADER = `STATEMENT OF WORK & CONTRACT
 
@@ -18,8 +26,10 @@ The Service Provider agrees to provide the Services to the Client as described i
 const CONFIDENTIALITY = `CONFIDENTIALITY
 Both Parties agree to treat all non-public information received during the course of this Agreement as confidential. They shall not disclose or use such information for any purpose other than fulfilling their obligations under this Agreement, except with the prior written consent of the disclosing party.`;
 
+// Client owns the final Deliverables on payment in full; SG keeps raw/source files
+// and portfolio rights, and withholds everything until paid.
 const IP = `INTELLECTUAL PROPERTY
-Any intellectual property rights, including but not limited to copyrights, trademarks, or patents, arising from the provision of the Services shall remain the property of the Service Provider unless otherwise agreed upon in writing. The Licensee shall not sell, transfer, or sublicense the Content to any third party without the prior written consent of the Licensor, and shall not create derivative works based on the Content or use it in any manner that infringes upon the intellectual property rights of the Licensor. The Licensor retains all ownership and intellectual property rights to the Content. This Agreement does not transfer any ownership rights, copyrights, or other intellectual property rights to the Licensee.`;
+Upon receipt of payment in full for the applicable Services, the Service Provider assigns to the Client all ownership rights in the final delivered creative assets produced under this Agreement (the "Deliverables"). Until payment has been received in full, all Deliverables and any associated intellectual property remain the sole property of the Service Provider, and the Client has no right to use, reproduce, or distribute them. The Service Provider retains ownership of all raw and source files, project files, unused footage, and pre-production materials, which are not part of the Deliverables unless expressly included in the Scope of Services. The Client shall not resell, sublicense, or transfer the Deliverables to any third party for resale without the Service Provider's prior written consent. The Service Provider retains the right to display and use the Deliverables and the work performed for its own portfolio, case studies, and marketing, unless the Parties agree otherwise in writing.`;
 
 const INDEMNIFICATION = `INDEMNIFICATION
 The Client agrees to indemnify and hold the Service Provider harmless from any claims, liabilities, damages, or expenses arising from the Client's use of the Services or any breach of this Agreement, except to the extent arising from the gross negligence, willful misconduct, or material breach of this Agreement by the Service Provider.`;
@@ -31,10 +41,10 @@ const GOVERNING_LAW = `GOVERNING LAW
 This Agreement shall be governed by and construed in accordance with the laws of the state of Florida. Any disputes arising from this Agreement shall be subject to the exclusive jurisdiction of the courts located in Hillsborough County, Florida.`;
 
 const TERM = `SERVICE AGREEMENT TERM
-This Agreement shall commence on the Effective Date and shall remain in effect for a period of 12 months (the "Initial Term"), unless earlier terminated by either party as provided in the Agreement. Upon the expiration of the Initial Term, this Agreement will automatically renew for additional 12-month terms (each a "Renewal Term"), unless the Client provides written notice of termination at least thirty (30) days prior to the expiration of the Initial Term or any Renewal Term. The Service Provider may adjust fees prior to any Renewal Term upon thirty (30) days prior written notice to the Client.`;
+This Agreement shall commence on the Effective Date and shall remain in effect for an Initial Term of twelve (12) months, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive twelve (12) month Renewal Terms unless either party provides written notice of non-renewal at least ninety (90) days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon thirty (30) days' prior written notice to the Client.`;
 
 const TERMINATION = `TERMINATION
-This Agreement may be terminated by the Client at any time with ninety (90) days written notice to {{brand}}. In the event of termination under this clause, the Client shall not be subject to any early termination fees or penalties. The Client will, however, remain responsible for payment of all services rendered and any approved expenses incurred up to the elective termination date. {{brand}} may also terminate this Agreement with ninety (90) days written notice to the Client, or immediately in the event of a material breach by the Client.`;
+This Agreement may be terminated by either party with ninety (90) days' written notice (or the notice period stated in the Service Agreement Term, if shorter). The Client will not be subject to early termination fees but remains responsible for payment of all Services rendered and any approved expenses incurred up to the effective termination date. The Service Provider may terminate immediately in the event of a material breach by the Client, including non-payment.`;
 
 const NON_SOLICITATION = `NON-SOLICITATION
 During the term of this Agreement and for a period of twelve months after its termination or expiration, neither party shall directly or indirectly solicit, hire, or engage the services of any employee, contractor, or agent of the other party involved in the performance of this Agreement, without prior written consent. This clause shall not prohibit general employment advertisements or the hiring of individuals who respond to such advertisements through publicly available channels.`;
@@ -45,11 +55,18 @@ Project pricing is based upon the scope, schedule, and deliverables outlined in 
 const TRAVEL = `TRAVEL AND LOCATION EXPENSES
 Unless otherwise specified in writing, project pricing assumes production within Central, South, and West Florida. Projects requiring travel outside of these service regions may incur additional expenses, including but not limited to mileage, airfare, lodging, meals, ground transportation, permits, and other reasonable travel-related costs. Any applicable travel expenses or location-related fees will be communicated to the Client and approved in writing prior to scheduling or production. Travel charges previously agreed to in writing and incorporated into the Scope of Work shall supersede this provision.`;
 
+// One-time: valid 30 days, full project total due on execution.
+const VALIDITY = `VALIDITY
+This proposal is valid for thirty (30) days from the date issued.`;
+
 const PAYMENT_ONE_TIME = `COMPENSATION AND PAYMENT TERMS
-The project total shown in this proposal is due to commence work and secure any applicable production or service dates, according to the following schedule unless otherwise agreed to in writing. Fifty percent (50%) of the total project fee is due upon execution of this Agreement to secure production dates and commence work. The remaining fifty percent (50%) is due upon completion and delivery of the final edited assets. Payment must be received in full, or a documented payment agreement approved by the Service Provider, prior to the release of any deliverables. The Service Provider reserves the right to withhold any and all deliverables, including raw files, edited assets, final media, reports, and licensed intellectual property, until all contractual payment obligations have been satisfied.`;
+The full project total shown in this proposal is due upon execution of this Agreement to secure production or service dates and to commence work. The Service Provider is not obligated to schedule, begin, or deliver any work until payment has been received in full, or a documented payment arrangement has been approved by the Service Provider in writing. Past-due balances under any such arrangement accrue a late charge of one and one-half percent (1.5%) per month, or the maximum rate permitted by law if lower. The Service Provider reserves the right to withhold any and all Deliverables, including raw files, edited assets, final media, and reports, until all payment obligations have been satisfied.`;
+
+const CANCELLATION_PROJECT = `CANCELLATION OF PROJECT
+Because the project fee secures dedicated production dates and resources, the project fee is non-refundable once scheduling or pre-production has begun. If the Client cancels before any work or scheduling has commenced, the Service Provider will refund the project fee less any costs already incurred and a reasonable charge for time expended.`;
 
 const PAYMENT_MONTHLY = `COMPENSATION AND PAYMENT TERMS
-The monthly fee shown in this proposal shall be due on or before the first day of each month. All payments are non-refundable and are not subject to chargebacks. Payment must be received, or a documented payment agreement approved by the Service Provider, prior to the release of any deliverables. In the event that the Client's account becomes two (2) or more consecutive months past due, the Service Provider reserves the right to suspend services, postpone or decline future scheduling requests, pause active projects, and withhold any outstanding deliverables until the account has been brought current. Such suspension shall not constitute a breach of this Agreement, and the Client shall remain responsible for all fees and obligations incurred under the Agreement.`;
+The monthly fee shown in this proposal shall be due on or before the first day of each month. All payments are non-refundable and are not subject to chargebacks. Payment must be received, or a documented payment arrangement approved by the Service Provider in place, prior to the release of any Deliverables. Past-due balances accrue a late charge of one and one-half percent (1.5%) per month, or the maximum rate permitted by law if lower, from the due date until paid. In the event that the Client's account becomes two (2) or more consecutive months past due, the Service Provider reserves the right to suspend services, postpone or decline future scheduling requests, pause active projects, and withhold any outstanding Deliverables until the account has been brought current. Such suspension shall not constitute a breach of this Agreement, and the Client shall remain responsible for all fees and obligations incurred under the Agreement.`;
 
 const CANCELLATION = `CANCELLATION
 If the Client cancels a scheduled shoot for reasons within their control less than three (3) days prior to the agreed shoot date, the Client agrees to pay a cancellation penalty of 10% to {{brand}}. This fee compensates for the preparatory costs and lost opportunities resulting from the late cancellation. Should the Client decide to proceed with a shoot on the originally scheduled date despite {{brand}}'s recommendation to reschedule due to adverse weather or other negatively impacting factors, and subsequently cancel the shoot on the day of the scheduled event, the Client shall be required to pay the same cancellation penalty of 10%.`;
@@ -59,29 +76,39 @@ This Agreement constitutes the entire agreement between the Parties and supersed
 
 IN WITNESS WHEREOF, the Parties have executed this General Service Agreement as of the Effective Date.`;
 
-function isRetainer(dealType: string): boolean {
-  return /retainer|recurring|mix|renewal|upsell/i.test(dealType || "");
-}
-function isOneTime(dealType: string): boolean {
-  return /one\s*time/i.test(dealType || "") || /mix/i.test(dealType || "") || !isRetainer(dealType);
+export type ContractKind = "retainer" | "one_time" | "change_order";
+
+/** Classify the agreement kind. The template the rep picked wins; the deal type
+ *  is only a fallback for an unnamed template. This is the single source of truth
+ *  that keeps the seeded line item and the contract clauses in agreement. */
+export function contractKind(opts: { dealType?: string | null; templateName?: string | null }): ContractKind {
+  const name = (opts.templateName ?? "").toLowerCase();
+  if (name.includes("change order")) return "change_order";
+  if (name.includes("one-time") || name.includes("one time")) return "one_time";
+  if (name.includes("general") || name.includes("retainer")) return "retainer";
+  // Fallback: classify by the Monday deal type when the template name is unknown.
+  const dt = (opts.dealType ?? "").toLowerCase();
+  if (/retainer|recurring|renewal|upsell/.test(dt)) return "retainer";
+  return "one_time";
 }
 
-/** The composed Statement of Work & Contract for a deal type (protected terms). */
-export function statementOfWork(dealType: string): string {
+/** The composed Statement of Work & Contract for an agreement kind (protected
+ *  terms). A change order is a short amendment, not the full SOW. */
+export function statementOfWork(kind: ContractKind): string {
+  if (kind === "change_order") return CHANGE_ORDER_TERMS;
   const parts: string[] = [HEADER, SCOPE, CONFIDENTIALITY, IP, INDEMNIFICATION, LIABILITY, GOVERNING_LAW];
-  if (isRetainer(dealType)) parts.push(TERM);
-  parts.push(TERMINATION, NON_SOLICITATION, SPECIALIZED, TRAVEL);
-  if (isOneTime(dealType)) parts.push(PAYMENT_ONE_TIME);
-  if (isRetainer(dealType)) parts.push(PAYMENT_MONTHLY);
+  if (kind === "retainer") parts.push(TERM, TERMINATION);
+  parts.push(NON_SOLICITATION, SPECIALIZED, TRAVEL);
+  if (kind === "one_time") parts.push(VALIDITY, PAYMENT_ONE_TIME, CANCELLATION_PROJECT);
+  if (kind === "retainer") parts.push(PAYMENT_MONTHLY);
   parts.push(CANCELLATION, CLOSING);
   return parts.join("\n\n");
 }
 
 // A change order amends an existing agreement; it does not restate the full SOW.
-export const CHANGE_ORDER_TERMS = `This change order amends the existing General Service Agreement between {{client}} and {{entity}}. It adds to or adjusts the scope and investment described above. All other terms of the current Agreement, including confidentiality, intellectual property, termination, and payment terms, remain in full effect. Signed acceptance below authorizes the change.`;
+export const CHANGE_ORDER_TERMS = `This Change Order amends the existing General Service Agreement between {{client}} and {{entity}}. It adds to or adjusts the scope and investment described above. All other terms of the current Agreement, including confidentiality, intellectual property, payment, and termination, remain in full force and effect. Signed acceptance below authorizes the change and the associated investment.`;
 
-/** Protected terms for a new proposal, chosen by template and deal type. */
-export function proposalContractTerms(opts: { dealType: string; templateName?: string | null }): string {
-  if ((opts.templateName ?? "").toLowerCase().includes("change order")) return CHANGE_ORDER_TERMS;
-  return statementOfWork(opts.dealType);
+/** Protected terms for a new proposal, chosen by template (deal type as fallback). */
+export function proposalContractTerms(opts: { dealType?: string | null; templateName?: string | null }): string {
+  return statementOfWork(contractKind(opts));
 }

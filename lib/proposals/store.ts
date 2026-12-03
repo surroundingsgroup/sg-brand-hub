@@ -9,7 +9,7 @@ import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
 import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
-import { proposalContractTerms } from "./contract-terms";
+import { statementOfWork, contractKind } from "./contract-terms";
 import {
   normalizeContent,
   type Proposal,
@@ -200,8 +200,11 @@ export async function createProposalFromDeal(
   const effectiveBrand = opts.brand || deal.brand;
   const theme = brandTheme(effectiveBrand);
   // Retainer vs one-time follows the chosen template, falling back to the deal.
+  // One classifier drives BOTH the seeded line item and the contract clauses, so
+  // they can never disagree (the old split regexes let "renewal"/"mix" diverge).
   const dealType = template?.deal_type || deal.dealType || "";
-  const isRetainer = /retainer|recurring|mix/i.test(dealType);
+  const kind = contractKind({ dealType, templateName: template?.name });
+  const isRetainer = kind === "retainer";
 
   const content: ProposalContent = template
     ? JSON.parse(JSON.stringify(template.content))
@@ -231,7 +234,7 @@ export async function createProposalFromDeal(
   content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
   // Protected terms always come from the canonical contract module (the real
   // Statement of Work), not the template's placeholder.
-  content.terms = fill(proposalContractTerms({ dealType, templateName: template?.name }));
+  content.terms = fill(statementOfWork(kind));
 
   const totals = computeTotals(content, 0);
 
@@ -348,9 +351,12 @@ export async function countersignProposal(
       countersign_signature: signature,
     })
     .eq("id", id)
+    .eq("status", "accepted")
+    .is("countersigned_at", null)
     .select(PROPOSAL_COLS)
-    .single();
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!data) return { ok: false, error: "This proposal was already countersigned." };
   return { ok: true, proposal: rowToProposal(data) };
 }
 
@@ -473,6 +479,9 @@ export async function acceptProposal(
   const nextContent: ProposalContent = hasSelectable ? { ...content, acceptedSelection: Array.from(chosen ?? []) } : content;
 
   const now = new Date().toISOString();
+  // Guard the write on the still-open status so two concurrent accepts (same link
+  // in two tabs, or a retry) can't both land — the second updates zero rows and is
+  // reported as already decided, instead of silently overwriting the first signer.
   const { data: updated, error } = await admin
     .from("proposals")
     .update({
@@ -484,13 +493,16 @@ export async function acceptProposal(
       signature_ip: input.ip ?? null,
       content: nextContent,
       subtotal: totals.subtotal,
+      discount: totals.discount,
       total: totals.total,
       recurring_total: totals.recurring,
     })
     .eq("id", data.id)
+    .in("status", ["sent", "viewed"])
     .select(PROPOSAL_COLS)
-    .single();
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!updated) return { ok: false, error: "This proposal was just accepted or declined in another session. Refresh to see the current status." };
   return { ok: true, proposal: rowToProposal(updated) };
 }
 
@@ -503,13 +515,19 @@ export async function declineProposal(
   const { data } = await admin.from("proposals").select("id, status").eq("share_token", token).maybeSingle();
   if (!data) return { ok: false, error: "Proposal not found." };
   if (data.status === "accepted") return { ok: false, error: "This proposal was already accepted." };
+  if (data.status === "declined") return { ok: false, error: "This proposal was already declined." };
+  if (data.status === "draft") return { ok: false, error: "This proposal has not been sent yet." };
   const now = new Date().toISOString();
+  // Same status guard as accept: decline only from a live (sent/viewed) state, and
+  // never clobber an acceptance/decline that lands first.
   const { data: updated, error } = await admin
     .from("proposals")
     .update({ status: "declined", declined_at: now, decline_reason: reason ?? null })
     .eq("id", data.id)
+    .in("status", ["sent", "viewed"])
     .select(PROPOSAL_COLS)
-    .single();
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!updated) return { ok: false, error: "This proposal was just accepted or declined in another session. Refresh to see the current status." };
   return { ok: true, proposal: rowToProposal(updated) };
 }

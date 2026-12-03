@@ -78,9 +78,12 @@ export async function saveProposalAction(id: string, patch: ProposalPatch): Prom
     const current = await getProposal(id);
     if (!current) return { ok: false, error: "Proposal not found." };
     if (current.status !== "draft") return { ok: false, error: "This proposal is locked. Use Revise to edit it, then send again." };
-    // Never let the editor set terminal states directly — those come from the client flow.
+    // The editor never changes status through a save: sending goes through
+    // markProposalSent (which freezes the content hash) and revise through
+    // reviseProposal. Strip any status so a save can't push a proposal to "sent"
+    // with no content_hash, which would bypass the freeze-at-send check on accept.
     const safe: ProposalPatch = { ...patch };
-    if (safe.status && !["draft", "sent"].includes(safe.status)) delete safe.status;
+    delete safe.status;
     const proposal = await updateProposal(id, safe);
     revalidatePath(`/my/proposals/${id}`);
     return { ok: true, proposal };
