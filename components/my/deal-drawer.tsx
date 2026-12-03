@@ -117,6 +117,7 @@ export function DealDrawer({
   const [team, setTeam] = useState<Array<{ id: string; name: string }>>([]);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [activity, setActivity] = useState<DealActivity[] | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [logKind, setLogKind] = useState<ActivityKind>("Call");
   const [logNote, setLogNote] = useState("");
   const [logging, setLogging] = useState(false);
@@ -404,6 +405,105 @@ export function DealDrawer({
     );
   }
 
+  // Activity — the deal's touch history (logged to Monday updates). Collapsible,
+  // so it can sit right under the next step without pushing the rest down.
+  function ActivitySection() {
+    return (
+      <div className="overflow-hidden rounded-xl border border-border bg-panel">
+        <button
+          type="button"
+          onClick={() => setActivityOpen((o) => !o)}
+          aria-expanded={activityOpen}
+          className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span className="flex items-center gap-1.5">
+            <Clock className="h-3.5 w-3.5 text-accent" /> Activity
+            {activity && activity.length ? (
+              <span className="rounded-full bg-secondary px-1.5 text-[10px] font-semibold text-muted-foreground">{activity.length}</span>
+            ) : null}
+          </span>
+          <ChevronDown className={cn("h-4 w-4 transition-transform", activityOpen && "rotate-180")} />
+        </button>
+        {activityOpen ? (
+          <div className="border-t border-border p-3">
+            <div className="rounded-xl border border-border bg-secondary/30 p-2.5">
+              <div className="mb-2 flex flex-wrap gap-1">
+                {ACTIVITY_KINDS.map((k) => {
+                  const Icon = ACTIVITY_ICON[k];
+                  const on = logKind === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setLogKind(k)}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                        on ? "border-accent/50 bg-accent-soft text-accent-foreground" : "border-border bg-panel text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" /> {k}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-end gap-1.5">
+                <textarea
+                  rows={2}
+                  className={cn(inputCls, "resize-none")}
+                  placeholder={`Log a ${logKind.toLowerCase()}… (⌘↵ to save)`}
+                  value={logNote}
+                  onChange={(e) => setLogNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      submitLog();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={submitLog}
+                  disabled={!logNote.trim() || logging}
+                  aria-label="Log activity"
+                  className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-accent text-[hsl(30_25%_12%)] transition-opacity disabled:opacity-40"
+                >
+                  {logging ? <Loader2 className="h-4 w-4 animate-spin" /> : <CornerDownLeft className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 space-y-3">
+              {activity === null ? (
+                <p className="py-2 text-center text-[12px] text-muted-foreground">Loading activity…</p>
+              ) : activity.length === 0 ? (
+                <p className="py-2 text-center text-[12px] text-muted-foreground">No activity yet — log the first touch above.</p>
+              ) : (
+                activity.map((a) => {
+                  const Icon = ACTIVITY_ICON[a.kind] ?? StickyNote;
+                  return (
+                    <div key={a.id} className="flex gap-2.5">
+                      <span className="mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded-full bg-secondary text-muted-foreground">
+                        <Icon className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[12px] font-semibold text-foreground">{a.kind}</span>
+                          <span className="flex-none text-[11px] text-muted-foreground">{timeAgo(a.at)}</span>
+                        </div>
+                        <p className="whitespace-pre-wrap break-words text-[13px] text-foreground/90">{a.note}</p>
+                        <span className="text-[11px] text-muted-foreground">{a.author}</span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   const header = deal?.property || deal?.company || deal?.name || initialName || "Deal";
   const sub = deal && deal.company && deal.company !== header ? deal.company : null;
 
@@ -463,6 +563,8 @@ export function DealDrawer({
             ) : null}
 
             <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} />
+
+            <ActivitySection />
 
             <DealProposals dealId={dealId} />
 
@@ -782,84 +884,6 @@ export function DealDrawer({
               ) : (
                 <p className="py-2 text-center text-[12px] text-muted-foreground">No recent client email found.</p>
               )}
-            </div>
-
-            {/* Activity — the deal's touch history, logged to Monday updates */}
-            <div className="border-t border-border pt-4">
-              <div className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Activity</div>
-
-              <div className="rounded-xl border border-border bg-panel p-2.5">
-                <div className="mb-2 flex flex-wrap gap-1">
-                  {ACTIVITY_KINDS.map((k) => {
-                    const Icon = ACTIVITY_ICON[k];
-                    const on = logKind === k;
-                    return (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setLogKind(k)}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                          on ? "border-accent/50 bg-accent-soft text-accent-foreground" : "border-border bg-panel text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" /> {k}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex items-end gap-1.5">
-                  <textarea
-                    rows={2}
-                    className={cn(inputCls, "resize-none")}
-                    placeholder={`Log a ${logKind.toLowerCase()}… (⌘↵ to save)`}
-                    value={logNote}
-                    onChange={(e) => setLogNote(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                        e.preventDefault();
-                        submitLog();
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={submitLog}
-                    disabled={!logNote.trim() || logging}
-                    aria-label="Log activity"
-                    className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-accent text-[hsl(30_25%_12%)] transition-opacity disabled:opacity-40"
-                  >
-                    {logging ? <Loader2 className="h-4 w-4 animate-spin" /> : <CornerDownLeft className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-3 space-y-3">
-                {activity === null ? (
-                  <p className="py-2 text-center text-[12px] text-muted-foreground">Loading activity…</p>
-                ) : activity.length === 0 ? (
-                  <p className="py-2 text-center text-[12px] text-muted-foreground">No activity yet — log the first touch above.</p>
-                ) : (
-                  activity.map((a) => {
-                    const Icon = ACTIVITY_ICON[a.kind] ?? StickyNote;
-                    return (
-                      <div key={a.id} className="flex gap-2.5">
-                        <span className="mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded-full bg-secondary text-muted-foreground">
-                          <Icon className="h-3.5 w-3.5" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="text-[12px] font-semibold text-foreground">{a.kind}</span>
-                            <span className="flex-none text-[11px] text-muted-foreground">{timeAgo(a.at)}</span>
-                          </div>
-                          <p className="whitespace-pre-wrap break-words text-[13px] text-foreground/90">{a.note}</p>
-                          <span className="text-[11px] text-muted-foreground">{a.author}</span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
             </div>
 
             <p className="pt-1 text-[11px] text-muted-foreground">
