@@ -13,7 +13,6 @@
 import { unstable_cache } from "next/cache";
 
 const MONDAY_API_URL = "https://api.monday.com/v2";
-const CACHE_TTL_SECONDS = 60; // Next's fetch revalidation, mirrors the Brief Tool tile.
 
 export type HubProject = {
   id: string;
@@ -128,7 +127,9 @@ export async function fetchProjectsForClient(
           cols: INCLUDE_COLUMNS,
         },
       }),
-      next: { revalidate: CACHE_TTL_SECONDS },
+      // No cache: the client page is force-dynamic and the deliverable links
+      // (and statuses) must reflect Monday the moment they change.
+      cache: "no-store",
     });
 
     if (!res.ok) {

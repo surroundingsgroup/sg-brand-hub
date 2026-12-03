@@ -285,10 +285,10 @@ function Deliverables({
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Open the deliverable"
-                      className="group/deliv inline-flex min-w-0 flex-1 items-center gap-1 font-medium text-foreground underline decoration-border underline-offset-2 transition-colors hover:decoration-foreground"
+                      className="group/deliv inline-flex min-w-0 flex-1 items-center gap-1 font-medium text-foreground underline decoration-accent/70 underline-offset-2 transition-colors hover:text-accent-foreground hover:decoration-accent"
                     >
                       <span className="truncate">{sub.name}</span>
-                      <ExternalLink className="h-3 w-3 flex-shrink-0 text-muted-foreground group-hover/deliv:text-foreground" />
+                      <ExternalLink className="h-3 w-3 flex-shrink-0 text-accent" />
                     </a>
                   ) : (
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">{sub.name}</span>
