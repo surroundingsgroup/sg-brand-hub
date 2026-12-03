@@ -10,7 +10,7 @@
 // the raw's EXIF orientation. HDR bracket sets (3 to 5 frames in a burst) are
 // grouped into one tile so you pick the whole stack at once.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Film, Image as ImageIcon, Layers, Plane, Play, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
@@ -385,9 +385,10 @@ function DroneVideoGrid({ clips, handles, picks, onPick }: { clips: ScannedFile[
   );
 }
 
-// A drone clip tile: a poster thumbnail drawn from the DJI .LRF proxy (the 4K
-// originals are 10-bit and do not decode in the browser). Click to play/scrub;
-// Exclude toggle below. Falls back to an icon when there is no decodable proxy.
+// A drone clip tile. Base is a poster thumbnail from the DJI .LRF proxy. Hover
+// and move the cursor left-to-right to scrub the clip (the proxy loads into a
+// paused <video> and we seek it to the cursor's x position); click opens the
+// full player. Exclude toggle below. Falls back to an icon with no proxy.
 function DroneClipCard({ file, handles, excluded, onToggle, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void; onOpen: () => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const h = file.proxyRelativePath ? handles.get(file.proxyRelativePath) : null;
@@ -395,16 +396,97 @@ function DroneClipCard({ file, handles, excluded, onToggle, onOpen }: { file: Sc
     const u = await videoPosterUrl(await h.getFile());
     return u ? { url: u } : null;
   });
+
+  const areaRef = useRef<HTMLButtonElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const [vsrc, setVsrc] = useState<string | null>(null);
+  const [hover, setHover] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  // Load the proxy into a <video> on first hover; tear it down on leave so only
+  // the clip under the cursor holds a video in memory.
+  const enter = useCallback(async () => {
+    setHover(true);
+    if (vsrc || !file.proxyRelativePath) return;
+    const h = handles.get(file.proxyRelativePath);
+    if (!h) return;
+    try {
+      const f = await h.getFile();
+      setVsrc(URL.createObjectURL(f.slice(0, f.size, "video/mp4")));
+    } catch {
+      /* fall back to the poster */
+    }
+  }, [vsrc, file.proxyRelativePath, handles]);
+
+  const leave = useCallback(() => {
+    setHover(false);
+    setReady(false);
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    setVsrc((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, []);
+
+  const scrub = useCallback(
+    (e: React.MouseEvent) => {
+      const v = videoRef.current;
+      const el = areaRef.current;
+      if (!v || !el || !ready || !v.duration) return;
+      const rect = el.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        try {
+          v.currentTime = x * v.duration;
+        } catch {
+          /* ignore mid-load seeks */
+        }
+      });
+    },
+    [ready]
+  );
+
+  useEffect(
+    () => () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    },
+    []
+  );
+
   return (
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", excluded && "opacity-50 ring-2 ring-rose-500")}>
-      <button type="button" onClick={onOpen} className="group relative block aspect-video w-full bg-secondary" title="Play and scrub">
+      <button
+        ref={areaRef}
+        type="button"
+        onClick={onOpen}
+        onMouseEnter={enter}
+        onMouseLeave={leave}
+        onMouseMove={scrub}
+        className="group relative block aspect-video w-full bg-secondary"
+        title="Hover to scrub, click to play"
+      >
         {url ? (
           <PreviewImg url={url} orientation={1} alt={file.name} />
         ) : (
           <div className="flex h-full items-center justify-center text-muted-foreground"><Plane className="h-6 w-6" /></div>
         )}
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white opacity-80 transition group-hover:bg-black/70 group-hover:opacity-100">
+        {vsrc && (
+          // eslint-disable-next-line jsx-a11y/media-has-caption
+          <video
+            ref={videoRef}
+            src={vsrc}
+            muted
+            playsInline
+            preload="auto"
+            onLoadedMetadata={() => setReady(true)}
+            className={cn("absolute inset-0 h-full w-full object-cover transition-opacity duration-150", hover && ready ? "opacity-100" : "opacity-0")}
+          />
+        )}
+        {/* Play affordance when idle; it gets out of the way while scrubbing. */}
+        <span className={cn("pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity", hover && ready ? "opacity-0" : "opacity-100")}>
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white">
             <Play className="h-5 w-5 translate-x-0.5" fill="currentColor" />
           </span>
         </span>
