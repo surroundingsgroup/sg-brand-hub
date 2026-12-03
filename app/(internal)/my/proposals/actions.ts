@@ -21,7 +21,7 @@ import {
   deleteProposal,
   type ProposalPatch,
 } from "@/lib/proposals/store";
-import { aiDraftProposal } from "@/lib/proposals/draft";
+import { aiDraftProposal, aiPolishSection } from "@/lib/proposals/draft";
 import { sendProposalEmail, type EmailResult } from "@/lib/proposals/email";
 import { isSalesRole } from "@/lib/sales-access";
 import type { Proposal, ProposalListItem, ProposalTemplate } from "@/lib/proposals/types";
@@ -113,6 +113,21 @@ export async function saveProposalAction(id: string, patch: ProposalPatch): Prom
     return { ok: true, proposal };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't save the proposal." };
+  }
+}
+
+// Clean up a single section's text (grammar, spelling, formatting) without
+// touching the proposal. The editor applies the returned text to local state,
+// so the rep reviews it and saves. Never changes figures, dates, or scope.
+export async function polishSectionAction(input: { title: string; body: string }): Promise<ProposalActionResult<{ text: string }>> {
+  const gate = await requireSales();
+  if (!gate.ok) return gate;
+  try {
+    const r = await aiPolishSection({ title: input.title ?? "", body: input.body ?? "" });
+    if (!r.ok) return { ok: false, error: r.reason };
+    return { ok: true, text: r.text };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Couldn't clean up the text." };
   }
 }
 

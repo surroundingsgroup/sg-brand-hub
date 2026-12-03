@@ -5,7 +5,9 @@
 // Pure presentational state — the parent owns persistence.
 
 import { useState } from "react";
-import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
+import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2 } from "lucide-react";
+import { polishSectionAction } from "@/app/(internal)/my/proposals/actions";
 import { computeTotals, money } from "@/lib/proposals/totals";
 import { parseBody } from "@/lib/proposals/richtext";
 import { statementOfWork, inferKindFromTerms, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
@@ -115,6 +117,11 @@ export function TermsEditor({
 // ── Sections ──────────────────────────────────────────────────────────────────
 
 export function SectionsEditor({ sections, onChange }: { sections: ProposalSection[]; onChange: (next: ProposalSection[]) => void }) {
+  // Section id being cleaned up, and the pre-cleanup body per section so a rep
+  // can undo a cleanup they don't like (keyed by id, so reordering is safe).
+  const [polishing, setPolishing] = useState<string | null>(null);
+  const [prevBody, setPrevBody] = useState<Record<string, string>>({});
+
   const update = (i: number, patch: Partial<ProposalSection>) => onChange(sections.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const remove = (i: number) => onChange(sections.filter((_, j) => j !== i));
   const move = (i: number, dir: -1 | 1) => {
@@ -125,6 +132,34 @@ export function SectionsEditor({ sections, onChange }: { sections: ProposalSecti
     onChange(next);
   };
   const add = () => onChange([...sections, { id: uid("s"), title: "New section", body: "" }]);
+
+  const cleanUp = async (i: number, s: ProposalSection) => {
+    if (polishing || !s.body.trim()) return;
+    setPolishing(s.id);
+    const r = await polishSectionAction({ title: s.title, body: s.body });
+    setPolishing(null);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    if (r.text.trim() === s.body.trim()) {
+      toast.message("Looks clean already", { description: "No changes needed." });
+      return;
+    }
+    setPrevBody((m) => ({ ...m, [s.id]: s.body }));
+    update(i, { body: r.text });
+    toast.success("Cleaned up. Review the preview, or undo.");
+  };
+  const undoClean = (i: number, id: string) => {
+    const prev = prevBody[id];
+    if (prev == null) return;
+    update(i, { body: prev });
+    setPrevBody((m) => {
+      const next = { ...m };
+      delete next[id];
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-3">
@@ -156,9 +191,27 @@ export function SectionsEditor({ sections, onChange }: { sections: ProposalSecti
             onChange={(e) => update(i, { body: e.target.value })}
             placeholder={"Write this section, or use Draft with AI.\n\n- Start a line with a dash for a bullet\n  - Indent two spaces for a sub-point\nA line directly above bullets becomes a bold heading."}
           />
-          <p className="mt-1.5 text-[11px] text-muted-foreground">
-            Use <code className="rounded bg-secondary px-1 py-0.5">-</code> for a bullet, indent two spaces for a sub-point, and a line just above bullets becomes a bold heading.
-          </p>
+          <div className="mt-1.5 flex items-start justify-between gap-3">
+            <p className="text-[11px] text-muted-foreground">
+              Use <code className="rounded bg-secondary px-1 py-0.5">-</code> for a bullet, indent two spaces for a sub-point, and a line just above bullets becomes a bold heading.
+            </p>
+            <div className="flex flex-none items-center gap-1.5">
+              {prevBody[s.id] != null ? (
+                <button type="button" onClick={() => undoClean(i, s.id)} className="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary">
+                  <Undo2 className="h-3.5 w-3.5" /> Undo
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => cleanUp(i, s)}
+                disabled={!!polishing || !s.body.trim()}
+                title="Fix grammar, spelling, and formatting with AI. Figures, dates, and names are left unchanged."
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2 py-1 text-[11px] font-medium text-foreground hover:bg-secondary disabled:opacity-40"
+              >
+                {polishing === s.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} Clean up
+              </button>
+            </div>
+          </div>
           {s.body.trim() ? <BulletPreview body={s.body} /> : null}
         </div>
       ))}
