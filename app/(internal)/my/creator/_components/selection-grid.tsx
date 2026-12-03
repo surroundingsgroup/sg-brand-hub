@@ -11,7 +11,7 @@
 // grouped into one tile so you pick the whole stack at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, Layers, Plane, Play, Star, X } from "lucide-react";
+import { Check, Film, Image as ImageIcon, Layers, MessageSquare, Plane, Play, Star, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
@@ -19,7 +19,18 @@ import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
 import { videoPosterUrl } from "../_lib/video-preview";
 import { DroneVideoLightbox } from "./drone-video-lightbox";
 import { PhotoLightbox, type LightboxItem } from "./photo-lightbox";
+import { CommentField } from "./comment-field";
 import { cn } from "@/lib/utils";
+
+// A small badge shown on a tile that carries a creator note. Bottom-left so it
+// clears the pick tag (top-left) and the star (top-right).
+function CommentDot() {
+  return (
+    <span className="pointer-events-none absolute bottom-1.5 left-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white" title="Has a note">
+      <MessageSquare className="h-3 w-3" />
+    </span>
+  );
+}
 
 type Picks = Record<string, FilePick>;
 type Loaded = { url: string; orientation?: number };
@@ -78,6 +89,8 @@ export function SelectionGrid({
   onPick,
   stars,
   onStar,
+  comments,
+  onComment,
   onBulkPhotos,
 }: {
   files: ScannedFile[];
@@ -86,6 +99,8 @@ export function SelectionGrid({
   onPick: (relativePath: string, pick: FilePick) => void;
   stars: Record<string, boolean>;
   onStar: (relativePath: string) => void;
+  comments: Record<string, string>;
+  onComment: (relativePath: string, text: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
 }) {
   const cameraVideos = files.filter((f) => f.kind === "video" && !f.isDrone);
@@ -101,7 +116,7 @@ export function SelectionGrid({
           <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Tap a clip to mark it. Unmarked clips upload as Unflagged." />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {cameraVideos.map((f) => (
-              <ClipCard key={f.relativePath} file={f} handles={handles} pick={picks[f.relativePath] ?? "none"} onPick={onPick} starred={!!stars[f.relativePath]} onStar={() => onStar(f.relativePath)} />
+              <ClipCard key={f.relativePath} file={f} handles={handles} pick={picks[f.relativePath] ?? "none"} onPick={onPick} starred={!!stars[f.relativePath]} onStar={() => onStar(f.relativePath)} comment={comments[f.relativePath] ?? ""} onComment={(t) => onComment(f.relativePath, t)} />
             ))}
           </div>
         </section>
@@ -115,14 +130,14 @@ export function SelectionGrid({
             <BulkButton onClick={() => onBulkPhotos("skip")}>Skip all</BulkButton>
             <BulkButton onClick={() => onBulkPhotos("none")}>Clear</BulkButton>
           </div>
-          <PhotoList photos={photos} handles={handles} picks={picks} onPick={onPick} />
+          <PhotoList photos={photos} handles={handles} picks={picks} onPick={onPick} comments={comments} onComment={onComment} />
         </section>
       )}
 
       {droneVideos.length > 0 && (
         <section>
           <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone clips into RAW/Video/Drone. Click a clip to play and scrub it; Exclude anything you do not want uploaded. (Drone photos are in Photos above.)" />
-          <DroneVideoGrid clips={droneVideos} handles={handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} />
+          <DroneVideoGrid clips={droneVideos} handles={handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} />
         </section>
       )}
     </div>
@@ -163,7 +178,7 @@ function StarButton({ starred, onClick }: { starred: boolean; onClick: () => voi
   );
 }
 
-function ClipCard({ file, handles, pick, onPick, starred, onStar }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; starred: boolean; onStar: () => void }) {
+function ClipCard({ file, handles, pick, onPick, starred, onStar, comment, onComment }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; starred: boolean; onStar: () => void; comment: string; onComment: (t: string) => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const u = await thumbnailUrl(handles, file.thumbnailRelativePath);
     return u ? { url: u } : null;
@@ -175,6 +190,7 @@ function ClipCard({ file, handles, pick, onPick, starred, onStar }: { file: Scan
       <div className="relative aspect-video bg-secondary">
         {url ? <PreviewImg url={url} orientation={1} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
         <StarButton starred={starred} onClick={onStar} />
+        {comment.trim() && <CommentDot />}
         {pick === "on-camera" && <Tag className="bg-emerald-600">On-Camera</Tag>}
         {pick === "b-roll" && <Tag className="bg-sky-600">B-Roll</Tag>}
         {pick === "talking-head" && <Tag className="bg-amber-600">Talking Head</Tag>}
@@ -192,6 +208,9 @@ function ClipCard({ file, handles, pick, onPick, starred, onStar }: { file: Scan
           <PickButton active={pick === "b-roll"} tone="sky" onClick={() => set("b-roll")}>B-Roll</PickButton>
           <PickButton active={pick === "talking-head"} tone="amber" onClick={() => set("talking-head")}>Talking Head</PickButton>
           <PickButton active={pick === "ng"} tone="rose" onClick={() => set("ng")}>NG</PickButton>
+        </div>
+        <div className="mt-2">
+          <CommentField value={comment} onChange={onComment} />
         </div>
       </div>
     </div>
@@ -262,7 +281,7 @@ function buildUnits(photos: ScannedFile[], groups: Map<string, string>): PhotoUn
 
 // Photos can number in the thousands; keep the default render cheap. The grid
 // mounts only when expanded, renders in pages, and decodes each preview lazily.
-function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void }) {
+function PhotoList({ photos, handles, picks, onPick, comments, onComment }: { photos: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; comments: Record<string, string>; onComment: (relativePath: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(150);
   const groups = useMemo(() => photoHdrGroups(photos), [photos]);
@@ -289,9 +308,9 @@ function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; 
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
             {units.slice(0, limit).map((u, i) =>
               u.kind === "stack" ? (
-                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} onOpen={() => setLightbox(i)} />
+                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} hasComment={!!comments[u.files[0].relativePath]?.trim()} onOpen={() => setLightbox(i)} />
               ) : (
-                <PhotoCard key={u.file.relativePath} file={u.file} handles={handles} pick={picks[u.file.relativePath] ?? "none"} onPick={onPick} onOpen={() => setLightbox(i)} />
+                <PhotoCard key={u.file.relativePath} file={u.file} handles={handles} pick={picks[u.file.relativePath] ?? "none"} onPick={onPick} hasComment={!!comments[u.file.relativePath]?.trim()} onOpen={() => setLightbox(i)} />
               )
             )}
           </div>
@@ -303,13 +322,13 @@ function PhotoList({ photos, handles, picks, onPick }: { photos: ScannedFile[]; 
         </div>
       )}
       {lightbox !== null && (
-        <PhotoLightbox items={items} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} onClose={() => setLightbox(null)} />
+        <PhotoLightbox items={items} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} comments={comments} onComment={onComment} onClose={() => setLightbox(null)} />
       )}
     </div>
   );
 }
 
-function PhotoCard({ file, handles, pick, onPick, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; onOpen: () => void }) {
+function PhotoCard({ file, handles, pick, onPick, hasComment, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; hasComment: boolean; onOpen: () => void }) {
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(file.relativePath);
     if (!h) return null;
@@ -321,6 +340,7 @@ function PhotoCard({ file, handles, pick, onPick, onOpen }: { file: ScannedFile;
         {url ? <PreviewImg url={url} orientation={orientation} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImageIcon className="h-5 w-5" /></div>}
         {pick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
         {pick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
+        {hasComment && <CommentDot />}
       </button>
       <div className="p-1.5">
         <div className="truncate text-[10px] text-muted-foreground" title={file.name}>{file.name}</div>
@@ -339,7 +359,7 @@ function PhotoCard({ file, handles, pick, onPick, onOpen }: { file: ScannedFile;
 
 // One tile for an HDR bracket set: a single preview (the middle frame) and a
 // Select/Skip that applies to every frame in the stack at once.
-function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; onOpen: () => void }) {
+function StackCard({ files, handles, picks, onPick, hasComment, onOpen }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; hasComment: boolean; onOpen: () => void }) {
   const rep = files[0]; // first frame of the bracket is the well-exposed base shot
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(rep.relativePath);
@@ -361,6 +381,7 @@ function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFi
         </span>
         {groupPick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
         {groupPick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
+        {hasComment && <CommentDot />}
       </button>
       <div className="p-1.5">
         <div className="truncate text-[10px] text-muted-foreground" title={files.map((f) => f.name).join(", ")}>
@@ -381,7 +402,7 @@ function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFi
 
 // The drone-clip grid plus its player. Clicking a tile opens the lightbox at
 // that clip to play and scrub it.
-function DroneVideoGrid({ clips, handles, picks, onPick, stars, onStar }: { clips: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (relativePath: string, pick: FilePick) => void; stars: Record<string, boolean>; onStar: (relativePath: string) => void }) {
+function DroneVideoGrid({ clips, handles, picks, onPick, stars, onStar, comments, onComment }: { clips: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (relativePath: string, pick: FilePick) => void; stars: Record<string, boolean>; onStar: (relativePath: string) => void; comments: Record<string, string>; onComment: (relativePath: string, text: string) => void }) {
   const [lightbox, setLightbox] = useState<number | null>(null);
   return (
     <>
@@ -395,12 +416,13 @@ function DroneVideoGrid({ clips, handles, picks, onPick, stars, onStar }: { clip
             onToggle={() => onPick(f.relativePath, (picks[f.relativePath] ?? "none") === "ng" ? "none" : "ng")}
             starred={!!stars[f.relativePath]}
             onStar={() => onStar(f.relativePath)}
+            hasComment={!!comments[f.relativePath]?.trim()}
             onOpen={() => setLightbox(i)}
           />
         ))}
       </div>
       {lightbox !== null && (
-        <DroneVideoLightbox clips={clips} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} onClose={() => setLightbox(null)} />
+        <DroneVideoLightbox clips={clips} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} onClose={() => setLightbox(null)} />
       )}
     </>
   );
@@ -410,7 +432,7 @@ function DroneVideoGrid({ clips, handles, picks, onPick, stars, onStar }: { clip
 // and move the cursor left-to-right to scrub the clip (the proxy loads into a
 // paused <video> and we seek it to the cursor's x position); click opens the
 // full player. Exclude toggle below. Falls back to an icon with no proxy.
-function DroneClipCard({ file, handles, excluded, onToggle, starred, onStar, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void; starred: boolean; onStar: () => void; onOpen: () => void }) {
+function DroneClipCard({ file, handles, excluded, onToggle, starred, onStar, hasComment, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void; starred: boolean; onStar: () => void; hasComment: boolean; onOpen: () => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const h = file.proxyRelativePath ? handles.get(file.proxyRelativePath) : null;
     if (!h) return null;
@@ -514,6 +536,7 @@ function DroneClipCard({ file, handles, excluded, onToggle, starred, onStar, onO
         {excluded && <Tag className="bg-rose-600">Excluded</Tag>}
       </button>
       <StarButton starred={starred} onClick={onStar} />
+      {hasComment && <CommentDot />}
       <div className="p-2">
         <div className="truncate text-[12px] font-medium text-foreground" title={file.name}>{file.name}</div>
         <div className="mt-1.5 flex items-center justify-between gap-2">

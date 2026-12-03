@@ -9,6 +9,7 @@ import { ChevronLeft, ChevronRight, Star, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { formatBytes } from "@/lib/creator/plan";
 import type { FsFileHandle } from "../_lib/scan";
+import { CommentField } from "./comment-field";
 import { cn } from "@/lib/utils";
 
 async function proxyObjectUrl(handles: Map<string, FsFileHandle>, file: ScannedFile): Promise<string | null> {
@@ -32,6 +33,8 @@ export function DroneVideoLightbox({
   onPick,
   stars,
   onStar,
+  comments,
+  onComment,
   onClose,
 }: {
   clips: ScannedFile[];
@@ -41,6 +44,8 @@ export function DroneVideoLightbox({
   onPick: (relativePath: string, pick: FilePick) => void;
   stars: Record<string, boolean>;
   onStar: (relativePath: string) => void;
+  comments: Record<string, string>;
+  onComment: (relativePath: string, text: string) => void;
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(startIndex);
@@ -91,6 +96,9 @@ export function DroneVideoLightbox({
   // to the video element (play/pause) when it has focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Don't fire shortcuts while typing a note.
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         prev();
@@ -137,23 +145,28 @@ export function DroneVideoLightbox({
         </button>
       </div>
 
-      {/* Footer: note + Exclude */}
-      <div className="flex items-center justify-center gap-3 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
-        <span className="hidden text-[12px] text-white/50 lg:inline">Proxy preview; the 4K clip uploads. ← → move · s star · x exclude</span>
-        <button
-          type="button"
-          onClick={toggleStar}
-          className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", starred ? "bg-amber-500 text-black" : "bg-white/15 text-white hover:bg-white/25")}
-        >
-          <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"}
-        </button>
-        <button
-          type="button"
-          onClick={toggle}
-          className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", excluded ? "bg-rose-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}
-        >
-          <X className="h-4 w-4" /> {excluded ? "Excluded (click to keep)" : "Exclude"}
-        </button>
+      {/* Footer: note, star, exclude */}
+      <div className="flex flex-col items-center gap-2 px-4 py-3" onClick={(e) => e.stopPropagation()}>
+        <div className="w-full max-w-xl">
+          <CommentField value={comments[clip.relativePath] ?? ""} onChange={(t) => onComment(clip.relativePath, t)} dark placeholder="Add a note for the editor (saved beside this clip in Dropbox)" />
+        </div>
+        <div className="flex items-center justify-center gap-3 text-white">
+          <span className="hidden text-[12px] text-white/50 lg:inline">Proxy preview; the 4K clip uploads. ← → move · s star · x exclude</span>
+          <button
+            type="button"
+            onClick={toggleStar}
+            className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", starred ? "bg-amber-500 text-black" : "bg-white/15 text-white hover:bg-white/25")}
+          >
+            <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"}
+          </button>
+          <button
+            type="button"
+            onClick={toggle}
+            className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", excluded ? "bg-rose-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}
+          >
+            <X className="h-4 w-4" /> {excluded ? "Excluded (click to keep)" : "Exclude"}
+          </button>
+        </div>
       </div>
     </div>
   );

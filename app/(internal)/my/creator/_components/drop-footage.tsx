@@ -40,6 +40,9 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   // Video clips the creator starred as keepers (by relativePath). A starred clip
   // also copies into the flat Video Selects folder.
   const [stars, setStars] = useState<Record<string, boolean>>({});
+  // Per-file notes (by relativePath), written to Dropbox as a sidecar
+  // <filename>.txt next to the file on upload.
+  const [comments, setComments] = useState<Record<string, string>>({});
   // Source files the creator unchecked in the curation tree (by relativePath).
   // Excluded files never reach the plan, the selection grid, or the upload.
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
@@ -102,6 +105,9 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const toggleStar = useCallback((relativePath: string) => {
     setStars((prev) => ({ ...prev, [relativePath]: !prev[relativePath] }));
   }, []);
+  const setComment = useCallback((relativePath: string, text: string) => {
+    setComments((prev) => ({ ...prev, [relativePath]: text }));
+  }, []);
   const toggleSource = useCallback((paths: string[], exclude: boolean) => {
     setExcluded((prev) => {
       const next = new Set(prev);
@@ -145,6 +151,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
       setScan(out);
       setExcluded(defaultExcluded(out.files));
       setStars({});
+      setComments({});
     } catch (e) {
       setFolderError(`Could not read the card: ${(e as Error).message}`);
       setPhase("intro");
@@ -165,7 +172,9 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   }
 
   function tasksFromPlan(p: UploadPlan, folderPath: string): UploadTask[] {
-    return p.items.filter((i) => i.upload).map((i) => ({ relativePath: i.relativePath, name: i.name, bytes: i.bytes, destFolders: i.destFolders }));
+    return p.items
+      .filter((i) => i.upload)
+      .map((i) => ({ relativePath: i.relativePath, name: i.name, bytes: i.bytes, destFolders: i.destFolders, comment: comments[i.relativePath]?.trim() || null }));
   }
 
   async function startUpload() {
@@ -371,6 +380,8 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
           onPick={setPick}
           stars={stars}
           onStar={toggleStar}
+          comments={comments}
+          onComment={setComment}
           onBulkPhotos={bulkPhotos}
           folder={folder}
           folderError={folderError}
@@ -455,6 +466,8 @@ function ReviewStep({
   onPick,
   stars,
   onStar,
+  comments,
+  onComment,
   onBulkPhotos,
   folder,
   folderError,
@@ -471,6 +484,8 @@ function ReviewStep({
   onPick: (p: string, pick: FilePick) => void;
   stars: Record<string, boolean>;
   onStar: (relativePath: string) => void;
+  comments: Record<string, string>;
+  onComment: (relativePath: string, text: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
   folder: Folder | null;
   folderError: string | null;
@@ -515,7 +530,7 @@ function ReviewStep({
         )}
       </div>
 
-      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} onBulkPhotos={onBulkPhotos} />
+      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} onBulkPhotos={onBulkPhotos} />
 
       <div className="sticky bottom-4 flex items-center justify-between gap-3 rounded-xl bg-panel/95 p-3 shadow-panel backdrop-blur">
         <span className="text-[12px] text-muted-foreground">Keep this tab open during upload.</span>

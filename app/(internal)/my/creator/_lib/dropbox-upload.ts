@@ -26,6 +26,7 @@ export type UploadTask = {
   name: string;
   bytes: number;
   destFolders: string[]; // 1, or 2 for a photo select (second is a server-side copy)
+  comment?: string | null; // creator note -> sidecar <name>.txt next to the file
 };
 
 export type UploadProgress = {
@@ -164,6 +165,17 @@ export class FootageUploader {
     await this.supabase.from("creator_upload_files").update(patch).eq("upload_id", this.uploadId).eq("source_relative_path", source);
   }
 
+  // Upload a small text file (a creator note sidecar) in one call.
+  private async uploadText(path: string, text: string) {
+    const bytes = new TextEncoder().encode(text);
+    const res = await this.dbx(
+      `${CONTENT}/files/upload`,
+      { "Dropbox-API-Arg": apiArg({ path, mode: "add", autorename: true, mute: true }), "Content-Type": "application/octet-stream" },
+      bytes
+    );
+    if (!res.ok) throw new Error(`note upload failed (${res.status})`);
+  }
+
   // Upload one file's bytes to destFolders[0], verify the hash, then copy to any
   // extra destination folders (photo selects).
   private async uploadOne(task: UploadTask) {
@@ -233,6 +245,20 @@ export class FootageUploader {
       const to = joinDropbox(this.projectPath, task.destFolders[i], task.name);
       const copy = await this.dbx(`${RPC}/files/copy_v2`, { "Content-Type": "application/json" }, JSON.stringify({ from_path: committed.path_display ?? dest0, to_path: to, autorename: true }));
       if (!copy.ok) throw new Error(`copy to selects failed (${copy.status})`);
+    }
+
+    // Creator note -> a sidecar <name>.txt next to the file in each folder it
+    // landed in, so the editor sees it by the footage. Best-effort: a note that
+    // fails to upload never fails the clip itself.
+    if (task.comment && task.comment.trim()) {
+      const note = `${task.name}\n\nCreator note:\n${task.comment.trim()}\n`;
+      for (const folder of task.destFolders) {
+        try {
+          await this.uploadText(joinDropbox(this.projectPath, folder, `${task.name}.txt`), note);
+        } catch {
+          /* best-effort */
+        }
+      }
     }
 
     await this.setFileStatus(task.relativePath, { status: "done", content_hash: localHash, dropbox_session: null });
