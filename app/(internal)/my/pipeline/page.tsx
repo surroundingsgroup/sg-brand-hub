@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChevronLeft, KanbanSquare, ArrowUpRight, UserSearch, Contact, TrendingUp } from "lucide-react";
+import { ChevronLeft, KanbanSquare, ArrowUpRight, UserSearch, Contact, TrendingUp, FileText } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
@@ -66,6 +66,12 @@ export default async function PipelinePage() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
           >
             <UserSearch className="h-3.5 w-3.5" /> Prospects
+          </Link>
+          <Link
+            href="/my/proposals"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground shadow-panel hover:bg-secondary"
+          >
+            <FileText className="h-3.5 w-3.5" /> Proposals
           </Link>
           <a
             href={DEALS_BOARD_URL}
