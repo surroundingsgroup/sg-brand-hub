@@ -37,6 +37,9 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const [supported, setSupported] = useState(true);
   const [scan, setScan] = useState<ScanOutput | null>(null);
   const [picks, setPicks] = useState<Record<string, FilePick>>({});
+  // Video clips the creator starred as keepers (by relativePath). A starred clip
+  // also copies into the flat Video Selects folder.
+  const [stars, setStars] = useState<Record<string, boolean>>({});
   // Source files the creator unchecked in the curation tree (by relativePath).
   // Excluded files never reach the plan, the selection grid, or the upload.
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
@@ -86,15 +89,18 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
     return excluded.size ? scan.files.filter((f) => !excluded.has(f.relativePath)) : scan.files;
   }, [scan, excluded]);
 
-  // The plan, recomputed whenever the picks or the included set change.
+  // The plan, recomputed whenever the picks, stars, or included set change.
   const plan: UploadPlan | null = useMemo(() => {
     if (!scan) return null;
-    const withPicks: ScannedFile[] = includedFiles.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none" }));
+    const withPicks: ScannedFile[] = includedFiles.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none", starred: stars[f.relativePath] ?? false }));
     return buildPlan(withPicks, { initials });
-  }, [scan, includedFiles, picks, initials]);
+  }, [scan, includedFiles, picks, stars, initials]);
 
   const setPick = useCallback((relativePath: string, pick: FilePick) => {
     setPicks((prev) => ({ ...prev, [relativePath]: pick }));
+  }, []);
+  const toggleStar = useCallback((relativePath: string) => {
+    setStars((prev) => ({ ...prev, [relativePath]: !prev[relativePath] }));
   }, []);
   const toggleSource = useCallback((paths: string[], exclude: boolean) => {
     setExcluded((prev) => {
@@ -138,6 +144,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
       const out = await scanCard(dir);
       setScan(out);
       setExcluded(defaultExcluded(out.files));
+      setStars({});
     } catch (e) {
       setFolderError(`Could not read the card: ${(e as Error).message}`);
       setPhase("intro");
@@ -362,6 +369,8 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
           onToggleSource={toggleSource}
           picks={picks}
           onPick={setPick}
+          stars={stars}
+          onStar={toggleStar}
           onBulkPhotos={bulkPhotos}
           folder={folder}
           folderError={folderError}
@@ -444,6 +453,8 @@ function ReviewStep({
   onToggleSource,
   picks,
   onPick,
+  stars,
+  onStar,
   onBulkPhotos,
   folder,
   folderError,
@@ -458,6 +469,8 @@ function ReviewStep({
   onToggleSource: (paths: string[], exclude: boolean) => void;
   picks: Record<string, FilePick>;
   onPick: (p: string, pick: FilePick) => void;
+  stars: Record<string, boolean>;
+  onStar: (relativePath: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
   folder: Folder | null;
   folderError: string | null;
@@ -502,7 +515,7 @@ function ReviewStep({
         )}
       </div>
 
-      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} onBulkPhotos={onBulkPhotos} />
+      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} onBulkPhotos={onBulkPhotos} />
 
       <div className="sticky bottom-4 flex items-center justify-between gap-3 rounded-xl bg-panel/95 p-3 shadow-panel backdrop-blur">
         <span className="text-[12px] text-muted-foreground">Keep this tab open during upload.</span>
