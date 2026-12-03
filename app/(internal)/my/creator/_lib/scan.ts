@@ -109,6 +109,31 @@ export type ScanOutput = {
   warnings: string[];
 };
 
+// Prefix every path in a scan so a second card's files never collide with the
+// first's. relativePath is an internal key only (Dropbox destinations use the
+// file name, not the path), so prefixing is safe for routing and upload. Used
+// when the creator adds another card to the same upload.
+export function prefixScan(out: ScanOutput, prefix: string): ScanOutput {
+  const pre = (rp: string | null | undefined): string | null => (rp ? `${prefix}/${rp}` : rp ?? null);
+  const files: ScannedFile[] = out.files.map((f) => ({
+    ...f,
+    relativePath: `${prefix}/${f.relativePath}`,
+    sidecarRelativePath: pre(f.sidecarRelativePath),
+    thumbnailRelativePath: pre(f.thumbnailRelativePath),
+    proxyRelativePath: pre(f.proxyRelativePath),
+  }));
+  const handles = new Map<string, FsFileHandle>();
+  for (const [k, v] of out.handles) handles.set(`${prefix}/${k}`, v);
+  return { files, handles, totalFiles: out.totalFiles, warnings: out.warnings };
+}
+
+// Merge a second scan into the first (files, handles, totals, warnings).
+export function mergeScans(a: ScanOutput, b: ScanOutput): ScanOutput {
+  const handles = new Map(a.handles);
+  for (const [k, v] of b.handles) handles.set(k, v);
+  return { files: [...a.files, ...b.files], handles, totalFiles: a.totalFiles + b.totalFiles, warnings: [...a.warnings, ...b.warnings] };
+}
+
 async function collect(dir: FsDirHandle, prefix: string, out: RawEntry[]): Promise<void> {
   for await (const entry of dir.values()) {
     if (entry.name.startsWith(".")) continue; // .DS_Store, AppleDouble, etc.
