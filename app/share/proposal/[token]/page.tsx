@@ -124,8 +124,8 @@ export default async function ProposalSharePage({ params }: { params: { token: s
           sectionNumber={String(content.sections.length + 1).padStart(2, "0")}
           headingStyle={headingStyle}
           theme={{ ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg: readableOn(accent) }}
-          contactName={p.client_contact_name}
-          contactEmail={p.client_contact_email}
+          contactName={p.signer_name || p.client_contact_name}
+          contactEmail={p.signer_email || p.client_contact_email}
           terms={content.terms ? (
             <section className="mt-14 border-t pt-10" style={{ borderColor: line }}>
               <h2 className="text-[16px] font-bold tracking-wide" style={{ ...headingStyle, color: headingColor }}>Terms</h2>

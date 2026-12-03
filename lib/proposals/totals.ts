@@ -36,11 +36,13 @@ export function computeTotals(content: ProposalContent, discount = 0, selected: 
     if (li.recurring) recurring += lineTotal(li);
     else subtotal += lineTotal(li);
   }
-  const d = Number(discount) || 0;
+  // Clamp to [0, subtotal]: a negative discount would otherwise inflate the total
+  // above the subtotal while the discount row stays hidden by the `> 0` gate.
+  const d = Math.min(Math.max(0, Number(discount) || 0), subtotal);
   return {
     subtotal,
     recurring,
-    discount: Math.min(d, subtotal),
+    discount: d,
     total: Math.max(0, subtotal - d),
   };
 }

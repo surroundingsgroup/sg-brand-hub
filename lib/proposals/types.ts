@@ -38,6 +38,14 @@ export type ProposalContent = {
   lineItems: ProposalLineItem[];
   terms?: string;
   notes?: string;
+  // Protected-terms metadata (the `terms` text itself is what's shown/frozen):
+  //   termsKind    "retainer" | "one_time" | "change_order" — which SOW was built
+  //   termsVariant retainer term variant ("standard" | "six_sixty" | "six_thirty")
+  //   termsCustom  true once a rep free-text-edits the terms away from the preset
+  // These describe `terms`; they are not part of the content hash.
+  termsKind?: string;
+  termsVariant?: string;
+  termsCustom?: boolean;
   // The client's chosen set of selectable line-item ids, recorded at acceptance.
   // Not part of the content hash (it is a choice, not the offered content).
   acceptedSelection?: string[];
@@ -67,6 +75,12 @@ export type Proposal = {
   client_name: string | null;
   client_contact_name: string | null;
   client_contact_email: string | null;
+
+  // Signer, when the point of contact is not the one who signs. Optional; the
+  // accept page pre-fills with the signer (falling back to the contact), and the
+  // actual typed signature is still recorded in accepted_by_name / signature_name.
+  signer_name: string | null;
+  signer_email: string | null;
 
   status: ProposalStatus;
   content: ProposalContent;
@@ -155,6 +169,9 @@ export function normalizeContent(raw: unknown): ProposalContent {
       : [],
     terms: typeof c.terms === "string" ? c.terms : "",
     notes: typeof c.notes === "string" ? c.notes : "",
+    termsKind: typeof c.termsKind === "string" ? c.termsKind : undefined,
+    termsVariant: typeof c.termsVariant === "string" ? c.termsVariant : undefined,
+    termsCustom: c.termsCustom === true ? true : undefined,
     acceptedSelection: Array.isArray(c.acceptedSelection)
       ? c.acceptedSelection.filter((x): x is string => typeof x === "string")
       : undefined,

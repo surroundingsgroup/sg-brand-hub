@@ -4,8 +4,18 @@
 // token is the auth, and every call runs through the service-role admin client
 // inside lib/proposals/store. Accept/decline also log back to the Monday deal.
 
+import { headers } from "next/headers";
 import { recordProposalView, acceptProposal, declineProposal } from "@/lib/proposals/store";
 import { logDealActivity } from "@/lib/monday/pipeline-board";
+
+// Best-effort client IP for the acceptance audit trail (behind Vercel's proxy the
+// real client is the first entry in x-forwarded-for).
+function clientIp(): string | null {
+  const h = headers();
+  const fwd = h.get("x-forwarded-for");
+  if (fwd) return fwd.split(",")[0].trim() || null;
+  return h.get("x-real-ip");
+}
 
 export async function recordViewAction(token: string, meta: { userAgent?: string | null; referrer?: string | null }): Promise<void> {
   try {
@@ -25,7 +35,7 @@ export async function acceptProposalAction(
   if (!signature) return { ok: false, error: "Please type your name as a signature to accept." };
   const selection = Array.isArray(input.selection) ? input.selection.filter((x) => typeof x === "string") : null;
 
-  const r = await acceptProposal(token, { name, email: input.email ?? null, signature, selection });
+  const r = await acceptProposal(token, { name, email: input.email ?? null, signature, selection, ip: clientIp() });
   if (!r.ok) return r;
   try {
     const who = input.email ? `${name} (${input.email})` : name;

@@ -37,7 +37,7 @@ const styles = StyleSheet.create({
 
   // Fixed column widths (content = Letter 612 - 128 padding = 484; rows pad 13 each side -> 458).
   // Columns sum to ~444 (< 458 content width) so react-pdf never sub-pixel-wraps a row.
-  invTable: { marginTop: 14 },
+  invTable: { marginTop: 0 },
   invHead: { flexDirection: "row", alignItems: "center", minHeight: 26, paddingVertical: 7, paddingHorizontal: 13 },
   invHeadItem: { width: 316, fontSize: 8, letterSpacing: 1.1, fontFamily: "Helvetica-Bold" },
   invHeadQty: { width: 38, textAlign: "right", fontSize: 8, letterSpacing: 1.1, fontFamily: "Helvetica-Bold" },
@@ -121,22 +121,24 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
           ...parseBody(s.body).map((b, j) => pdfBlock(b, `${s.id}-b${j}`, headingColor)),
         ])}
 
-        {/* Investment heading + table are one wrap={false} block so react-pdf keeps
-            them together, moving the whole thing to the next page rather than ever
-            splitting the title from its table. */}
+        {/* Investment. The heading + table header are one wrap={false} block so the
+            title never orphans from the top of the table; the item rows then FLOW and
+            page-break between items (each item is itself wrap={false} so a row and its
+            description stay together). A long line-item list used to be clipped when
+            the whole block was wrap={false}. */}
         {c.lineItems.length > 0 ? (
-          <View wrap={false}>
-            <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
-            <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
-
-            <View style={styles.invTable}>
-              {/* Header */}
-              <View style={[styles.invHead, { backgroundColor: tableHeadBg }]}>
+          <View>
+            <View wrap={false}>
+              <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
+              <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
+              <View style={[styles.invHead, { backgroundColor: tableHeadBg, marginTop: 14 }]}>
                 <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
                 <Text style={[styles.invHeadQty, { color: tableHeadFg }]}>QTY</Text>
                 <Text style={[styles.invHeadPrice, { color: tableHeadFg }]}>PRICE</Text>
               </View>
+            </View>
 
+            <View style={styles.invTable}>
               {/* Line items, grouped. Fixed-width Text columns in a min-height row, with
                   the description as a sibling line (react-pdf collapses a flex row whose
                   child View wraps). Selectable items get a checkbox reflecting the
@@ -148,49 +150,53 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
                   const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
                   const checked = isIncluded(li, null);
                   out.push(
-                    <View key={`${li.id}-row`} style={styles.invItemRow}>
-                      {hasSelectable ? (
-                        <View style={styles.invCheckCell}>
-                          {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
-                        </View>
-                      ) : null}
-                      <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label || "Item"}</Text>
-                      <Text style={styles.invItemQty}>{li.qty}</Text>
-                      <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
+                    <View key={`${li.id}-item`} wrap={false}>
+                      <View style={styles.invItemRow}>
+                        {hasSelectable ? (
+                          <View style={styles.invCheckCell}>
+                            {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
+                          </View>
+                        ) : null}
+                        <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label || "Item"}</Text>
+                        <Text style={styles.invItemQty}>{li.qty}</Text>
+                        <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
+                      </View>
+                      {li.description ? <Text style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{li.description}</Text> : null}
                     </View>
                   );
-                  if (li.description) out.push(<Text key={`${li.id}-desc`} style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{li.description}</Text>);
                 }
                 return out;
               })}
 
-              {/* Subtotal + discount */}
-              {hasOneTime && totals.discount > 0 ? (
-                <>
-                  <View style={styles.invSubRow}>
-                    <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
-                    <Text style={[styles.invSubValue, { color: INK }]}>{money(totals.subtotal, proposal.currency)}</Text>
-                  </View>
-                  <View style={styles.invSubRow}>
-                    <Text style={[styles.invSubLabel, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>Discount</Text>
-                    <Text style={[styles.invSubValue, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>-{money(totals.discount, proposal.currency)}</Text>
-                  </View>
-                </>
-              ) : null}
+              {/* Subtotal + discount + totals kept together so they never split across
+                  a page or orphan a label from its value. */}
+              <View wrap={false}>
+                {hasOneTime && totals.discount > 0 ? (
+                  <>
+                    <View style={styles.invSubRow}>
+                      <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
+                      <Text style={[styles.invSubValue, { color: INK }]}>{money(totals.subtotal, proposal.currency)}</Text>
+                    </View>
+                    <View style={styles.invSubRow}>
+                      <Text style={[styles.invSubLabel, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>Discount</Text>
+                      <Text style={[styles.invSubValue, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>-{money(totals.discount, proposal.currency)}</Text>
+                    </View>
+                  </>
+                ) : null}
 
-              {/* Total rows */}
-              {hasOneTime ? (
-                <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg }]}>
-                  <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>{hasRecurring ? "ONE-TIME TOTAL" : "TOTAL"}</Text>
-                  <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.total, proposal.currency)}</Text>
-                </View>
-              ) : null}
-              {hasRecurring ? (
-                <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg, borderTopWidth: hasOneTime ? 0.5 : 0, borderTopColor: "rgba(255,255,255,0.2)" }]}>
-                  <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>MONTHLY TOTAL</Text>
-                  <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
-                </View>
-              ) : null}
+                {hasOneTime ? (
+                  <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg }]}>
+                    <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>{hasRecurring ? "ONE-TIME TOTAL" : "TOTAL"}</Text>
+                    <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.total, proposal.currency)}</Text>
+                  </View>
+                ) : null}
+                {hasRecurring ? (
+                  <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg, borderTopWidth: hasOneTime ? 0.5 : 0, borderTopColor: "rgba(255,255,255,0.2)" }]}>
+                    <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>MONTHLY TOTAL</Text>
+                    <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
           </View>
         ) : null}

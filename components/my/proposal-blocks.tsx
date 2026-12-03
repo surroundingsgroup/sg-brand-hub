@@ -4,9 +4,12 @@
 // list and the priced line-item table with live one-time / recurring totals.
 // Pure presentational state — the parent owns persistence.
 
-import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck } from "lucide-react";
+import { useState } from "react";
+import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw } from "lucide-react";
 import { computeTotals, money } from "@/lib/proposals/totals";
 import { parseBody } from "@/lib/proposals/richtext";
+import { statementOfWork, inferKindFromTerms, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
+import { brandTheme } from "@/lib/proposals/branding";
 import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus } from "@/lib/proposals/types";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +31,85 @@ export const PROPOSAL_STATUS_STYLE: Record<ProposalStatus, { label: string; cls:
 export function StatusBadge({ status }: { status: ProposalStatus }) {
   const s = PROPOSAL_STATUS_STYLE[status];
   return <span className={cn("inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide", s.cls)}>{s.label}</span>;
+}
+
+// ── Contract terms ──────────────────────────────────────────────────────────────
+// Standard terms by default. A rep can switch the retainer term variant or edit the
+// legal copy for the ~10% of deals that need it; either marks the proposal as custom
+// (flagged here and logged to the deal on send). Terms are part of the frozen content.
+export function TermsEditor({
+  content,
+  clientName,
+  brand,
+  onChange,
+}: {
+  content: ProposalContent;
+  clientName: string | null;
+  brand: string | null;
+  onChange: (next: ProposalContent) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const kind: ContractKind = (content.termsKind as ContractKind) || inferKindFromTerms(content.terms);
+  const variant = (content.termsVariant as RetainerVariant) || "standard";
+  const custom = !!content.termsCustom;
+
+  const regenerate = (v: RetainerVariant) => {
+    const theme = brandTheme(brand);
+    const text = statementOfWork(kind, { retainerVariant: v })
+      .replaceAll("{{client}}", clientName || "")
+      .replaceAll("{{brand}}", theme.name)
+      .replaceAll("{{entity}}", theme.entity);
+    onChange({ ...content, terms: text, termsKind: kind, termsVariant: v, termsCustom: false });
+    setEditing(false);
+  };
+
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {kind === "retainer" ? (
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            Term
+            <select className={cn(inputCls, "w-auto py-1.5")} value={variant} onChange={(e) => regenerate(e.target.value as RetainerVariant)}>
+              {RETAINER_VARIANTS.map((v) => (
+                <option key={v.value} value={v.value}>{v.label}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {custom ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+            <PenLine className="h-3 w-3" /> Custom terms
+          </span>
+        ) : null}
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" onClick={() => setEditing((e) => !e)} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-foreground hover:bg-secondary">
+            <PenLine className="h-3.5 w-3.5" /> {editing ? "Done editing" : "Edit terms"}
+          </button>
+          {custom || variant !== "standard" ? (
+            <button type="button" onClick={() => regenerate("standard")} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:bg-secondary">
+              <RotateCcw className="h-3.5 w-3.5" /> Reset to standard
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {editing ? (
+        <textarea
+          rows={14}
+          className={cn(inputCls, "font-mono text-[12px] leading-relaxed")}
+          value={content.terms ?? ""}
+          onChange={(e) => onChange({ ...content, terms: e.target.value, termsKind: kind, termsCustom: true })}
+        />
+      ) : (
+        <div className="max-h-72 overflow-auto rounded-lg border border-border bg-secondary/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
+          {content.terms ? <p className="whitespace-pre-wrap">{content.terms}</p> : <p>No terms yet.</p>}
+        </div>
+      )}
+      <p className="mt-1.5 text-[11px] text-muted-foreground">
+        Standard terms apply by default. Switching the term or editing the copy flags this proposal as custom and logs it to the deal. Terms are frozen when you send.
+      </p>
+    </div>
+  );
 }
 
 // ── Sections ──────────────────────────────────────────────────────────────────

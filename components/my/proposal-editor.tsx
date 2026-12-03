@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
-import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, inputCls } from "@/components/my/proposal-blocks";
+import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, TermsEditor, inputCls } from "@/components/my/proposal-blocks";
 import { BRAND_PICKER_THEMES, brandTheme } from "@/lib/proposals/branding";
 import type { EmailResult } from "@/lib/proposals/email";
 import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
@@ -54,12 +54,24 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   const [countersign, setCountersign] = useState("");
   const [countersigning, setCountersigning] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [recipient, setRecipient] = useState<"signer" | "contact" | "both">("signer");
 
   const shareUrl = `${appUrl}/share/proposal/${p.share_token}`;
   const pdfUrl = `${appUrl}/api/share/proposal/${p.share_token}/pdf`;
   const theme = useMemo(() => brandTheme(p.brand), [p.brand]);
   const locked = p.status !== "draft";
   const closed = p.status === "accepted" || p.status === "declined";
+
+  const signerEmail = (p.signer_email ?? "").trim();
+  const contactEmail = (p.client_contact_email ?? "").trim();
+  const canEmail = !!(signerEmail || contactEmail);
+  const showRecipientPick = !!(signerEmail && contactEmail);
+  const recipientList = Array.from(
+    new Set(
+      (recipient === "contact" ? [contactEmail] : recipient === "both" ? [signerEmail, contactEmail] : [signerEmail || contactEmail]).filter(Boolean)
+    )
+  );
+  const recipientLabel = recipientList.join(", ");
 
   function patch<K extends keyof Proposal>(key: K, value: Proposal[K]) {
     setP((prev) => ({ ...prev, [key]: value }));
@@ -79,6 +91,8 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
       client_name: p.client_name,
       client_contact_name: p.client_contact_name,
       client_contact_email: p.client_contact_email,
+      signer_name: p.signer_name,
+      signer_email: p.signer_email,
       content,
       discount: p.discount,
     });
@@ -122,11 +136,11 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
       if (!saved) return;
     }
     const prompt = sendEmail
-      ? `Email this proposal to ${p.client_contact_email} and mark it sent? This freezes the content, advances the deal, and logs it.`
+      ? `Email this proposal to ${recipientLabel || "the client"} and mark it sent? This freezes the content, advances the deal, and logs it.`
       : "Mark this proposal as sent and copy the client link? This freezes the content, advances the deal, and logs it.";
     if (!window.confirm(prompt)) return;
     setSending(true);
-    const r = await markSentAction(p.id, { sendEmail });
+    const r = await markSentAction(p.id, { sendEmail, recipient });
     setSending(false);
     if (!r.ok) {
       toast.error(r.error);
@@ -149,13 +163,13 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
 
   async function email() {
     setEmailing(true);
-    const r = await emailProposalAction(p.id);
+    const r = await emailProposalAction(p.id, { recipient });
     setEmailing(false);
     if (!r.ok) {
       toast.error(r.error);
       return;
     }
-    if (r.email.sent) toast.success(`Emailed to ${p.client_contact_email}`);
+    if (r.email.sent) toast.success(`Emailed to ${recipientLabel || "the client"}`);
     else toast.message("Email not sent", { description: describeEmail(r.email) });
   }
 
@@ -241,8 +255,15 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
             <button type="button" onClick={draft} disabled={drafting} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
               {drafting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Draft with AI
             </button>
-            {p.client_contact_email ? (
-              <button type="button" onClick={() => send(true)} disabled={sending} title={`Email to ${p.client_contact_email}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+            {showRecipientPick ? (
+              <select value={recipient} onChange={(e) => setRecipient(e.target.value as "signer" | "contact" | "both")} className="rounded-lg border border-border bg-panel px-2 py-2 text-[13px] text-foreground" title="Who gets the email">
+                <option value="signer">To signer</option>
+                <option value="contact">To contact</option>
+                <option value="both">To both</option>
+              </select>
+            ) : null}
+            {canEmail ? (
+              <button type="button" onClick={() => send(true)} disabled={sending} title={`Email to ${recipientLabel}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
                 {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Email to client
               </button>
             ) : null}
@@ -255,9 +276,18 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
             <button type="button" onClick={revise} disabled={revising} className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[13px] font-medium text-background disabled:opacity-50">
               {revising ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Revise
             </button>
-            <button type="button" onClick={email} disabled={emailing} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
-              {emailing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} Email client
-            </button>
+            {showRecipientPick ? (
+              <select value={recipient} onChange={(e) => setRecipient(e.target.value as "signer" | "contact" | "both")} className="rounded-lg border border-border bg-panel px-2 py-2 text-[13px] text-foreground" title="Who gets the email">
+                <option value="signer">To signer</option>
+                <option value="contact">To contact</option>
+                <option value="both">To both</option>
+              </select>
+            ) : null}
+            {canEmail ? (
+              <button type="button" onClick={email} disabled={emailing} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+                {emailing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} Email client
+              </button>
+            ) : null}
           </>
         ) : null}
         <a href={shareUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
@@ -368,8 +398,14 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
           <Labeled label="Contact email">
             <input className={inputCls} type="email" value={p.client_contact_email ?? ""} onChange={(e) => patch("client_contact_email", e.target.value)} placeholder="name@company.com" />
           </Labeled>
+          <Labeled label="Signer name (if different)">
+            <input className={inputCls} value={p.signer_name ?? ""} onChange={(e) => patch("signer_name", e.target.value)} placeholder="Who signs, if not the contact" />
+          </Labeled>
+          <Labeled label="Signer email (if different)">
+            <input className={inputCls} type="email" value={p.signer_email ?? ""} onChange={(e) => patch("signer_email", e.target.value)} placeholder="signer@company.com" />
+          </Labeled>
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value. Set a signer when the point of contact is not the one who signs; the sign page is pre-filled with them, and you can email the signer, the contact, or both.</p>
       </Block>
 
       {/* Sections */}
@@ -390,12 +426,9 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
         </div>
       </Block>
 
-      {/* Terms — protected (set by leadership via the template), shown read-only */}
-      <Block title="Terms (locked)">
-        <div className="rounded-lg border border-border bg-secondary/40 p-3 text-[13px] leading-relaxed text-muted-foreground">
-          {content.terms ? <p className="whitespace-pre-wrap">{content.terms}</p> : <p>Terms come from the template and are set by leadership.</p>}
-        </div>
-        <p className="mt-1.5 text-[11px] text-muted-foreground">Terms are protected. To change them, update the template or ask leadership. Full contract terms and the Statement of Work are attached to the executed agreement.</p>
+      {/* Terms — standard by default; switch the variant or edit the copy for exceptions */}
+      <Block title="Contract terms">
+        <TermsEditor content={content} clientName={p.client_name} brand={p.brand} onChange={patchContent} />
       </Block>
       </fieldset>
 

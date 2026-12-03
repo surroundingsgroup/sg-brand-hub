@@ -28,6 +28,30 @@ import type { Proposal, ProposalListItem, ProposalTemplate } from "@/lib/proposa
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
+// Who the proposal email goes to when the point of contact and the signer differ.
+export type RecipientChoice = "signer" | "contact" | "both";
+
+function recipientsFor(p: Proposal, choice: RecipientChoice | undefined): string[] {
+  const signer = (p.signer_email ?? "").trim();
+  const contact = (p.client_contact_email ?? "").trim();
+  if (choice === "contact") return [contact].filter(Boolean);
+  if (choice === "both") return [signer, contact].filter(Boolean);
+  // default "signer": the signer if set, else the contact
+  return [signer || contact].filter(Boolean);
+}
+
+function greetingFor(p: Proposal, choice: RecipientChoice | undefined): string | null {
+  if (choice === "contact") return p.client_contact_name || p.signer_name || p.client_name || null;
+  return p.signer_name || p.client_contact_name || p.client_name || null;
+}
+
+// A short tag for the deal log when the terms deviate from the standard set.
+function termsNote(p: Proposal): string {
+  if (p.content.termsCustom) return " (custom contract terms)";
+  if (p.content.termsVariant && p.content.termsVariant !== "standard") return " (non-standard term variant)";
+  return "";
+}
+
 async function requireSales(): Promise<{ ok: true; email: string; name: string } | { ok: false; error: string }> {
   const supabase = createSupabaseServerClient();
   const user = await currentUser(supabase);
@@ -78,9 +102,12 @@ export async function saveProposalAction(id: string, patch: ProposalPatch): Prom
     const current = await getProposal(id);
     if (!current) return { ok: false, error: "Proposal not found." };
     if (current.status !== "draft") return { ok: false, error: "This proposal is locked. Use Revise to edit it, then send again." };
-    // Never let the editor set terminal states directly — those come from the client flow.
+    // The editor never changes status through a save: sending goes through
+    // markProposalSent (which freezes the content hash) and revise through
+    // reviseProposal. Strip any status so a save can't push a proposal to "sent"
+    // with no content_hash, which would bypass the freeze-at-send check on accept.
     const safe: ProposalPatch = { ...patch };
-    if (safe.status && !["draft", "sent"].includes(safe.status)) delete safe.status;
+    delete safe.status;
     const proposal = await updateProposal(id, safe);
     revalidatePath(`/my/proposals/${id}`);
     return { ok: true, proposal };
@@ -111,7 +138,7 @@ export async function aiDraftAction(id: string): Promise<ProposalActionResult<{ 
 // moves a deal backward and never touches Won/Lost (those fire automations).
 export async function markSentAction(
   id: string,
-  opts?: { sendEmail?: boolean }
+  opts?: { sendEmail?: boolean; recipient?: RecipientChoice }
 ): Promise<ProposalActionResult<{ proposal: Proposal; stageAdvanced: boolean; email: EmailResult }>> {
   const gate = await requireSales();
   if (!gate.ok) return gate;
@@ -121,7 +148,12 @@ export async function markSentAction(
     // Either email the client the link (brand sender, replies go to the rep) or,
     // for the copy-link flow, just mark it sent so the rep can share it their way.
     const email: EmailResult = opts?.sendEmail
-      ? await sendProposalEmail(proposal, { appUrl: APP_URL, replyTo: gate.email })
+      ? await sendProposalEmail(proposal, {
+          appUrl: APP_URL,
+          replyTo: gate.email,
+          recipients: recipientsFor(proposal, opts.recipient),
+          greetingName: greetingFor(proposal, opts.recipient),
+        })
       : { sent: false, reason: "not_requested" };
 
     let stageAdvanced = false;
@@ -135,8 +167,8 @@ export async function markSentAction(
           await setDealStage(proposal.deal_id, "Proposal Sent");
           stageAdvanced = true;
         }
-        const emailNote = email.sent ? ` and emailed to ${proposal.client_contact_email}` : "";
-        await logDealActivity(proposal.deal_id, "Note", `Proposal sent: ${proposal.title}${emailNote}`, gate.name);
+        const emailNote = email.sent ? ` and emailed to ${recipientsFor(proposal, opts?.recipient).join(", ")}` : "";
+        await logDealActivity(proposal.deal_id, "Note", `Proposal sent: ${proposal.title}${emailNote}${termsNote(proposal)}`, gate.name);
       }
     } catch {
       // Tie-back is best-effort; the proposal is still marked sent.
@@ -150,14 +182,19 @@ export async function markSentAction(
 }
 
 // Resend the proposal email without changing status (status must be sent/viewed).
-export async function emailProposalAction(id: string): Promise<ProposalActionResult<{ email: EmailResult }>> {
+export async function emailProposalAction(id: string, opts?: { recipient?: RecipientChoice }): Promise<ProposalActionResult<{ email: EmailResult }>> {
   const gate = await requireSales();
   if (!gate.ok) return gate;
   try {
     const proposal = await getProposal(id);
     if (!proposal) return { ok: false, error: "Proposal not found." };
     if (proposal.status === "draft") return { ok: false, error: "Mark the proposal as sent first." };
-    const email = await sendProposalEmail(proposal, { appUrl: APP_URL, replyTo: gate.email });
+    const email = await sendProposalEmail(proposal, {
+      appUrl: APP_URL,
+      replyTo: gate.email,
+      recipients: recipientsFor(proposal, opts?.recipient),
+      greetingName: greetingFor(proposal, opts?.recipient),
+    });
     return { ok: true, email };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't send the email." };

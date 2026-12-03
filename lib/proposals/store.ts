@@ -9,7 +9,7 @@ import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
 import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
-import { proposalContractTerms } from "./contract-terms";
+import { statementOfWork, contractKind } from "./contract-terms";
 import {
   normalizeContent,
   type Proposal,
@@ -23,7 +23,7 @@ import {
 type Db = SupabaseClient;
 
 const PROPOSAL_COLS =
-  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, created_at, updated_at";
+  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, signer_name, signer_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, created_at, updated_at";
 
 const LIST_COLS =
   "id, deal_id, title, brand, client_name, status, total, recurring_total, currency, view_count, sent_at, last_viewed_at, accepted_at, updated_at";
@@ -40,6 +40,8 @@ function rowToProposal(r: any): Proposal {
     client_name: r.client_name ?? null,
     client_contact_name: r.client_contact_name ?? null,
     client_contact_email: r.client_contact_email ?? null,
+    signer_name: r.signer_name ?? null,
+    signer_email: r.signer_email ?? null,
     status: r.status as ProposalStatus,
     content: normalizeContent(r.content),
     currency: r.currency ?? "USD",
@@ -200,8 +202,11 @@ export async function createProposalFromDeal(
   const effectiveBrand = opts.brand || deal.brand;
   const theme = brandTheme(effectiveBrand);
   // Retainer vs one-time follows the chosen template, falling back to the deal.
+  // One classifier drives BOTH the seeded line item and the contract clauses, so
+  // they can never disagree (the old split regexes let "renewal"/"mix" diverge).
   const dealType = template?.deal_type || deal.dealType || "";
-  const isRetainer = /retainer|recurring|mix/i.test(dealType);
+  const kind = contractKind({ dealType, templateName: template?.name });
+  const isRetainer = kind === "retainer";
 
   const content: ProposalContent = template
     ? JSON.parse(JSON.stringify(template.content))
@@ -231,7 +236,10 @@ export async function createProposalFromDeal(
   content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
   // Protected terms always come from the canonical contract module (the real
   // Statement of Work), not the template's placeholder.
-  content.terms = fill(proposalContractTerms({ dealType, templateName: template?.name }));
+  content.terms = fill(statementOfWork(kind, { retainerVariant: "standard" }));
+  content.termsKind = kind;
+  content.termsVariant = "standard";
+  content.termsCustom = false;
 
   const totals = computeTotals(content, 0);
 
@@ -264,6 +272,8 @@ export type ProposalPatch = Partial<{
   client_name: string | null;
   client_contact_name: string | null;
   client_contact_email: string | null;
+  signer_name: string | null;
+  signer_email: string | null;
   content: ProposalContent;
   discount: number;
   status: ProposalStatus;
@@ -276,7 +286,7 @@ export async function updateProposal(id: string, patch: ProposalPatch): Promise<
   const db = createSupabaseServerClient();
 
   const row: Record<string, any> = {};
-  for (const k of ["title", "brand", "accent_color", "client_name", "client_contact_name", "client_contact_email", "status", "template_id"] as const) {
+  for (const k of ["title", "brand", "accent_color", "client_name", "client_contact_name", "client_contact_email", "signer_name", "signer_email", "status", "template_id"] as const) {
     if (patch[k] !== undefined) row[k] = patch[k];
   }
 
@@ -348,9 +358,12 @@ export async function countersignProposal(
       countersign_signature: signature,
     })
     .eq("id", id)
+    .eq("status", "accepted")
+    .is("countersigned_at", null)
     .select(PROPOSAL_COLS)
-    .single();
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!data) return { ok: false, error: "This proposal was already countersigned." };
   return { ok: true, proposal: rowToProposal(data) };
 }
 
@@ -473,6 +486,9 @@ export async function acceptProposal(
   const nextContent: ProposalContent = hasSelectable ? { ...content, acceptedSelection: Array.from(chosen ?? []) } : content;
 
   const now = new Date().toISOString();
+  // Guard the write on the still-open status so two concurrent accepts (same link
+  // in two tabs, or a retry) can't both land — the second updates zero rows and is
+  // reported as already decided, instead of silently overwriting the first signer.
   const { data: updated, error } = await admin
     .from("proposals")
     .update({
@@ -484,13 +500,16 @@ export async function acceptProposal(
       signature_ip: input.ip ?? null,
       content: nextContent,
       subtotal: totals.subtotal,
+      discount: totals.discount,
       total: totals.total,
       recurring_total: totals.recurring,
     })
     .eq("id", data.id)
+    .in("status", ["sent", "viewed"])
     .select(PROPOSAL_COLS)
-    .single();
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!updated) return { ok: false, error: "This proposal was just accepted or declined in another session. Refresh to see the current status." };
   return { ok: true, proposal: rowToProposal(updated) };
 }
 
@@ -503,13 +522,19 @@ export async function declineProposal(
   const { data } = await admin.from("proposals").select("id, status").eq("share_token", token).maybeSingle();
   if (!data) return { ok: false, error: "Proposal not found." };
   if (data.status === "accepted") return { ok: false, error: "This proposal was already accepted." };
+  if (data.status === "declined") return { ok: false, error: "This proposal was already declined." };
+  if (data.status === "draft") return { ok: false, error: "This proposal has not been sent yet." };
   const now = new Date().toISOString();
+  // Same status guard as accept: decline only from a live (sent/viewed) state, and
+  // never clobber an acceptance/decline that lands first.
   const { data: updated, error } = await admin
     .from("proposals")
     .update({ status: "declined", declined_at: now, decline_reason: reason ?? null })
     .eq("id", data.id)
+    .in("status", ["sent", "viewed"])
     .select(PROPOSAL_COLS)
-    .single();
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  if (!updated) return { ok: false, error: "This proposal was just accepted or declined in another session. Refresh to see the current status." };
   return { ok: true, proposal: rowToProposal(updated) };
 }
