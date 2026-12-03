@@ -91,6 +91,11 @@ export function SelectionGrid({
   onStar,
   comments,
   onComment,
+  customFolders,
+  onAddFolder,
+  onRemoveFolder,
+  destinations,
+  onDestination,
   onBulkPhotos,
 }: {
   files: ScannedFile[];
@@ -101,6 +106,11 @@ export function SelectionGrid({
   onStar: (relativePath: string) => void;
   comments: Record<string, string>;
   onComment: (relativePath: string, text: string) => void;
+  customFolders: string[];
+  onAddFolder: (name: string) => void;
+  onRemoveFolder: (name: string) => void;
+  destinations: Record<string, string>;
+  onDestination: (relativePath: string, folder: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
 }) {
   const cameraVideos = files.filter((f) => f.kind === "video" && !f.isDrone);
@@ -113,10 +123,22 @@ export function SelectionGrid({
     <div className="flex flex-col gap-8">
       {cameraVideos.length > 0 && (
         <section>
-          <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Tap a clip to mark it. Unmarked clips go to the General folder." />
+          <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Set up the folders for this shoot, then send each clip to one. Anything left goes to General." />
+          <VideoFolders customFolders={customFolders} onAddFolder={onAddFolder} onRemoveFolder={onRemoveFolder} />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {cameraVideos.map((f) => (
-              <ClipCard key={f.relativePath} file={f} handles={handles} pick={picks[f.relativePath] ?? "none"} onPick={onPick} starred={!!stars[f.relativePath]} onStar={() => onStar(f.relativePath)} comment={comments[f.relativePath] ?? ""} onComment={(t) => onComment(f.relativePath, t)} />
+              <ClipCard
+                key={f.relativePath}
+                file={f}
+                handles={handles}
+                destination={destinations[f.relativePath] ?? "General"}
+                onDestination={(d) => onDestination(f.relativePath, d)}
+                customFolders={customFolders}
+                starred={!!stars[f.relativePath]}
+                onStar={() => onStar(f.relativePath)}
+                comment={comments[f.relativePath] ?? ""}
+                onComment={(t) => onComment(f.relativePath, t)}
+              />
             ))}
           </div>
         </section>
@@ -157,13 +179,6 @@ function SectionHead({ icon, title, count, hint }: { icon: React.ReactNode; titl
   );
 }
 
-const PICK_STYLE: Record<string, string> = {
-  "on-camera": "ring-2 ring-emerald-500",
-  "b-roll": "ring-2 ring-sky-500",
-  "talking-head": "ring-2 ring-amber-500",
-  ng: "ring-2 ring-rose-500 opacity-60",
-};
-
 function StarButton({ starred, onClick }: { starred: boolean; onClick: () => void }) {
   return (
     <button
@@ -178,22 +193,73 @@ function StarButton({ starred, onClick }: { starred: boolean; onClick: () => voi
   );
 }
 
-function ClipCard({ file, handles, pick, onPick, starred, onStar, comment, onComment }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; starred: boolean; onStar: () => void; comment: string; onComment: (t: string) => void }) {
+// The default folders a camera clip can file into under RAW/Video (plus any
+// custom folders the creator adds, plus "NG" to skip).
+const DEFAULT_VIDEO_FOLDERS = ["General", "On-Camera", "B-Roll"];
+
+// Manage the per-shoot folders: the defaults are shown, and the creator adds
+// their own (sections, camera angles) which then appear in every clip's picker.
+function VideoFolders({ customFolders, onAddFolder, onRemoveFolder }: { customFolders: string[]; onAddFolder: (name: string) => void; onRemoveFolder: (name: string) => void }) {
+  const [name, setName] = useState("");
+  const add = () => {
+    if (name.trim()) {
+      onAddFolder(name);
+      setName("");
+    }
+  };
+  return (
+    <div className="mb-3 rounded-lg border border-border bg-panel/50 p-3">
+      <div className="text-[13px] font-semibold text-foreground">Folders for this shoot</div>
+      <p className="mt-0.5 text-[12px] text-muted-foreground">Clips file into these under RAW/Video. Add your own for sections (Flybridge, Main Salon) or camera angles (Cam A, Cam B).</p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {DEFAULT_VIDEO_FOLDERS.map((f) => (
+          <span key={f} className="rounded-full bg-secondary px-2.5 py-1 text-[12px] text-foreground">{f}</span>
+        ))}
+        {customFolders.map((f) => (
+          <span key={f} className="inline-flex items-center gap-1 rounded-full bg-violet-600/15 px-2.5 py-1 text-[12px] text-foreground ring-1 ring-violet-600/30">
+            {f}
+            <button type="button" onClick={() => onRemoveFolder(f)} aria-label={`Remove ${f}`} className="text-muted-foreground hover:text-foreground">
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="mt-2 flex gap-2">
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          placeholder="Add a folder (e.g. Flybridge, Cam A)"
+          className="min-w-0 flex-1 rounded-md border border-border bg-panel px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        />
+        <BulkButton onClick={add}>Add folder</BulkButton>
+      </div>
+    </div>
+  );
+}
+
+function ClipCard({ file, handles, destination, onDestination, customFolders, starred, onStar, comment, onComment }: { file: ScannedFile; handles: Map<string, FsFileHandle>; destination: string; onDestination: (folder: string) => void; customFolders: string[]; starred: boolean; onStar: () => void; comment: string; onComment: (t: string) => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const u = await thumbnailUrl(handles, file.thumbnailRelativePath);
     return u ? { url: u } : null;
   });
-  const set = (p: FilePick) => onPick(file.relativePath, pick === p ? "none" : p);
+  const options = [...DEFAULT_VIDEO_FOLDERS, ...customFolders, "NG"];
+  const isNg = destination === "NG";
+  const tagColor = destination === "On-Camera" ? "bg-emerald-600" : destination === "B-Roll" ? "bg-sky-600" : isNg ? "bg-rose-600" : "bg-violet-600";
 
   return (
-    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", PICK_STYLE[pick])}>
+    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", isNg ? "opacity-60 ring-2 ring-rose-500" : starred && "ring-2 ring-amber-400")}>
       <div className="relative aspect-video bg-secondary">
         {url ? <PreviewImg url={url} orientation={1} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
         <StarButton starred={starred} onClick={onStar} />
         {comment.trim() && <CommentDot />}
-        {pick === "on-camera" && <Tag className="bg-emerald-600">On-Camera</Tag>}
-        {pick === "b-roll" && <Tag className="bg-sky-600">B-Roll</Tag>}
-        {pick === "ng" && <Tag className="bg-rose-600">NG</Tag>}
+        {destination !== "General" && <Tag className={tagColor}>{destination}</Tag>}
       </div>
       <div className="p-2">
         <div className="truncate text-[12px] font-medium text-foreground" title={file.name}>{file.name}</div>
@@ -202,10 +268,19 @@ function ClipCard({ file, handles, pick, onPick, starred, onStar, comment, onCom
           {file.fps ? ` · ${file.fps}` : ""}
           {file.gamma ? ` · ${file.gamma}` : ""}
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-1">
-          <PickButton active={pick === "on-camera"} tone="emerald" onClick={() => set("on-camera")}>On-Cam</PickButton>
-          <PickButton active={pick === "b-roll"} tone="sky" onClick={() => set("b-roll")}>B-Roll</PickButton>
-          <PickButton active={pick === "ng"} tone="rose" onClick={() => set("ng")}>NG</PickButton>
+        <div className="mt-2">
+          <select
+            value={destination}
+            onChange={(e) => onDestination(e.target.value)}
+            className="w-full rounded-md border border-border bg-panel px-2 py-1.5 text-[12px] font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            aria-label="Folder for this clip"
+          >
+            {options.map((o) => (
+              <option key={o} value={o}>
+                {o === "NG" ? "NG (skip)" : o}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="mt-2">
           <CommentField value={comment} onChange={onComment} />

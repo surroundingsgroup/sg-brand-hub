@@ -11,7 +11,7 @@ import Link from "next/link";
 import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { buildPlan, formatBytes, joinDropbox, captureDateKey, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
+import { buildPlan, formatBytes, joinDropbox, captureDateKey, cleanFolderName, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
 import { isFileSystemAccessSupported, pickDirectory, scanCard, prefixScan, mergeScans, type ScanOutput } from "../_lib/scan";
 import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
 import { SelectionGrid } from "./selection-grid";
@@ -43,6 +43,11 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   // Per-file notes (by relativePath), written to Dropbox as a sidecar
   // <filename>.txt next to the file on upload.
   const [comments, setComments] = useState<Record<string, string>>({});
+  // Custom video folders the creator adds for this shoot (sections like
+  // "Flybridge", or camera angles like "Cam A"), on top of the defaults.
+  const [customFolders, setCustomFolders] = useState<string[]>([]);
+  // Each ground camera clip's chosen folder under RAW/Video (default "General").
+  const [destinations, setDestinations] = useState<Record<string, string>>({});
   // Source files the creator unchecked in the curation tree (by relativePath).
   // Excluded files never reach the plan, the selection grid, or the upload.
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
@@ -97,9 +102,9 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   // The plan, recomputed whenever the picks, stars, or included set change.
   const plan: UploadPlan | null = useMemo(() => {
     if (!scan) return null;
-    const withPicks: ScannedFile[] = includedFiles.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none", starred: stars[f.relativePath] ?? false }));
+    const withPicks: ScannedFile[] = includedFiles.map((f) => ({ ...f, pick: picks[f.relativePath] ?? "none", starred: stars[f.relativePath] ?? false, destination: destinations[f.relativePath] }));
     return buildPlan(withPicks, { initials });
-  }, [scan, includedFiles, picks, stars, initials]);
+  }, [scan, includedFiles, picks, stars, destinations, initials]);
 
   const setPick = useCallback((relativePath: string, pick: FilePick) => {
     setPicks((prev) => ({ ...prev, [relativePath]: pick }));
@@ -109,6 +114,23 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   }, []);
   const setComment = useCallback((relativePath: string, text: string) => {
     setComments((prev) => ({ ...prev, [relativePath]: text }));
+  }, []);
+  const setDestination = useCallback((relativePath: string, folder: string) => {
+    setDestinations((prev) => ({ ...prev, [relativePath]: folder }));
+  }, []);
+  const addCustomFolder = useCallback((name: string) => {
+    const clean = cleanFolderName(name);
+    if (!clean) return;
+    setCustomFolders((prev) => (prev.some((f) => f.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]));
+  }, []);
+  const removeCustomFolder = useCallback((name: string) => {
+    setCustomFolders((prev) => prev.filter((f) => f !== name));
+    // Any clips pointed at the removed folder fall back to General.
+    setDestinations((prev) => {
+      const next = { ...prev };
+      for (const k of Object.keys(next)) if (next[k] === name) delete next[k];
+      return next;
+    });
   }, []);
   const toggleSource = useCallback((paths: string[], exclude: boolean) => {
     setExcluded((prev) => {
@@ -154,6 +176,8 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
       setExcluded(defaultExcluded(out.files));
       setStars({});
       setComments({});
+      setCustomFolders([]);
+      setDestinations({});
       cardsRef.current = 1;
     } catch (e) {
       setFolderError(`Could not read the card: ${(e as Error).message}`);
@@ -408,6 +432,11 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
           onStar={toggleStar}
           comments={comments}
           onComment={setComment}
+          customFolders={customFolders}
+          onAddFolder={addCustomFolder}
+          onRemoveFolder={removeCustomFolder}
+          destinations={destinations}
+          onDestination={setDestination}
           onBulkPhotos={bulkPhotos}
           onAddCard={addCard}
           adding={adding}
@@ -496,6 +525,11 @@ function ReviewStep({
   onStar,
   comments,
   onComment,
+  customFolders,
+  onAddFolder,
+  onRemoveFolder,
+  destinations,
+  onDestination,
   onBulkPhotos,
   onAddCard,
   adding,
@@ -516,6 +550,11 @@ function ReviewStep({
   onStar: (relativePath: string) => void;
   comments: Record<string, string>;
   onComment: (relativePath: string, text: string) => void;
+  customFolders: string[];
+  onAddFolder: (name: string) => void;
+  onRemoveFolder: (name: string) => void;
+  destinations: Record<string, string>;
+  onDestination: (relativePath: string, folder: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
   onAddCard: () => void;
   adding: boolean;
@@ -570,7 +609,7 @@ function ReviewStep({
         )}
       </div>
 
-      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} onBulkPhotos={onBulkPhotos} />
+      <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} customFolders={customFolders} onAddFolder={onAddFolder} onRemoveFolder={onRemoveFolder} destinations={destinations} onDestination={onDestination} onBulkPhotos={onBulkPhotos} />
 
       <div className="sticky bottom-4 flex items-center justify-between gap-3 rounded-xl bg-panel/95 p-3 shadow-panel backdrop-blur">
         <span className="text-[12px] text-muted-foreground">Keep this tab open during upload.</span>
