@@ -107,6 +107,11 @@ export type ScannedFile = {
   // A video clip the creator starred as a keeper: also copied into the flat
   // Video Selects folder, the way a selected photo copies into Photo Selects.
   starred?: boolean | null;
+  // For a ground camera clip: the folder under RAW/Video it files into - one of
+  // the defaults ("On-Camera", "B-Roll", "General"), "NG" to skip, or a custom
+  // folder the creator added for this shoot ("Flybridge", "Cam A", ...). Unset
+  // means "General".
+  destination?: string | null;
 };
 
 export type PlanCategory =
@@ -168,6 +173,11 @@ const RAW = "RAW";
 
 function suffix(initials: string): string {
   return initials ? ` (${initials})` : "";
+}
+// Sanitize a creator-typed folder name into one safe Dropbox folder (no path
+// separators or illegal characters, collapsed whitespace).
+export function cleanFolderName(name: string | null | undefined): string {
+  return (name ?? "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
 }
 // Ground camera video is sorted flat under RAW/Video by shot type (On-Camera,
 // B-Roll, or General for untagged) - no per-camera folder. Creators add their
@@ -299,25 +309,20 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
       let flag: string | null;
       let upload = true;
       let skipReason: string | undefined;
-      if (pick === "ng") {
+      // The clip files into the folder the creator chose under RAW/Video: a
+      // default (On-Camera / B-Roll / General), "NG" to skip, or a custom folder
+      // (a section or camera angle) they added for this shoot.
+      const dstName = cleanFolderName(f.destination) || "General";
+      if (dstName === "NG") {
         category = "NG";
         dest = [];
         flag = "ng";
         upload = false;
         skipReason = "Marked NG";
-      } else if (pick === "on-camera" || pick === "talking-head") {
-        // Talking Head is folded into On-Camera.
-        category = "On-Camera";
-        dest = [videoFolder("On-Camera")];
-        flag = "on-camera";
-      } else if (pick === "b-roll") {
-        category = "B-Roll Selects";
-        dest = [videoFolder("B-Roll")];
-        flag = "b-roll";
       } else {
-        category = "Unflagged";
-        dest = [videoFolder("General")];
-        flag = null;
+        category = dstName === "On-Camera" ? "On-Camera" : dstName === "B-Roll" ? "B-Roll Selects" : "Unflagged";
+        dest = [videoFolder(dstName)];
+        flag = dstName;
       }
       // A starred keeper also copies into the Favorites folder.
       if (upload && f.starred) dest = [...dest, videoFavoritesFolder(initials)];
