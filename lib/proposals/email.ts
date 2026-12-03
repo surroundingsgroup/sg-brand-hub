@@ -14,7 +14,7 @@ export type EmailResult =
 // Resolve the "from" for a brand: a per-brand verified sender if set, else a
 // generic proposal sender, else the hub's existing intake sender. A bare
 // address gets the brand display name attached.
-function resolveFrom(brand: string | null): string | null {
+export function resolveFrom(brand: string | null): string | null {
   const theme = brandTheme(brand);
   const perBrand: Record<string, string | undefined> = {
     surroundings: process.env.PROPOSAL_FROM_SURROUNDINGS,
@@ -27,7 +27,7 @@ function resolveFrom(brand: string | null): string | null {
   return `${theme.name} <${raw}>`;
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

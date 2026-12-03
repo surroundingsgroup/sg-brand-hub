@@ -7,6 +7,7 @@
 import { headers } from "next/headers";
 import { recordProposalView, acceptProposal, declineProposal } from "@/lib/proposals/store";
 import { logDealActivity } from "@/lib/monday/pipeline-board";
+import { notifyProposalAccepted } from "@/lib/proposals/notify";
 
 // Best-effort client IP for the acceptance audit trail (behind Vercel's proxy the
 // real client is the first entry in x-forwarded-for).
@@ -15,6 +16,17 @@ function clientIp(): string | null {
   const fwd = h.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0].trim() || null;
   return h.get("x-real-ip");
+}
+
+// Base URL for links in notifications. Prefer the configured app URL, else the
+// host this request came in on (the share page is served from the real host).
+function appBaseUrl(): string {
+  const env = (process.env.NEXT_PUBLIC_APP_URL ?? "").trim();
+  if (env) return env.replace(/\/$/, "");
+  const h = headers();
+  const host = h.get("x-forwarded-host") || h.get("host");
+  const proto = h.get("x-forwarded-proto") || "https";
+  return host ? `${proto}://${host}` : "http://localhost:3000";
 }
 
 export async function recordViewAction(token: string, meta: { userAgent?: string | null; referrer?: string | null }): Promise<void> {
@@ -42,6 +54,13 @@ export async function acceptProposalAction(
     await logDealActivity(r.proposal.deal_id, "Note", `Proposal accepted by ${who}: ${r.proposal.title}`, "Client");
   } catch {
     // tie-back is best-effort; the acceptance is recorded regardless
+  }
+  try {
+    // Ping the rep (email) and the team channel (Google Chat). Best-effort:
+    // the acceptance is already recorded whether or not this reaches anyone.
+    await notifyProposalAccepted(r.proposal, appBaseUrl());
+  } catch {
+    // notifications never block acceptance
   }
   return { ok: true };
 }
