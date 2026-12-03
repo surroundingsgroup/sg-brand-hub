@@ -37,11 +37,22 @@ export default async function DropFootagePage({ params }: { params: { projectId:
   const name = (profile as { name: string | null } | null)?.name ?? person?.name ?? null;
   const initials = initialsFromName(name) || email.slice(0, 2).toUpperCase();
 
-  // Brief link: the project's own link, else match a brief by monday item id.
+  // Match this project's brief by monday item id (so we can both fill the Brief
+  // link and list its deliverables for the editor handoff on the Done screen).
   let briefUrl = project.briefUrl;
-  if (!briefUrl && project.clientName) {
+  let handoffDeliverables: CreatorProjectHeader["handoffDeliverables"] = [];
+  if (project.clientName) {
     const briefs = await fetchBriefsForClient(project.clientName).catch(() => null);
-    briefUrl = briefs?.briefs.find((b) => b.monday_item_id === project.projectId)?.url ?? null;
+    const match = briefs?.briefs.find((b) => b.monday_item_id === project.projectId);
+    if (match) {
+      briefUrl = briefUrl ?? match.url;
+      handoffDeliverables = (match.deliverables ?? []).map((d) => ({
+        key: d.key,
+        subitemId: d.subitem_id ?? null,
+        type: d.title,
+        title: d.title,
+      }));
+    }
   }
 
   const header: CreatorProjectHeader = {
@@ -51,6 +62,7 @@ export default async function DropFootagePage({ params }: { params: { projectId:
     shootLabel: shootLabel(project.shootDate, project.shootDateIso),
     briefUrl,
     mondayUrl: project.mondayUrl,
+    handoffDeliverables,
   };
 
   return (

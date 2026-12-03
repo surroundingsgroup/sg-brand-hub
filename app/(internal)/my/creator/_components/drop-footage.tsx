@@ -8,14 +8,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink } from "lucide-react";
+import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { buildPlan, formatBytes, joinDropbox, captureDateKey, cleanFolderName, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
+import { buildDeliverableNotes, type HandoffDeliverable } from "@/lib/creator/handoff";
 import { isFileSystemAccessSupported, pickDirectory, scanCard, prefixScan, mergeScans, type ScanOutput } from "../_lib/scan";
 import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
 import { SelectionGrid } from "./selection-grid";
 import { SourceTree } from "./source-tree";
+
+// A brief deliverable the creator can hand off to the editor (carries a stable
+// key for selection on top of the fields the handoff needs).
+export type HandoffDeliverableInput = HandoffDeliverable & { key: string };
 
 export type CreatorProjectHeader = {
   projectId: string;
@@ -24,7 +29,12 @@ export type CreatorProjectHeader = {
   shootLabel: string | null;
   briefUrl: string | null;
   mondayUrl: string;
+  // The matched brief's deliverables (empty when no brief is tied to this
+  // project); drives the "Hand off to editors" panel on the Done screen.
+  handoffDeliverables: HandoffDeliverableInput[];
 };
+
+type HandoffState = { phase: "idle" | "sending" | "done" | "error"; url?: string | null; error?: string };
 
 type Phase = "intro" | "unsupported" | "scanning" | "review" | "uploading" | "done";
 type Folder = { path: string; url: string | null };
@@ -61,6 +71,10 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
   const [doneSummary, setDoneSummary] = useState<DoneSummary | null>(null);
+  // Editor handoff (Done screen): which deliverables to hand off, and the
+  // result of POSTing to the Brief tool.
+  const [handoffSel, setHandoffSel] = useState<Set<string>>(() => new Set(project.handoffDeliverables.map((d) => d.key)));
+  const [handoff, setHandoff] = useState<HandoffState>({ phase: "idle" });
   const uploaderRef = useRef<FootageUploader | null>(null);
   const uploadIdRef = useRef<string | null>(null);
 
@@ -383,6 +397,54 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
     setSavingNotes(false);
   }
 
+  const toggleHandoff = useCallback((key: string) => {
+    setHandoffSel((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  // Hand the selected deliverables off to the editor: map this shoot's stars,
+  // selects and per-file notes onto each deliverable, then POST to the Brief
+  // tool, which pre-fills the brief's Editor Direction tab and returns a link
+  // the creator opens to review and Sync to Monday.
+  async function handoffToEditors() {
+    const dropboxLink = doneSummary?.folderUrl ?? folder?.url ?? null;
+    if (!dropboxLink) {
+      setHandoff({ phase: "error", error: "No Dropbox link for this upload, so there is nothing to hand off." });
+      return;
+    }
+    const chosen = project.handoffDeliverables.filter((d) => handoffSel.has(d.key));
+    if (chosen.length === 0) {
+      setHandoff({ phase: "error", error: "Pick at least one deliverable to hand off." });
+      return;
+    }
+    setHandoff({ phase: "sending" });
+    const notesByDeliverable = buildDeliverableNotes({ files: includedFiles, picks, stars, comments }, chosen);
+    try {
+      const res = await fetch("/api/creator/handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: project.projectId,
+          dropboxLink,
+          editDirection: notes.trim() || undefined,
+          deliverables: notesByDeliverable,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; editorDirectionUrl?: string | null; error?: string };
+      if (!res.ok || !data.ok) {
+        setHandoff({ phase: "error", error: data.error ?? `The Brief tool returned HTTP ${res.status}.` });
+        return;
+      }
+      setHandoff({ phase: "done", url: data.editorDirectionUrl ?? project.briefUrl });
+    } catch (e) {
+      setHandoff({ phase: "error", error: `Could not reach the Brief tool: ${(e as Error).message}` });
+    }
+  }
+
   // ---- Render ----
 
   return (
@@ -464,6 +526,12 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
           onNotes={setNotes}
           onSaveNotes={saveNotes}
           savingNotes={savingNotes}
+          deliverables={project.handoffDeliverables}
+          handoffSel={handoffSel}
+          onToggleHandoff={toggleHandoff}
+          handoff={handoff}
+          onHandoff={handoffToEditors}
+          hasDropboxLink={!!(doneSummary?.folderUrl ?? folder?.url)}
         />
       )}
     </div>
@@ -678,6 +746,12 @@ function DoneStep({
   onNotes,
   onSaveNotes,
   savingNotes,
+  deliverables,
+  handoffSel,
+  onToggleHandoff,
+  handoff,
+  onHandoff,
+  hasDropboxLink,
 }: {
   summary: DoneSummary | null;
   briefUrl: string | null;
@@ -685,6 +759,12 @@ function DoneStep({
   onNotes: (s: string) => void;
   onSaveNotes: () => void;
   savingNotes: boolean;
+  deliverables: HandoffDeliverableInput[];
+  handoffSel: Set<string>;
+  onToggleHandoff: (key: string) => void;
+  handoff: HandoffState;
+  onHandoff: () => void;
+  hasDropboxLink: boolean;
 }) {
   return (
     <div className="flex flex-col gap-5">
@@ -726,24 +806,109 @@ function DoneStep({
       )}
 
       <div className="rounded-xl bg-panel p-4 shadow-panel">
-        <label className="text-sm font-semibold text-foreground">Notes for the editor or yourself</label>
+        <label className="text-sm font-semibold text-foreground">Overall direction for the editor</label>
+        <p className="mt-0.5 text-[12px] text-muted-foreground">Anything about this shoot worth noting. Handed off below, it seeds the brief&apos;s Editor Direction (only when it is still empty).</p>
         <textarea
           value={notes}
           onChange={(e) => onNotes(e.target.value)}
           rows={3}
           className="mt-2 w-full rounded-md border border-border bg-canvas px-3 py-2 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-          placeholder="Anything about this shoot worth noting."
+          placeholder="e.g. Punchy, fast cuts. Lead with the drone pull-back."
         />
         <div className="mt-2 flex justify-end">
           <Button variant="outline" size="sm" onClick={onSaveNotes} disabled={savingNotes}>{savingNotes ? "Saving..." : "Save notes"}</Button>
         </div>
       </div>
 
-      {briefUrl && (
-        <a href={briefUrl} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full border border-border bg-panel px-5 py-2.5 text-sm font-medium text-foreground hover:bg-secondary">
-          <FileText className="h-4 w-4" /> Open Editor Direction in the Brief tool <ExternalLink className="h-3.5 w-3.5" />
-        </a>
+      {deliverables.length > 0 ? (
+        <HandoffPanel
+          deliverables={deliverables}
+          selected={handoffSel}
+          onToggle={onToggleHandoff}
+          handoff={handoff}
+          onHandoff={onHandoff}
+          hasDropboxLink={hasDropboxLink}
+          briefUrl={briefUrl}
+        />
+      ) : (
+        briefUrl && (
+          <a href={briefUrl} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full border border-border bg-panel px-5 py-2.5 text-sm font-medium text-foreground hover:bg-secondary">
+            <FileText className="h-4 w-4" /> Open Editor Direction in the Brief tool <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )
       )}
+    </div>
+  );
+}
+
+// The editor handoff on the Done screen: pick which brief deliverables to hand
+// off, send this shoot's stars / selects / notes to the Brief tool, then open
+// the Editor Direction tab to review and Sync to Monday. Monday stays the
+// system of record — this only pre-fills; it never syncs on its own.
+function HandoffPanel({
+  deliverables,
+  selected,
+  onToggle,
+  handoff,
+  onHandoff,
+  hasDropboxLink,
+  briefUrl,
+}: {
+  deliverables: HandoffDeliverableInput[];
+  selected: Set<string>;
+  onToggle: (key: string) => void;
+  handoff: HandoffState;
+  onHandoff: () => void;
+  hasDropboxLink: boolean;
+  briefUrl: string | null;
+}) {
+  if (handoff.phase === "done") {
+    return (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center">
+        <Send className="mx-auto h-7 w-7 text-emerald-600" />
+        <h3 className="mt-2 text-sm font-semibold text-emerald-900">Handed off to the editor</h3>
+        <p className="mx-auto mt-1 max-w-md text-[12px] text-emerald-800">The brief&apos;s Editor Direction tab is pre-filled. Open it to review and Sync to Monday — nothing was synced automatically.</p>
+        {(handoff.url || briefUrl) && (
+          <a href={(handoff.url || briefUrl) as string} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-5 py-2 text-sm font-medium text-white hover:bg-emerald-700">
+            Review Editor Direction <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  const count = selected.size;
+  return (
+    <div className="rounded-xl bg-panel p-4 shadow-panel">
+      <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+        <Send className="h-4 w-4" /> Hand off to the editor
+      </div>
+      <p className="mt-0.5 text-[12px] text-muted-foreground">Sends this shoot&apos;s starred keepers, photo selects and per-clip notes to the brief&apos;s Editor Direction tab, grouped by deliverable. You review there before syncing to Monday.</p>
+
+      <ul className="mt-3 flex flex-col gap-1">
+        {deliverables.map((d) => (
+          <li key={d.key}>
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-md border border-border/60 bg-canvas px-3 py-2 text-[13px] text-foreground hover:bg-secondary/50">
+              <input type="checkbox" checked={selected.has(d.key)} onChange={() => onToggle(d.key)} className="h-4 w-4 rounded border-border text-primary focus:ring-ring" />
+              <span className="font-medium">{d.title}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+
+      {handoff.phase === "error" && handoff.error && (
+        <p className="mt-3 rounded-md bg-rose-50 px-3 py-2 text-[12px] text-rose-800">{handoff.error}</p>
+      )}
+      {!hasDropboxLink && (
+        <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-800">No Dropbox link for this upload, so there is nothing to hand off yet.</p>
+      )}
+
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <span className="text-[12px] text-muted-foreground">{count} of {deliverables.length} selected</span>
+        <Button onClick={onHandoff} disabled={handoff.phase === "sending" || count === 0 || !hasDropboxLink}>
+          {handoff.phase === "sending" ? "Handing off..." : <><Send className="h-4 w-4" /> Hand off to editor</>}
+        </Button>
+      </div>
     </div>
   );
 }
