@@ -12,7 +12,7 @@ import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriang
 import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { buildPlan, formatBytes, joinDropbox, captureDateKey, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
-import { isFileSystemAccessSupported, pickDirectory, scanCard, type ScanOutput } from "../_lib/scan";
+import { isFileSystemAccessSupported, pickDirectory, scanCard, prefixScan, mergeScans, type ScanOutput } from "../_lib/scan";
 import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
 import { SelectionGrid } from "./selection-grid";
 import { SourceTree } from "./source-tree";
@@ -50,6 +50,8 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const [folderError, setFolderError] = useState<string | null>(null);
   const [resumeId, setResumeId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const cardsRef = useRef(1); // how many cards have been scanned into this upload
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
@@ -152,6 +154,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
       setExcluded(defaultExcluded(out.files));
       setStars({});
       setComments({});
+      cardsRef.current = 1;
     } catch (e) {
       setFolderError(`Could not read the card: ${(e as Error).message}`);
       setPhase("intro");
@@ -169,6 +172,29 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
     }
     setBusy(null);
     setPhase("review");
+  }
+
+  // Add another card to the same upload: scan it, namespace its paths so they
+  // never collide with the first card's, and merge it into the current plan.
+  // Everything still sorts into the right RAW folders by type.
+  async function addCard() {
+    if (!scan) return;
+    setFolderError(null);
+    const dir = await pickDirectory();
+    if (!dir) return;
+    setAdding(true);
+    try {
+      const out = await scanCard(dir);
+      const n = cardsRef.current + 1;
+      const prefix = `Card ${n}${dir.name ? ` (${dir.name})` : ""}`;
+      const prefixed = prefixScan(out, prefix);
+      cardsRef.current = n;
+      setScan((prev) => (prev ? mergeScans(prev, prefixed) : prefixed));
+      setExcluded((prev) => new Set([...prev, ...defaultExcluded(prefixed.files)]));
+    } catch (e) {
+      setFolderError(`Could not read the next card: ${(e as Error).message}`);
+    }
+    setAdding(false);
   }
 
   function tasksFromPlan(p: UploadPlan, folderPath: string): UploadTask[] {
@@ -383,6 +409,8 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
           comments={comments}
           onComment={setComment}
           onBulkPhotos={bulkPhotos}
+          onAddCard={addCard}
+          adding={adding}
           folder={folder}
           folderError={folderError}
           busy={busy}
@@ -469,6 +497,8 @@ function ReviewStep({
   comments,
   onComment,
   onBulkPhotos,
+  onAddCard,
+  adding,
   folder,
   folderError,
   busy,
@@ -487,6 +517,8 @@ function ReviewStep({
   comments: Record<string, string>;
   onComment: (relativePath: string, text: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
+  onAddCard: () => void;
+  adding: boolean;
   folder: Folder | null;
   folderError: string | null;
   busy: string | null;
@@ -504,6 +536,14 @@ function ReviewStep({
           Filing into <span className="font-medium text-foreground">{folder.path}</span>
         </div>
       ) : null}
+
+      {/* Add another card (a photo card, a second drone card) to this upload. */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-panel p-3 shadow-panel">
+        <span className="text-[12px] text-muted-foreground">Footage on another card? Add it and it uploads together, sorted the same way.</span>
+        <Button variant="outline" size="sm" onClick={onAddCard} disabled={adding || !!busy}>
+          {adding ? "Reading card..." : "Add another card"}
+        </Button>
+      </div>
 
       {/* Curate the source: uncheck other shoots or projects before sorting. */}
       <SourceTree files={mediaFiles} excluded={excluded} onToggle={onToggleSource} />
