@@ -120,12 +120,15 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
           ...parseBody(s.body).map((b, j) => pdfBlock(b, `${s.id}-b${j}`, headingColor)),
         ])}
 
+        {/* Investment heading + table are one wrap={false} block so react-pdf keeps
+            them together, moving the whole thing to the next page rather than ever
+            splitting the title from its table. */}
         {c.lineItems.length > 0 ? (
-          <>
+          <View wrap={false}>
             <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
             <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
 
-            <View style={styles.invTable} wrap={false}>
+            <View style={styles.invTable}>
               {/* Header */}
               <View style={[styles.invHead, { backgroundColor: tableHeadBg }]}>
                 <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
@@ -188,7 +191,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
                 </View>
               ) : null}
             </View>
-          </>
+          </View>
         ) : null}
 
         {c.terms ? (
