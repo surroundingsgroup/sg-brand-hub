@@ -59,7 +59,7 @@ export async function POST(request: Request) {
   const dealType = pick(body?.dealType, DEAL_TYPES);
   const companyType = pick(body?.companyType, DEAL_COMPANY_TYPES);
   const rank = pick(body?.rank, DEAL_RANKS);
-  const property = clean(body?.property, 160);
+  const managementCompany = clean(body?.managementCompany, 160);
   const location = clean(body?.location, 255);
   const closeDate = typeof body?.closeDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.closeDate) ? body.closeDate : null;
   const rawValue = typeof body?.value === "number" ? body.value : typeof body?.value === "string" ? Number(body.value.replace(/[^0-9.]/g, "")) : NaN;
@@ -113,7 +113,7 @@ export async function POST(request: Request) {
       dealType,
       services,
       companyType,
-      property,
+      managementCompany,
       location,
       rank,
       probability,

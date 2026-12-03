@@ -7,7 +7,8 @@
 // with someone's details can fill the form in.
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, Loader2, Plus, ScanLine, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight, Check, KanbanSquare, Loader2, Plus, ScanLine, UserSearch, X } from "lucide-react";
 import { DEAL_BRANDS, DEAL_BILLING_METHODS, DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
 import { ClientCombo } from "@/components/my/client-combo";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,7 @@ const BLANK = {
   // prospect-only
   status: "",
   // deal-only detail fields
-  dealName: "", value: "", dealType: "", stage: "", property: "", location: "", rank: "", probability: "", closeDate: "",
+  dealName: "", value: "", dealType: "", stage: "", managementCompany: "", location: "", rank: "", probability: "", closeDate: "",
   brand: "Surroundings Group", billingMethod: "", vendorPortal: "", proposalLink: "", nextStep: "", nextStepDate: "",
 };
 
@@ -181,7 +182,11 @@ export function NewDealWidget() {
   }
 
   if (done) {
-    const where = done.mode === "deal" ? "In Deal Intake on Monday" : "In Prospect Intake on Monday";
+    const isDeal = done.mode === "deal";
+    const where = isDeal ? "It's in your pipeline" : "It's in your prospects";
+    const pipeHref = isDeal ? "/my/pipeline" : "/my/prospects";
+    const pipeLabel = isDeal ? "View in pipeline" : "View prospects";
+    const PipeIcon = isDeal ? KanbanSquare : UserSearch;
     return (
       <div className="flex h-full min-h-[220px] flex-col items-start justify-center gap-3">
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
@@ -190,21 +195,19 @@ export function NewDealWidget() {
         <div>
           <div className="text-[15px] font-semibold leading-snug text-foreground">{done.name}</div>
           <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-            {done.ownerName ? `${where}, with ${done.ownerName} as BD/AM. ` : `${where}. It has no BD/AM yet, so set one on the board. `}
-            {done.mode === "deal" ? (done.contactWasOnFile ? "The contact was already on file, so it is linked to them." : "The contact was added too.") : ""}
+            {done.ownerName ? `${where}, with ${done.ownerName} as BD/AM. ` : `${where}. It has no BD/AM yet, so set one from the pipeline. `}
+            {isDeal ? (done.contactWasOnFile ? "The contact was already on file, so it is linked to them." : "The contact was added too.") : ""}
             {done.needsPhone ? " There is no phone number for this contact yet." : ""}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href={done.url}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            href={pipeHref}
             className="inline-flex items-center gap-1 rounded-lg bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
           >
-            Open in Monday
-            <ArrowUpRight className="h-3 w-3" />
-          </a>
+            <PipeIcon className="h-3.5 w-3.5" />
+            {pipeLabel}
+          </Link>
           <button
             type="button"
             onClick={() => setDone(null)}
@@ -213,6 +216,15 @@ export function NewDealWidget() {
             <Plus className="h-3 w-3" />
             Add another
           </button>
+          <a
+            href={done.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-1 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            Open in Monday
+            <ArrowUpRight className="h-3 w-3" />
+          </a>
         </div>
       </div>
     );
@@ -279,7 +291,7 @@ export function NewDealWidget() {
 
       <label className="block">
         <span className={LABEL}>{mode === "deal" ? "Client" : "Company"}</span>
-        <ClientCombo value={f.company} onCommit={(name) => setF((cur) => ({ ...cur, company: name }))} saveOn="change" className={FIELD} placeholder="Search your clients — or type a new one" />
+        <ClientCombo value={f.company} onCommit={(name) => setF((cur) => ({ ...cur, company: name }))} saveOn="change" className={FIELD} placeholder={mode === "deal" ? "The property / community you service — or type a new one" : "Search your clients — or type a new one"} />
       </label>
       <label className="block">
         <span className={LABEL}>What it is for</span>
@@ -456,13 +468,13 @@ export function NewDealWidget() {
             </select>
           </label>
           <label className="block">
-            <span className={LABEL}>Property / project</span>
+            <span className={LABEL}>Management company</span>
             <input
               className={FIELD}
-              value={f.property}
-              onChange={set("property")}
+              value={f.managementCompany}
+              onChange={set("managementCompany")}
               maxLength={160}
-              placeholder="If the company owns several"
+              placeholder="Parent / billing company, if any (e.g. Greystar)"
               autoComplete="off"
             />
           </label>

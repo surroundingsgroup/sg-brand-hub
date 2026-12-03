@@ -3,7 +3,7 @@
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { isSalesEmail } from "@/lib/sales-access";
 import { fetchContacts } from "@/lib/monday/contacts";
-import { setDealStage, setDealField, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
+import { setDealStage, setDealField, setDealClientParent, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
 import { fetchAllTeamMembers } from "@/lib/monday/teams";
 import { fetchDealReplyStatus, resolveOwnerEmails, dealBrandName, type DealReplyStatus } from "@/lib/deals/email-status";
 
@@ -114,6 +114,24 @@ export async function saveDealField(dealId: string, field: DealField, value: unk
 
   try {
     await setDealField(dealId, field, value);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Couldn't save — try again." };
+  }
+}
+
+/** Save the client (serviced community) and management company together — the
+ *  Company + Property columns in one write. Used by the deal drawer when the two
+ *  move at once (adding/removing a management company). */
+export async function saveDealClientParent(dealId: string, company: string, property: string): Promise<MoveResult> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!user) return { ok: false, error: "Your session expired — refresh and sign in again." };
+  if (!(await isSales(user.email ?? null))) return { ok: false, error: "You don't have access to edit deals." };
+  if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
+  if (typeof company !== "string" || typeof property !== "string") return { ok: false, error: "Invalid value." };
+  try {
+    await setDealClientParent(dealId, company.trim().slice(0, 160), property.trim().slice(0, 160));
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't save — try again." };

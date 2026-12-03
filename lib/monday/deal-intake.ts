@@ -24,7 +24,7 @@ const DEAL_BD = "person";
 const DEAL_CREATED_BY = "multiple_person_mm911kap";
 const DEAL_NEEDS_PHONE = "boolean_mm98jm1w"; // ticked when the contact has no phone on file
 const DEAL_TYPE = "dropdown_mm96v0nb"; // the seven universal company types
-const DEAL_PROPERTY = "text_mm97cf0x"; // specific property/project (Company = the management firm)
+const DEAL_PROPERTY = "text_mm97cf0x"; // the serviced client/community; set only when Company holds a management firm
 const DEAL_SERVICE = "dropdown_mm3y4f8n"; // what is being sold (multi)
 const DEAL_DEALTYPE = "color_mkv5rf69"; // One Time / Recurring / Mix / Renewal
 const DEAL_VALUE = "numeric_mkv5d5ew"; // deal value in dollars
@@ -211,7 +211,13 @@ export type NewDeal = {
   dealType?: string | null; // One Time / Recurring / Mix / Renewal
   services?: string[]; // what is being sold
   companyType?: string | null; // one of the seven universal types
-  property?: string | null; // specific property/project when Company is the parent firm
+  // `company` is the CLIENT you service (for multifamily, the property/community).
+  // `managementCompany` is the optional parent/billing firm. They are routed to
+  // Monday so the Company column always holds the billing entity (mgmt firm when
+  // there is one, else the client) and the Property column holds the serviced
+  // community only when a management company is set — keeping the invoice Bill To
+  // and the mirrored client brand correct for both multifamily and normal deals.
+  managementCompany?: string | null;
   location?: string | null; // where the project/shoot takes place
   rank?: string | null; // triage tier
   probability?: number | null; // close probability %
@@ -262,6 +268,17 @@ export async function addDeal(d: NewDeal): Promise<NewDealResult> {
     contactId = String(made.create_item.id);
   }
 
+  // Route the client vs management company onto the board's columns. Company =
+  // the billing entity (the management firm when there is one, else the client
+  // itself); Property = the serviced community, set only when a management
+  // company exists (so normal brand deals leave Property empty). The invoice
+  // (Bill To = Company) and the client-brand mirror (brand = Property || Company)
+  // then come out right without any other change.
+  const client = d.company.trim();
+  const mgmt = (d.managementCompany ?? "").trim();
+  const companyCol = (mgmt || client).slice(0, 160);
+  const propertyCol = mgmt ? client.slice(0, 160) : "";
+
   const cols: Record<string, unknown> = {
     [DEAL_BRAND]: { label: d.brand },
     [DEAL_SOURCE]: { label: d.source },
@@ -269,11 +286,11 @@ export async function addDeal(d: NewDeal): Promise<NewDealResult> {
     [DEAL_CREATED_DATE]: { date: today() },
     [DEAL_PRIMARY_CONTACT]: { item_ids: [parseInt(contactId, 10)] },
     [DEAL_VERTICAL]: { label: d.vertical },
-    [DEAL_COMPANY]: d.company,
+    [DEAL_COMPANY]: companyCol,
   };
   if (needsPhone) cols[DEAL_NEEDS_PHONE] = { checked: "true" };
   if (d.companyType) cols[DEAL_TYPE] = { labels: [d.companyType] };
-  if (d.property?.trim()) cols[DEAL_PROPERTY] = d.property.trim().slice(0, 160);
+  if (propertyCol) cols[DEAL_PROPERTY] = propertyCol;
   if (d.services?.length) cols[DEAL_SERVICE] = { labels: d.services };
   if (d.dealType) cols[DEAL_DEALTYPE] = { label: d.dealType };
   if (typeof d.value === "number" && isFinite(d.value) && d.value > 0) cols[DEAL_VALUE] = String(Math.round(d.value));

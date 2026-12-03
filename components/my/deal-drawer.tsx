@@ -6,7 +6,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock, Trophy, Sprout, Plane } from "lucide-react";
-import { loadDealDetail, saveDealField, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
+import { loadDealDetail, saveDealField, saveDealClientParent, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
 import { DealProposals } from "@/components/my/deal-proposals";
 import { ClientCombo } from "@/components/my/client-combo";
 import { ContactCombo } from "@/components/my/contact-combo";
@@ -182,6 +182,22 @@ export function DealDrawer({
     onSaved?.({ stage: field === "stage" ? String(value) : undefined, value: field === "value" ? Number(value) : undefined });
   }
 
+  // Write the Company + Property columns together (client vs management company).
+  async function saveClientParent(company: string, property: string) {
+    if (!deal) return;
+    const prev = deal;
+    setDeal({ ...deal, company, property });
+    setSaving("company");
+    const r = await saveDealClientParent(dealId, company, property);
+    setSaving(null);
+    if (!r.ok) {
+      setDeal(prev);
+      toast.error(r.error);
+      return;
+    }
+    toast.success("Saved to Monday");
+  }
+
   // Pipeline stages set on one tap; Won/Lost arm once, then fire on the next tap.
   function pickStage(s: string) {
     if (!deal || deal.stage === s) {
@@ -285,6 +301,60 @@ export function DealDrawer({
       <Field label={label} saving={saving === field}>
         <input className={inputCls} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
       </Field>
+    );
+  }
+
+  function MgmtInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+    const [v, setV] = useState(value);
+    useEffect(() => setV(value), [value]);
+    return (
+      <Field label="Management company" saving={saving === "company" || saving === "property"}>
+        <input
+          className={inputCls}
+          value={v}
+          onChange={(e) => setV(e.target.value)}
+          onBlur={() => onCommit(v)}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          placeholder="Parent / billing company, if any (e.g. Greystar)"
+        />
+      </Field>
+    );
+  }
+
+  // Client = the serviced community (Monday Property when a management company
+  // holds the Company column, else the Company value itself). Management company
+  // = the billing parent. Adding or removing one moves both columns at once so
+  // the invoice Bill To and the client brand stay correct.
+  function ClientParentFields() {
+    if (!deal) return null;
+    const hasMgmt = !!deal.property?.trim();
+    const clientVal = hasMgmt ? deal.property : deal.company;
+    const mgmtVal = hasMgmt ? deal.company : "";
+    return (
+      <>
+        <Field label="Client" saving={saving === "company" || saving === "property"}>
+          <ClientCombo
+            value={clientVal}
+            onCommit={(name) => (hasMgmt ? save("property", name, { property: name }) : save("company", name, { company: name }))}
+            saveOn="blur"
+            className={inputCls}
+            placeholder="The property / community you service…"
+          />
+        </Field>
+        <MgmtInput
+          value={mgmtVal}
+          onCommit={(raw) => {
+            const nv = raw.trim();
+            if (nv === mgmtVal.trim()) return;
+            if (hasMgmt) {
+              if (nv) save("company", nv, { company: nv });
+              else saveClientParent(deal.property, ""); // remove parent: client moves back to Company
+            } else if (nv) {
+              saveClientParent(nv, deal.company); // add parent: client moves to Property, parent to Company
+            }
+          }}
+        />
+      </>
     );
   }
 
@@ -528,9 +598,7 @@ export function DealDrawer({
 
             <TextField label="Deal name" field="name" value={deal.name} />
 
-            <Field label="Client" saving={saving === "company"}>
-              <ClientCombo value={deal.company} onCommit={(name) => save("company", name, { company: name })} saveOn="blur" className={inputCls} placeholder="Search your clients…" />
-            </Field>
+            <ClientParentFields />
 
             <Field label="Point of contact" saving={saving === "primaryContact"}>
               <ContactCombo
@@ -540,8 +608,6 @@ export function DealDrawer({
                 placeholder="Search contacts…"
               />
             </Field>
-            <TextField label="Property / project" field="property" value={deal.property} />
-
             {/* Service types — multi-select chips */}
             <Field label="Service types" saving={saving === "service"}>
               <div className="flex flex-wrap gap-1.5">

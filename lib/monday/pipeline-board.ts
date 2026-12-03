@@ -399,6 +399,21 @@ export async function setDealField(dealId: string, field: DealField, value: unkn
   );
 }
 
+/** Write the Company + Property columns together in one mutation. Used by the
+ *  deal drawer to keep the client / management-company split consistent — e.g.
+ *  adding a management company moves the client into Property and the firm into
+ *  Company in a single write (no half-applied state). */
+export async function setDealClientParent(dealId: string, company: string, property: string): Promise<void> {
+  if (!process.env.MONDAY_API_TOKEN) throw new Error("MONDAY_API_TOKEN is not set");
+  const vals = { ...columnValueFor("company", company), ...columnValueFor("property", property) };
+  await mf(
+    `mutation ($board: ID!, $item: ID!, $vals: JSON!) {
+      change_multiple_column_values(board_id: $board, item_id: $item, column_values: $vals) { id }
+    }`,
+    { board: BOARD, item: dealId, vals: JSON.stringify(vals) }
+  );
+}
+
 // ── Activity log — a deal's touch history, on Monday's own item updates ────────
 // Reps already post updates on deals ("Met with Jordyn, sent proposal"), so the
 // timeline reads straight from there — one feed, visible in Monday too. Posting
