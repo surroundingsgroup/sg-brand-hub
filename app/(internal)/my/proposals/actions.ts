@@ -43,13 +43,14 @@ export type SimpleResult = { ok: true } | { ok: false; error: string };
 
 export async function createProposalFromDealAction(
   dealId: string,
-  templateId?: string | null
+  templateId?: string | null,
+  brand?: string | null
 ): Promise<ProposalActionResult<{ id: string }>> {
   const gate = await requireSales();
   if (!gate.ok) return gate;
   if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
   try {
-    const proposal = await createProposalFromDeal(dealId, { templateId: templateId ?? null, createdBy: gate.email });
+    const proposal = await createProposalFromDeal(dealId, { templateId: templateId ?? null, brand: brand ?? null, createdBy: gate.email });
     revalidatePath("/my/proposals");
     return { ok: true, id: proposal.id };
   } catch (e) {
