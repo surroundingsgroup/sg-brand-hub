@@ -57,7 +57,8 @@ const styles = StyleSheet.create({
   invTotalLabel: { width: 324, fontSize: 9, letterSpacing: 1.3, fontFamily: "Helvetica-Bold" },
   invTotalValue: { width: 120, textAlign: "right", fontSize: 17, fontFamily: "Helvetica-Bold" },
 
-  termsHeadTop: { fontSize: 9, color: MUTED, letterSpacing: 1.6, fontFamily: "Helvetica-Bold", marginTop: 30, paddingTop: 16, borderTopWidth: 0.5, borderTopColor: LINE, marginBottom: 8 },
+  // Terms begin on their own page (see the `break` below), so no top divider.
+  termsHeadTop: { fontSize: 9, color: MUTED, letterSpacing: 1.6, fontFamily: "Helvetica-Bold", marginBottom: 10 },
   termsBody: { fontSize: 9.5, color: MUTED, lineHeight: 1.7 },
 
   accepted: { marginTop: 24, padding: 14, borderWidth: 0.5, borderColor: LINE, borderRadius: 6 },
@@ -196,7 +197,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
 
         {c.terms ? (
           <>
-            <Text style={styles.termsHeadTop}>TERMS</Text>
+            <Text style={styles.termsHeadTop} break>TERMS</Text>
             <Text style={styles.termsBody}>{c.terms}</Text>
           </>
         ) : null}
