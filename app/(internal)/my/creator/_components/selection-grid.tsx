@@ -11,12 +11,13 @@
 // grouped into one tile so you pick the whole stack at once.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, Layers, Plane, X } from "lucide-react";
+import { Check, Film, Image as ImageIcon, Layers, Plane, Play, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
 import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
 import { videoPosterUrl } from "../_lib/video-preview";
+import { DroneVideoLightbox } from "./drone-video-lightbox";
 import { PhotoLightbox, type LightboxItem } from "./photo-lightbox";
 import { cn } from "@/lib/utils";
 
@@ -116,18 +117,8 @@ export function SelectionGrid({
 
       {droneVideos.length > 0 && (
         <section>
-          <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone clips into RAW/Video/Drone. Previews come from the DJI proxy. Exclude anything you do not want uploaded. (Drone photos are in Photos above.)" />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {droneVideos.map((f) => (
-              <DroneClipCard
-                key={f.relativePath}
-                file={f}
-                handles={handles}
-                excluded={(picks[f.relativePath] ?? "none") === "ng"}
-                onToggle={() => onPick(f.relativePath, (picks[f.relativePath] ?? "none") === "ng" ? "none" : "ng")}
-              />
-            ))}
-          </div>
+          <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone clips into RAW/Video/Drone. Click a clip to play and scrub it; Exclude anything you do not want uploaded. (Drone photos are in Photos above.)" />
+          <DroneVideoGrid clips={droneVideos} handles={handles} picks={picks} onPick={onPick} />
         </section>
       )}
     </div>
@@ -369,10 +360,35 @@ function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFi
   );
 }
 
+// The drone-clip grid plus its player. Clicking a tile opens the lightbox at
+// that clip to play and scrub it.
+function DroneVideoGrid({ clips, handles, picks, onPick }: { clips: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (relativePath: string, pick: FilePick) => void }) {
+  const [lightbox, setLightbox] = useState<number | null>(null);
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        {clips.map((f, i) => (
+          <DroneClipCard
+            key={f.relativePath}
+            file={f}
+            handles={handles}
+            excluded={(picks[f.relativePath] ?? "none") === "ng"}
+            onToggle={() => onPick(f.relativePath, (picks[f.relativePath] ?? "none") === "ng" ? "none" : "ng")}
+            onOpen={() => setLightbox(i)}
+          />
+        ))}
+      </div>
+      {lightbox !== null && (
+        <DroneVideoLightbox clips={clips} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} onClose={() => setLightbox(null)} />
+      )}
+    </>
+  );
+}
+
 // A drone clip tile: a poster thumbnail drawn from the DJI .LRF proxy (the 4K
-// originals are 10-bit and do not decode in the browser), with an Exclude
-// toggle. Falls back to an icon when there is no proxy or it will not decode.
-function DroneClipCard({ file, handles, excluded, onToggle }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void }) {
+// originals are 10-bit and do not decode in the browser). Click to play/scrub;
+// Exclude toggle below. Falls back to an icon when there is no decodable proxy.
+function DroneClipCard({ file, handles, excluded, onToggle, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void; onOpen: () => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const h = file.proxyRelativePath ? handles.get(file.proxyRelativePath) : null;
     if (!h) return null;
@@ -381,14 +397,19 @@ function DroneClipCard({ file, handles, excluded, onToggle }: { file: ScannedFil
   });
   return (
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", excluded && "opacity-50 ring-2 ring-rose-500")}>
-      <div className="relative aspect-video bg-secondary">
+      <button type="button" onClick={onOpen} className="group relative block aspect-video w-full bg-secondary" title="Play and scrub">
         {url ? (
           <PreviewImg url={url} orientation={1} alt={file.name} />
         ) : (
           <div className="flex h-full items-center justify-center text-muted-foreground"><Plane className="h-6 w-6" /></div>
         )}
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white opacity-80 transition group-hover:bg-black/70 group-hover:opacity-100">
+            <Play className="h-5 w-5 translate-x-0.5" fill="currentColor" />
+          </span>
+        </span>
         {excluded && <Tag className="bg-rose-600">Excluded</Tag>}
-      </div>
+      </button>
       <div className="p-2">
         <div className="truncate text-[12px] font-medium text-foreground" title={file.name}>{file.name}</div>
         <div className="mt-1.5 flex items-center justify-between gap-2">
