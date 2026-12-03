@@ -113,7 +113,7 @@ export function SelectionGrid({
     <div className="flex flex-col gap-8">
       {cameraVideos.length > 0 && (
         <section>
-          <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Tap a clip to mark it. Unmarked clips upload as Unflagged." />
+          <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Tap a clip to mark it. Unmarked clips go to the General folder." />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {cameraVideos.map((f) => (
               <ClipCard key={f.relativePath} file={f} handles={handles} pick={picks[f.relativePath] ?? "none"} onPick={onPick} starred={!!stars[f.relativePath]} onStar={() => onStar(f.relativePath)} comment={comments[f.relativePath] ?? ""} onComment={(t) => onComment(f.relativePath, t)} />
@@ -170,7 +170,7 @@ function StarButton({ starred, onClick }: { starred: boolean; onClick: () => voi
       type="button"
       onClick={onClick}
       aria-label={starred ? "Unstar clip" : "Star clip"}
-      title={starred ? "Starred - also copies to Video Selects" : "Star this clip (copies to Video Selects)"}
+      title={starred ? "Starred - also copies to Favorites" : "Star this clip (copies to Favorites)"}
       className="absolute right-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/45 transition hover:bg-black/70"
     >
       <Star className={cn("h-4 w-4", starred ? "fill-amber-400 text-amber-400" : "text-white/90")} />
@@ -193,7 +193,6 @@ function ClipCard({ file, handles, pick, onPick, starred, onStar, comment, onCom
         {comment.trim() && <CommentDot />}
         {pick === "on-camera" && <Tag className="bg-emerald-600">On-Camera</Tag>}
         {pick === "b-roll" && <Tag className="bg-sky-600">B-Roll</Tag>}
-        {pick === "talking-head" && <Tag className="bg-amber-600">Talking Head</Tag>}
         {pick === "ng" && <Tag className="bg-rose-600">NG</Tag>}
       </div>
       <div className="p-2">
@@ -203,10 +202,9 @@ function ClipCard({ file, handles, pick, onPick, starred, onStar, comment, onCom
           {file.fps ? ` · ${file.fps}` : ""}
           {file.gamma ? ` · ${file.gamma}` : ""}
         </div>
-        <div className="mt-2 grid grid-cols-2 gap-1">
+        <div className="mt-2 grid grid-cols-3 gap-1">
           <PickButton active={pick === "on-camera"} tone="emerald" onClick={() => set("on-camera")}>On-Cam</PickButton>
           <PickButton active={pick === "b-roll"} tone="sky" onClick={() => set("b-roll")}>B-Roll</PickButton>
-          <PickButton active={pick === "talking-head"} tone="amber" onClick={() => set("talking-head")}>Talking Head</PickButton>
           <PickButton active={pick === "ng"} tone="rose" onClick={() => set("ng")}>NG</PickButton>
         </div>
         <div className="mt-2">

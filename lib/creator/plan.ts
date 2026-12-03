@@ -169,14 +169,19 @@ const RAW = "RAW";
 function suffix(initials: string): string {
   return initials ? ` (${initials})` : "";
 }
-// Ground footage: one folder per camera body under RAW/Video, each holding the
-// On-Camera / B-Roll / Talking Head / Unflagged breakdown.
-function cameraVideoFolder(model: string | null | undefined, initials: string): string {
-  return `${RAW}/Video/${cameraLabel(model)}${suffix(initials)}`;
+// Ground camera video is sorted flat under RAW/Video by shot type (On-Camera,
+// B-Roll, or General for untagged) - no per-camera folder. Creators add their
+// own section / camera-angle folders on top of these (Pass 2).
+function videoFolder(sub: string): string {
+  return `${RAW}/Video/${sub}`;
 }
-// Drone video sits beside the camera folders under RAW/Video.
+// Drone video has its own folder under RAW/Video.
 function droneVideoFolder(initials: string): string {
   return `${RAW}/Video/Drone${suffix(initials)}`;
+}
+// Favorites: the starred keepers, one folder under RAW/Video.
+function videoFavoritesFolder(initials: string): string {
+  return `${RAW}/Video/Favorites${suffix(initials)}`;
 }
 // Raw photos split by source so the editor knows what came from where.
 function cameraPhotosFolder(initials: string): string {
@@ -185,12 +190,9 @@ function cameraPhotosFolder(initials: string): string {
 function dronePhotosFolder(initials: string): string {
   return `${RAW}/Photos/Drone${suffix(initials)}`;
 }
-// Selects are the curated set regardless of source: one flat folder each.
+// Photo selects live inside RAW (matching the project folder template).
 function photoSelectsFolder(initials: string): string {
-  return `Photo Selects${suffix(initials)}`;
-}
-function videoSelectsFolder(initials: string): string {
-  return `Video Selects${suffix(initials)}`;
+  return `${RAW}/Photo Selects${suffix(initials)}`;
 }
 const AUDIO_FOLDER = `${RAW}/Audio`;
 
@@ -285,7 +287,7 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
         items.push({ ...base, category: "NG", destFolders: [], upload: false, skipReason: "Marked NG", flag: "ng" });
       } else {
         const dest = [droneVideoFolder(initials)];
-        if (f.starred) dest.push(videoSelectsFolder(initials)); // starred keeper -> Video Selects too
+        if (f.starred) dest.push(videoFavoritesFolder(initials)); // starred keeper -> Favorites too
         items.push({ ...base, category: "Drone", destFolders: dest, upload: true, flag: null });
       }
       continue;
@@ -303,25 +305,22 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
         flag = "ng";
         upload = false;
         skipReason = "Marked NG";
-      } else if (pick === "on-camera") {
+      } else if (pick === "on-camera" || pick === "talking-head") {
+        // Talking Head is folded into On-Camera.
         category = "On-Camera";
-        dest = [`${cameraVideoFolder(f.camera, initials)}/On-Camera`];
+        dest = [videoFolder("On-Camera")];
         flag = "on-camera";
       } else if (pick === "b-roll") {
         category = "B-Roll Selects";
-        dest = [`${cameraVideoFolder(f.camera, initials)}/B-Roll`];
+        dest = [videoFolder("B-Roll")];
         flag = "b-roll";
-      } else if (pick === "talking-head") {
-        category = "Talking Head";
-        dest = [`${cameraVideoFolder(f.camera, initials)}/Talking Head`];
-        flag = "talking-head";
       } else {
         category = "Unflagged";
-        dest = [`${cameraVideoFolder(f.camera, initials)}/Unflagged`];
+        dest = [videoFolder("General")];
         flag = null;
       }
-      // A starred keeper also copies into the flat Video Selects folder.
-      if (upload && f.starred) dest = [...dest, videoSelectsFolder(initials)];
+      // A starred keeper also copies into the Favorites folder.
+      if (upload && f.starred) dest = [...dest, videoFavoritesFolder(initials)];
       items.push({ ...base, category, destFolders: dest, upload, flag, skipReason });
 
       // Carry the Sony sidecar XML to the same folder as the clip (unless NG).
