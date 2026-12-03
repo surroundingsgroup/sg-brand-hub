@@ -7,14 +7,15 @@ carries the dollar figures.
 
 > **Before live client use, have a Florida attorney review this.** It is drafted from
 > your real SG-2026 Proposify language plus the decisions you confirmed on 2026-12-03;
-> it is a solid, accurate starting point, not legal advice. Two items still need your
-> confirmation — flagged **[CONFIRM]** below.
+> it is a solid, accurate starting point, not legal advice. The two open items were
+> confirmed on 2026-12-03: Tampa zip is **33607**, and a cancelled one-time project
+> is **non-refundable once work begins** (refund-minus-costs if cancelled before any
+> work).
 
 **Contracting entity (all three):** Surroundings Group LLC. For a Nautical Network
 proposal the header reads "Surroundings Group LLC, doing business as Nautical Network."
 Client-facing brand stays Nautical Network; the contract is always the one entity.
-Address: 4600 W Cypress St., Suite 500, Tampa, FL 33607 **[CONFIRM zip — your SAFE
-Boats deck showed 33606].**
+Address: 4600 W Cypress St., Suite 500, Tampa, FL 33607 (confirmed 2026-12-03).
 
 **What changed from the current `contract-terms.ts`:**
 1. **IP rewritten** — client now owns the final Deliverables on full payment (was:
@@ -189,10 +190,8 @@ satisfied.
 Because the project fee secures dedicated production dates and resources, the project
 fee is non-refundable once scheduling or pre-production has begun. If the Client cancels
 before any work or scheduling has commenced, the Service Provider will refund the
-project fee less any costs already incurred and a reasonable charge for time expended.
-**[CONFIRM — recommended default now that you bill 100% up front. Alternative: fully
-non-refundable the moment the Agreement is signed.]** The late-cancellation penalty for
-a scheduled shoot (Section A, Cancellation) also applies.
+project fee less any costs already incurred and a reasonable charge for time expended. (Confirmed 2026-12-03.) The late-cancellation
+penalty for a scheduled shoot (Section A, Cancellation) also applies.
 
 *One-time uses every clause in Section A plus Validity, Payment, and Cancellation of
 Project above. It does NOT include the Service Agreement Term, auto-renewal, or the
