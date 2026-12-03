@@ -10,6 +10,7 @@ import { Check, ChevronLeft, ChevronRight, Layers, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
 import type { FsFileHandle } from "../_lib/scan";
+import { CommentField } from "./comment-field";
 import { cn } from "@/lib/utils";
 
 // One selectable item: a single photo, or an HDR stack (files = its frames).
@@ -72,6 +73,8 @@ export function PhotoLightbox({
   handles,
   picks,
   onPick,
+  comments,
+  onComment,
   onClose,
 }: {
   items: LightboxItem[];
@@ -79,6 +82,8 @@ export function PhotoLightbox({
   handles: Map<string, FsFileHandle>;
   picks: Picks;
   onPick: (relativePath: string, pick: FilePick) => void;
+  comments: Record<string, string>;
+  onComment: (relativePath: string, text: string) => void;
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(startIndex);
@@ -128,6 +133,9 @@ export function PhotoLightbox({
   // Keyboard: arrows to move, s/x to select/skip, Escape to close.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Don't fire shortcuts while typing a note.
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable)) return;
       if (e.key === "ArrowLeft") prev();
       else if (e.key === "ArrowRight") next();
       else if (e.key === "Escape") onClose();
@@ -174,18 +182,23 @@ export function PhotoLightbox({
         </button>
       </div>
 
-      {/* Filename + Select/Skip */}
-      <div className="flex items-center justify-center gap-3 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
-        <span className="truncate text-[13px] text-white/70" title={item.files.map((f) => f.name).join(", ")}>
-          {rep.name}
-          {item.isStack ? ` +${item.files.length - 1}` : ""}
-        </span>
-        <button type="button" onClick={() => setPick(item, "select")} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", pick === "select" ? "bg-emerald-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}>
-          <Check className="h-4 w-4" /> Select
-        </button>
-        <button type="button" onClick={() => setPick(item, "skip")} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", pick === "skip" ? "bg-rose-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}>
-          <X className="h-4 w-4" /> Skip
-        </button>
+      {/* Note + filename + Select/Skip */}
+      <div className="flex flex-col items-center gap-2 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
+        <div className="w-full max-w-xl">
+          <CommentField value={comments[rep.relativePath] ?? ""} onChange={(t) => onComment(rep.relativePath, t)} dark placeholder="Add a note for the editor (saved beside this photo in Dropbox)" />
+        </div>
+        <div className="flex items-center justify-center gap-3">
+          <span className="truncate text-[13px] text-white/70" title={item.files.map((f) => f.name).join(", ")}>
+            {rep.name}
+            {item.isStack ? ` +${item.files.length - 1}` : ""}
+          </span>
+          <button type="button" onClick={() => setPick(item, "select")} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", pick === "select" ? "bg-emerald-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}>
+            <Check className="h-4 w-4" /> Select
+          </button>
+          <button type="button" onClick={() => setPick(item, "skip")} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", pick === "skip" ? "bg-rose-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}>
+            <X className="h-4 w-4" /> Skip
+          </button>
+        </div>
       </div>
 
       {/* Filmstrip */}
