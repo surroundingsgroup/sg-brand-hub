@@ -185,7 +185,7 @@ export async function getProposal(id: string): Promise<Proposal | null> {
  *  the deal and seeds content from a template. */
 export async function createProposalFromDeal(
   dealId: string,
-  opts: { templateId?: string | null; createdBy: string | null }
+  opts: { templateId?: string | null; brand?: string | null; createdBy: string | null }
 ): Promise<Proposal> {
   const db = createSupabaseServerClient();
   const deal = await fetchDealDetail(dealId);
@@ -196,8 +196,12 @@ export async function createProposalFromDeal(
     : await defaultTemplateForDealType(deal.dealType || "", db);
 
   const clientName = deal.property || deal.company || deal.name;
-  const theme = brandTheme(deal.brand);
-  const isRetainer = /retainer|recurring|mix/i.test(deal.dealType || "");
+  // The rep can pick the brand when creating; otherwise it comes from the deal.
+  const effectiveBrand = opts.brand || deal.brand;
+  const theme = brandTheme(effectiveBrand);
+  // Retainer vs one-time follows the chosen template, falling back to the deal.
+  const dealType = template?.deal_type || deal.dealType || "";
+  const isRetainer = /retainer|recurring|mix/i.test(dealType);
 
   const content: ProposalContent = template
     ? JSON.parse(JSON.stringify(template.content))
@@ -227,7 +231,7 @@ export async function createProposalFromDeal(
   content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
   // Protected terms always come from the canonical contract module (the real
   // Statement of Work), not the template's placeholder.
-  content.terms = fill(proposalContractTerms({ dealType: deal.dealType, templateName: template?.name }));
+  content.terms = fill(proposalContractTerms({ dealType, templateName: template?.name }));
 
   const totals = computeTotals(content, 0);
 
@@ -235,7 +239,7 @@ export async function createProposalFromDeal(
     deal_id: dealId,
     template_id: template?.id ?? null,
     title: `${clientName} — ${template?.name ?? "Proposal"}`,
-    brand: deal.brand || theme.legalName,
+    brand: effectiveBrand || theme.legalName,
     accent_color: theme.accent,
     client_name: clientName,
     status: "draft" as ProposalStatus,

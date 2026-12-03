@@ -166,7 +166,7 @@ select * from (values
   (
     'General Proposal',
     'Retainer',
-    'Ongoing monthly engagement (retainer). Built in the Surroundings or Nautical variant.',
+    'Ongoing monthly retainer engagement.',
     1,
     jsonb_build_object(
       'intro', '',
@@ -182,7 +182,7 @@ select * from (values
   (
     'One-Time Package',
     'One Time',
-    'Fixed-scope project with a one-time investment. Built in the Surroundings or Nautical variant.',
+    'Fixed-scope project, billed once.',
     2,
     jsonb_build_object(
       'intro', '',

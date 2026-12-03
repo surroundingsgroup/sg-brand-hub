@@ -10,9 +10,18 @@ import { toast } from "sonner";
 import { FileText, Plus, ChevronDown, Eye, Loader2 } from "lucide-react";
 import { StatusBadge } from "@/components/my/proposal-blocks";
 import { money } from "@/lib/proposals/totals";
+import { BRAND_PICKER_THEMES } from "@/lib/proposals/branding";
 import type { ProposalListItem, ProposalTemplate } from "@/lib/proposals/types";
 import { listDealProposalsAction, listTemplatesAction, createProposalFromDealAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
+
+// A short plain-English type tag for a template, from its deal_type.
+function typeTag(t: ProposalTemplate): string {
+  const dt = (t.deal_type || "").toLowerCase();
+  if (/retainer|recurring|mix/.test(dt)) return "Retainer";
+  if (/one\s*time/.test(dt)) return "One-time";
+  return "Change order";
+}
 
 export function DealProposals({ dealId }: { dealId: string }) {
   const router = useRouter();
@@ -35,11 +44,11 @@ export function DealProposals({ dealId }: { dealId: string }) {
     };
   }, [dealId]);
 
-  async function create(templateId: string | null) {
+  async function create(templateId: string | null, brand: string | null = null) {
     if (creating) return;
     setPickerOpen(false);
     setCreating(true);
-    const r = await createProposalFromDealAction(dealId, templateId);
+    const r = await createProposalFromDealAction(dealId, templateId, brand);
     setCreating(false);
     if (!r.ok) {
       toast.error(r.error);
@@ -67,16 +76,23 @@ export function DealProposals({ dealId }: { dealId: string }) {
           {pickerOpen ? (
             <>
               <button type="button" aria-label="Close" className="fixed inset-0 z-10 cursor-default" onClick={() => setPickerOpen(false)} />
-              <div className="absolute right-0 z-20 mt-1 w-56 rounded-lg border border-border bg-panel p-1 shadow-xl">
+              <div className="absolute right-0 z-20 mt-1 max-h-[75vh] w-72 overflow-auto rounded-lg border border-border bg-panel p-1 shadow-xl">
                 <button type="button" onClick={() => create(null)} className="flex w-full flex-col items-start rounded-md px-2.5 py-2 text-left hover:bg-secondary">
-                  <span className="text-[13px] font-medium text-foreground">Auto (by deal type)</span>
-                  <span className="text-[11px] text-muted-foreground">Picks the matching template</span>
+                  <span className="text-[13px] font-medium text-foreground">Auto</span>
+                  <span className="text-[11px] text-muted-foreground">Uses the deal&apos;s brand and matching type</span>
                 </button>
-                {templates.map((t) => (
-                  <button key={t.id} type="button" onClick={() => create(t.id)} className="flex w-full flex-col items-start rounded-md px-2.5 py-2 text-left hover:bg-secondary">
-                    <span className="text-[13px] font-medium text-foreground">{t.name}</span>
-                    {t.description ? <span className="line-clamp-1 text-[11px] text-muted-foreground">{t.description}</span> : null}
-                  </button>
+                {BRAND_PICKER_THEMES.map((bt) => (
+                  <div key={bt.key}>
+                    <div className="flex items-center gap-1.5 px-2.5 pb-0.5 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                      <span className="h-2 w-2 rounded-full" style={{ background: bt.accent }} /> {bt.name}
+                    </div>
+                    {templates.map((t) => (
+                      <button key={`${bt.key}-${t.id}`} type="button" onClick={() => create(t.id, bt.legalName)} className="flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left hover:bg-secondary">
+                        <span className="text-[13px] font-medium text-foreground">{t.name}</span>
+                        <span className="line-clamp-1 text-[11px] text-muted-foreground">{typeTag(t)}{t.description ? ` · ${t.description}` : ""}</span>
+                      </button>
+                    ))}
+                  </div>
                 ))}
               </div>
             </>
