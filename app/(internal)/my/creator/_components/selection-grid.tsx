@@ -11,7 +11,7 @@
 // grouped into one tile so you pick the whole stack at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, Layers, Plane, Play, X } from "lucide-react";
+import { Check, Film, Image as ImageIcon, Layers, Plane, Play, Star, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
@@ -76,12 +76,16 @@ export function SelectionGrid({
   handles,
   picks,
   onPick,
+  stars,
+  onStar,
   onBulkPhotos,
 }: {
   files: ScannedFile[];
   handles: Map<string, FsFileHandle>;
   picks: Picks;
   onPick: (relativePath: string, pick: FilePick) => void;
+  stars: Record<string, boolean>;
+  onStar: (relativePath: string) => void;
   onBulkPhotos: (pick: FilePick) => void;
 }) {
   const cameraVideos = files.filter((f) => f.kind === "video" && !f.isDrone);
@@ -97,7 +101,7 @@ export function SelectionGrid({
           <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Tap a clip to mark it. Unmarked clips upload as Unflagged." />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {cameraVideos.map((f) => (
-              <ClipCard key={f.relativePath} file={f} handles={handles} pick={picks[f.relativePath] ?? "none"} onPick={onPick} />
+              <ClipCard key={f.relativePath} file={f} handles={handles} pick={picks[f.relativePath] ?? "none"} onPick={onPick} starred={!!stars[f.relativePath]} onStar={() => onStar(f.relativePath)} />
             ))}
           </div>
         </section>
@@ -118,7 +122,7 @@ export function SelectionGrid({
       {droneVideos.length > 0 && (
         <section>
           <SectionHead icon={<Plane className="h-4 w-4" />} title="Drone video" count={droneVideos.length} hint="Drone clips into RAW/Video/Drone. Click a clip to play and scrub it; Exclude anything you do not want uploaded. (Drone photos are in Photos above.)" />
-          <DroneVideoGrid clips={droneVideos} handles={handles} picks={picks} onPick={onPick} />
+          <DroneVideoGrid clips={droneVideos} handles={handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} />
         </section>
       )}
     </div>
@@ -145,7 +149,21 @@ const PICK_STYLE: Record<string, string> = {
   ng: "ring-2 ring-rose-500 opacity-60",
 };
 
-function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void }) {
+function StarButton({ starred, onClick }: { starred: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={starred ? "Unstar clip" : "Star clip"}
+      title={starred ? "Starred - also copies to Video Selects" : "Star this clip (copies to Video Selects)"}
+      className="absolute right-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/45 transition hover:bg-black/70"
+    >
+      <Star className={cn("h-4 w-4", starred ? "fill-amber-400 text-amber-400" : "text-white/90")} />
+    </button>
+  );
+}
+
+function ClipCard({ file, handles, pick, onPick, starred, onStar }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; starred: boolean; onStar: () => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const u = await thumbnailUrl(handles, file.thumbnailRelativePath);
     return u ? { url: u } : null;
@@ -156,6 +174,7 @@ function ClipCard({ file, handles, pick, onPick }: { file: ScannedFile; handles:
     <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", PICK_STYLE[pick])}>
       <div className="relative aspect-video bg-secondary">
         {url ? <PreviewImg url={url} orientation={1} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
+        <StarButton starred={starred} onClick={onStar} />
         {pick === "on-camera" && <Tag className="bg-emerald-600">On-Camera</Tag>}
         {pick === "b-roll" && <Tag className="bg-sky-600">B-Roll</Tag>}
         {pick === "talking-head" && <Tag className="bg-amber-600">Talking Head</Tag>}
@@ -362,7 +381,7 @@ function StackCard({ files, handles, picks, onPick, onOpen }: { files: ScannedFi
 
 // The drone-clip grid plus its player. Clicking a tile opens the lightbox at
 // that clip to play and scrub it.
-function DroneVideoGrid({ clips, handles, picks, onPick }: { clips: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (relativePath: string, pick: FilePick) => void }) {
+function DroneVideoGrid({ clips, handles, picks, onPick, stars, onStar }: { clips: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (relativePath: string, pick: FilePick) => void; stars: Record<string, boolean>; onStar: (relativePath: string) => void }) {
   const [lightbox, setLightbox] = useState<number | null>(null);
   return (
     <>
@@ -374,12 +393,14 @@ function DroneVideoGrid({ clips, handles, picks, onPick }: { clips: ScannedFile[
             handles={handles}
             excluded={(picks[f.relativePath] ?? "none") === "ng"}
             onToggle={() => onPick(f.relativePath, (picks[f.relativePath] ?? "none") === "ng" ? "none" : "ng")}
+            starred={!!stars[f.relativePath]}
+            onStar={() => onStar(f.relativePath)}
             onOpen={() => setLightbox(i)}
           />
         ))}
       </div>
       {lightbox !== null && (
-        <DroneVideoLightbox clips={clips} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} onClose={() => setLightbox(null)} />
+        <DroneVideoLightbox clips={clips} startIndex={lightbox} handles={handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} onClose={() => setLightbox(null)} />
       )}
     </>
   );
@@ -389,7 +410,7 @@ function DroneVideoGrid({ clips, handles, picks, onPick }: { clips: ScannedFile[
 // and move the cursor left-to-right to scrub the clip (the proxy loads into a
 // paused <video> and we seek it to the cursor's x position); click opens the
 // full player. Exclude toggle below. Falls back to an icon with no proxy.
-function DroneClipCard({ file, handles, excluded, onToggle, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void; onOpen: () => void }) {
+function DroneClipCard({ file, handles, excluded, onToggle, starred, onStar, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; excluded: boolean; onToggle: () => void; starred: boolean; onStar: () => void; onOpen: () => void }) {
   const { ref, url } = useInViewUrl(async () => {
     const h = file.proxyRelativePath ? handles.get(file.proxyRelativePath) : null;
     if (!h) return null;
@@ -456,7 +477,7 @@ function DroneClipCard({ file, handles, excluded, onToggle, onOpen }: { file: Sc
   );
 
   return (
-    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", excluded && "opacity-50 ring-2 ring-rose-500")}>
+    <div ref={ref} className={cn("relative overflow-hidden rounded-lg bg-canvas shadow-panel", excluded ? "opacity-50 ring-2 ring-rose-500" : starred && "ring-2 ring-amber-400")}>
       <button
         ref={areaRef}
         type="button"
@@ -492,6 +513,7 @@ function DroneClipCard({ file, handles, excluded, onToggle, onOpen }: { file: Sc
         </span>
         {excluded && <Tag className="bg-rose-600">Excluded</Tag>}
       </button>
+      <StarButton starred={starred} onClick={onStar} />
       <div className="p-2">
         <div className="truncate text-[12px] font-medium text-foreground" title={file.name}>{file.name}</div>
         <div className="mt-1.5 flex items-center justify-between gap-2">

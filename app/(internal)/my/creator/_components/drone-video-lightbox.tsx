@@ -5,7 +5,7 @@
 // (8-bit H.264, decodes in the browser); the full 4K original is what uploads.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Star, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { formatBytes } from "@/lib/creator/plan";
 import type { FsFileHandle } from "../_lib/scan";
@@ -30,6 +30,8 @@ export function DroneVideoLightbox({
   handles,
   picks,
   onPick,
+  stars,
+  onStar,
   onClose,
 }: {
   clips: ScannedFile[];
@@ -37,6 +39,8 @@ export function DroneVideoLightbox({
   handles: Map<string, FsFileHandle>;
   picks: Record<string, FilePick>;
   onPick: (relativePath: string, pick: FilePick) => void;
+  stars: Record<string, boolean>;
+  onStar: (relativePath: string) => void;
   onClose: () => void;
 }) {
   const [index, setIndex] = useState(startIndex);
@@ -78,6 +82,10 @@ export function DroneVideoLightbox({
   const toggle = useCallback(() => {
     if (clip) onPick(clip.relativePath, excluded ? "none" : "ng");
   }, [clip, excluded, onPick]);
+  const starred = clip ? !!stars[clip.relativePath] : false;
+  const toggleStar = useCallback(() => {
+    if (clip) onStar(clip.relativePath);
+  }, [clip, onStar]);
 
   // Keyboard: arrows move between clips, x excludes, Escape closes. Space is left
   // to the video element (play/pause) when it has focus.
@@ -91,10 +99,11 @@ export function DroneVideoLightbox({
         next();
       } else if (e.key === "Escape") onClose();
       else if (e.key === "x" || e.key === "X") toggle();
+      else if (e.key === "s" || e.key === "S") toggleStar();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prev, next, onClose, toggle]);
+  }, [prev, next, onClose, toggle, toggleStar]);
 
   if (!clip) return null;
 
@@ -129,8 +138,15 @@ export function DroneVideoLightbox({
       </div>
 
       {/* Footer: note + Exclude */}
-      <div className="flex items-center justify-center gap-4 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
-        <span className="hidden text-[12px] text-white/50 sm:inline">Preview is the DJI proxy. The full 4K clip is what uploads. Arrow keys move between clips.</span>
+      <div className="flex items-center justify-center gap-3 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
+        <span className="hidden text-[12px] text-white/50 lg:inline">Proxy preview; the 4K clip uploads. ← → move · s star · x exclude</span>
+        <button
+          type="button"
+          onClick={toggleStar}
+          className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", starred ? "bg-amber-500 text-black" : "bg-white/15 text-white hover:bg-white/25")}
+        >
+          <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"}
+        </button>
         <button
           type="button"
           onClick={toggle}

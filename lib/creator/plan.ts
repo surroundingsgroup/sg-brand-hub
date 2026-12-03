@@ -104,6 +104,9 @@ export type ScannedFile = {
   // modified time. Used to group HDR bracket bursts and to filter by shoot date.
   capturedAtMs?: number | null;
   pick?: FilePick | null;
+  // A video clip the creator starred as a keeper: also copied into the flat
+  // Video Selects folder, the way a selected photo copies into Photo Selects.
+  starred?: boolean | null;
 };
 
 export type PlanCategory =
@@ -182,9 +185,12 @@ function cameraPhotosFolder(initials: string): string {
 function dronePhotosFolder(initials: string): string {
   return `${RAW}/Photos/Drone${suffix(initials)}`;
 }
-// Selects are the curated set regardless of source: one flat folder.
+// Selects are the curated set regardless of source: one flat folder each.
 function photoSelectsFolder(initials: string): string {
   return `Photo Selects${suffix(initials)}`;
+}
+function videoSelectsFolder(initials: string): string {
+  return `Video Selects${suffix(initials)}`;
 }
 const AUDIO_FOLDER = `${RAW}/Audio`;
 
@@ -278,7 +284,9 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
       if (pick === "ng") {
         items.push({ ...base, category: "NG", destFolders: [], upload: false, skipReason: "Marked NG", flag: "ng" });
       } else {
-        items.push({ ...base, category: "Drone", destFolders: [droneVideoFolder(initials)], upload: true, flag: null });
+        const dest = [droneVideoFolder(initials)];
+        if (f.starred) dest.push(videoSelectsFolder(initials)); // starred keeper -> Video Selects too
+        items.push({ ...base, category: "Drone", destFolders: dest, upload: true, flag: null });
       }
       continue;
     }
@@ -312,6 +320,8 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
         dest = [`${cameraVideoFolder(f.camera, initials)}/Unflagged`];
         flag = null;
       }
+      // A starred keeper also copies into the flat Video Selects folder.
+      if (upload && f.starred) dest = [...dest, videoSelectsFolder(initials)];
       items.push({ ...base, category, destFolders: dest, upload, flag, skipReason });
 
       // Carry the Sony sidecar XML to the same folder as the clip (unless NG).
