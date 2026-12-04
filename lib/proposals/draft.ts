@@ -105,3 +105,60 @@ Return JSON exactly matching:
     return { ok: true, content, usedAi: false, reason: e instanceof Error ? e.message : "AI drafting failed." };
   }
 }
+
+export type PolishResult = { ok: true; text: string } | { ok: false; reason: string };
+
+/**
+ * Clean up a single section body: fix grammar, spelling, and formatting only.
+ * Never changes meaning, numbers, dates, names, or scope. Returns the tidied
+ * plain text in the editor's bullet syntax so it renders the same on the client
+ * page and PDF. On any failure it returns a reason and the caller keeps the
+ * original text.
+ */
+export async function aiPolishSection(input: { title: string; body: string }): Promise<PolishResult> {
+  const body = (input.body ?? "").trim();
+  if (!body) return { ok: false, reason: "Nothing to clean up yet." };
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return { ok: false, reason: "AI cleanup is not configured (no ANTHROPIC_API_KEY)." };
+  }
+
+  const system = `You tidy one section of a client proposal for a premium marketing agency. You fix grammar, spelling, capitalization, punctuation, and formatting ONLY.
+
+Hard rules:
+- Never change the meaning. Never add, remove, or invent facts, services, deliverables, or claims.
+- Never change any number, price, quantity, date, name, email address, URL, or proper noun. Carry them through exactly as written (for example "15 to 20", "30 to 60 seconds", "December 8th 2026", "Ikonic Yachts").
+- Fix spelling, capitalization, punctuation, and grammar.
+- Format for readability using this plain-text syntax ONLY:
+  - A line that starts with "- " is a bullet.
+  - Two spaces before "- " makes it an indented sub-point.
+  - A short label line directly above bullets becomes a bold heading. Do not add a trailing colon to it.
+- If the text is a list of deliverables or scope items, render each item as its own "- " bullet. If it is narrative prose, keep it as prose (one or more short paragraphs), not bullets.
+- Do NOT use em dashes. Do NOT use emojis. Use commas, periods, or parentheses instead.
+- Keep it concise. Do not pad, editorialize, or add a heading the writer did not intend.
+- Return ONLY the cleaned section body as plain text. No markdown fences, no preamble, no commentary, and do not repeat the section title.`;
+
+  const user = `Section title: ${input.title?.trim() || "(untitled)"}
+
+Clean up this section body and return only the improved text:
+
+${body}`;
+
+  try {
+    const anthropic = new Anthropic();
+    const resp = await anthropic.messages.create({
+      model: MODEL,
+      max_tokens: 1500,
+      system,
+      messages: [{ role: "user", content: user }],
+    });
+    const text = resp.content
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("")
+      .trim();
+    const cleaned = stripFences(text).trim();
+    if (!cleaned) return { ok: false, reason: "The cleanup came back empty. Leaving your text as is." };
+    return { ok: true, text: cleaned };
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : "AI cleanup failed." };
+  }
+}

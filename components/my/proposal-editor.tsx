@@ -222,6 +222,24 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
     });
   }
 
+  // The client page and PDF render the saved record, so persist pending edits
+  // first (like send/email do) or they'd show stale content. Open the tab inside
+  // the click so it isn't popup-blocked, then point it at the fresh page.
+  async function openPreview(url: string) {
+    if (!dirty) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const w = window.open("about:blank", "_blank");
+    const saved = await save();
+    if (!saved) {
+      w?.close();
+      return;
+    }
+    if (w) w.location.href = url;
+    else window.open(url, "_blank", "noopener,noreferrer");
+  }
+
   function setBrand(brand: string) {
     const t = brandTheme(brand);
     setP((prev) => ({ ...prev, brand, accent_color: t.accent }));
@@ -290,12 +308,12 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
             ) : null}
           </>
         ) : null}
-        <a href={shareUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
+        <button type="button" onClick={() => openPreview(shareUrl)} disabled={saving} title={dirty ? "Saves your changes, then opens the client page" : "Open the client page"} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
           <ExternalLink className="h-4 w-4" /> Client page
-        </a>
-        <a href={pdfUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary">
+        </button>
+        <button type="button" onClick={() => openPreview(pdfUrl)} disabled={saving} title={dirty ? "Saves your changes, then opens the PDF" : "Open the PDF"} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50">
           <FileText className="h-4 w-4" /> PDF
-        </a>
+        </button>
         <button type="button" onClick={remove} className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-muted-foreground hover:text-rose-500">
           <Trash2 className="h-4 w-4" /> Delete
         </button>
