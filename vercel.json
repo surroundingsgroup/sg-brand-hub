@@ -1,6 +1,11 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["pdx1"],
-  "crons": [
-    { "path": "/api/footage/reindex", "schedule": "*/10 * * * *" }
-  ]
+  "schedules": {
+    "footage-reindex": {
+      "schedule": "*/10 * * * *",
+      "path": "/api/footage/reindex",
+      "requestMethod": "GET"
+    }
+  }
 }
