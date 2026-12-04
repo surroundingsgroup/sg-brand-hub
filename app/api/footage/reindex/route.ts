@@ -8,6 +8,8 @@
 
 import { NextResponse } from "next/server";
 import { reindexBatch } from "@/lib/footage/indexer";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getViewer } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -16,12 +18,22 @@ const TIME_BUDGET_MS = 240_000;
 const MAX_BATCHES = 300;
 
 export async function GET(req: Request) {
+  // Authorized by EITHER the Vercel cron (Bearer CRON_SECRET) OR a signed-in
+  // leadership user hitting this URL directly (so a full pass can be forced from
+  // the browser when the cron is unavailable).
   const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return NextResponse.json({ ok: false, error: "CRON_SECRET not set" }, { status: 500 });
-  }
   const auth = req.headers.get("authorization") || "";
-  if (auth !== `Bearer ${secret}`) {
+  const byCron = !!secret && auth === `Bearer ${secret}`;
+  let byUser = false;
+  if (!byCron) {
+    try {
+      const viewer = await getViewer(createSupabaseServerClient());
+      byUser = !!viewer.everyone;
+    } catch {
+      byUser = false;
+    }
+  }
+  if (!byCron && !byUser) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
