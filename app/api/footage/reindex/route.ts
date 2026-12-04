@@ -10,6 +10,8 @@ import { NextResponse } from "next/server";
 import { reindexBatch } from "@/lib/footage/indexer";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getViewer } from "@/lib/access";
+import { FOOTAGE_ROOTS } from "@/lib/footage/roots";
+import { nasConfigured, nasListFolders } from "@/lib/footage/nas";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -35,6 +37,29 @@ export async function GET(req: Request) {
   }
   if (!byCron && !byUser) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+
+  // Read-only diagnostic: `?probe=nas` lists the NAS roots directly so the NAS
+  // bot / QuickConnect can be verified without waiting for the crawl to grind
+  // through every Dropbox folder first (NAS roots are indexed last).
+  if (new URL(req.url).searchParams.get("probe") === "nas") {
+    const nasRoots = FOOTAGE_ROOTS.filter((r) => r.source === "nas");
+    const results = [] as Array<Record<string, unknown>>;
+    for (const r of nasRoots) {
+      try {
+        const entries = await nasListFolders(r.basePath);
+        results.push({
+          root: r.root,
+          basePath: r.basePath,
+          ok: true,
+          count: entries.length,
+          sample: entries.slice(0, 6).map((e) => e.name),
+        });
+      } catch (e) {
+        results.push({ root: r.root, basePath: r.basePath, ok: false, error: (e as Error).message });
+      }
+    }
+    return NextResponse.json({ ok: true, probe: "nas", nasConfigured: nasConfigured(), results });
   }
 
   const started = Date.now();

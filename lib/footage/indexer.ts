@@ -19,6 +19,10 @@ import { loadMondayProjectIndex, matchMondayProject, type MondayProjectIndex } f
 
 const CLIENTS_PER_BATCH = 8; // clients processed per invocation
 const STALE_AFTER_DAYS = 3;
+// A frequent cron (every few minutes) drives one pass to completion via the
+// persistent cursor, then should idle instead of re-crawling 24/7. A new pass
+// only starts once the last completed one is this old.
+const MIN_HOURS_BETWEEN_PASSES = 8;
 
 type Child = { name: string; path: string; mtime: number | null };
 
@@ -107,6 +111,23 @@ export async function reindexBatch(): Promise<ReindexResult> {
   let rootIndex: number = stateRow?.root_index ?? 0;
   let clientIndex: number = stateRow?.client_index ?? 0;
   const firstTouch = !stateRow?.pass_started_at || (rootIndex === 0 && clientIndex === 0);
+
+  // Idle between full passes: at a fresh start, skip if the last pass completed
+  // recently. (A pass already in flight — cursor past the start — always
+  // continues.) Keeps a frequent cron cheap once the index is current.
+  if (rootIndex === 0 && clientIndex === 0 && stateRow?.last_full_complete_at) {
+    const sinceMs = Date.now() - new Date(stateRow.last_full_complete_at).getTime();
+    if (sinceMs < MIN_HOURS_BETWEEN_PASSES * 3600_000) {
+      return {
+        done: true,
+        rootIndex: 0,
+        clientIndex: 0,
+        processedClients: 0,
+        upserted: 0,
+        note: `idle: last full pass ${Math.round(sinceMs / 3600_000)}h ago`,
+      };
+    }
+  }
 
   if (firstTouch) {
     await db.from("footage_index_state").update({ pass_started_at: new Date().toISOString(), rows_seen_this_pass: 0 }).eq("id", true);

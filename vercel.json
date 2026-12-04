@@ -1,6 +1,6 @@
 {
   "regions": ["pdx1"],
   "crons": [
-    { "path": "/api/footage/reindex", "schedule": "0 7 * * *" }
+    { "path": "/api/footage/reindex", "schedule": "*/10 * * * *" }
   ]
 }
