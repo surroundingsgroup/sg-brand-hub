@@ -51,7 +51,7 @@ export default async function CreatorShootsPage() {
         </div>
         <h1 className="mt-1.5 text-3xl font-bold tracking-tight text-foreground">My shoots</h1>
         <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-          Pick a shoot, drop the card folder, and the hub sorts your footage into Dropbox in the standard layout. Use Chrome on your Mac.
+          Pick a shoot, drop the card folder, and the hub sorts your footage into Dropbox in the standard layout. Works in Chrome or Safari on your Mac.
         </p>
       </header>
 

@@ -40,6 +40,75 @@ export async function pickDirectory(): Promise<FsDirHandle | null> {
   }
 }
 
+// Safari and Firefox do not have showDirectoryPicker, but they DO support a
+// folder <input type="file" webkitdirectory>, which returns every file in the
+// chosen folder (recursively) with a webkitRelativePath. We use that as the
+// fallback so the Creator tool works beyond Chromium. The input must be clicked
+// inside the user gesture, so this is called straight from the button handler.
+function webkitDirectorySupported(): boolean {
+  return typeof document !== "undefined" && "webkitdirectory" in document.createElement("input");
+}
+
+export function isDirectoryPickerSupported(): boolean {
+  return isFileSystemAccessSupported() || webkitDirectorySupported();
+}
+
+export async function pickDirectoryFiles(): Promise<File[] | null> {
+  return new Promise<File[] | null>((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
+    input.multiple = true;
+    input.style.display = "none";
+
+    let settled = false;
+    const done = (value: File[] | null) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("focus", onFocus);
+      input.remove();
+      resolve(value);
+    };
+    // The folder picker returns here with the files.
+    input.addEventListener("change", () => done(input.files && input.files.length ? Array.from(input.files) : null));
+    // Modern browsers fire `cancel` when the dialog is dismissed.
+    input.addEventListener("cancel", () => done(null));
+    // Fallback for browsers without a cancel event: when focus returns to the
+    // window and no change fired shortly after, treat it as a cancel.
+    const onFocus = () => setTimeout(() => done(null), 600);
+
+    document.body.appendChild(input);
+    window.addEventListener("focus", onFocus);
+    input.click();
+  });
+}
+
+// A picked card, from either backend. The rest of the pipeline is identical
+// because both resolve each file through an FsFileHandle (getFile()).
+export type CardSource = { kind: "fs"; dir: FsDirHandle } | { kind: "files"; files: File[] };
+
+/** Prompt for the card folder, preferring the File System Access API. null = cancelled. */
+export async function pickCard(): Promise<CardSource | null> {
+  if (isFileSystemAccessSupported()) {
+    const dir = await pickDirectory();
+    return dir ? { kind: "fs", dir } : null;
+  }
+  const files = await pickDirectoryFiles();
+  return files ? { kind: "files", files } : null;
+}
+
+/** Scan a picked card into the planner's ScanOutput, whichever backend it came from. */
+export async function scanSource(src: CardSource, onProgress?: (seen: number) => void): Promise<ScanOutput> {
+  return src.kind === "fs" ? scanCard(src.dir, onProgress) : scanFiles(src.files, onProgress);
+}
+
+/** The chosen folder's name, for labelling an added card. Empty if unknown. */
+export function cardSourceName(src: CardSource): string {
+  if (src.kind === "fs") return src.dir.name;
+  const wrp = (src.files[0] as (File & { webkitRelativePath?: string }) | undefined)?.webkitRelativePath ?? "";
+  return wrp.includes("/") ? wrp.slice(0, wrp.indexOf("/")) : "";
+}
+
 type RawEntry = { relativePath: string; name: string; handle: FsFileHandle; size: number; lastModified: number };
 
 const VIDEO_EXT = new Set(["mp4", "mov", "mxf", "m4v", "avi"]);
@@ -147,14 +216,44 @@ async function collect(dir: FsDirHandle, prefix: string, out: RawEntry[]): Promi
   }
 }
 
-export async function scanCard(
-  dir: FsDirHandle,
-  onProgress?: (seen: number) => void
-): Promise<ScanOutput> {
+// Wrap a plain File (from <input webkitdirectory>) as an FsFileHandle so the
+// scan pipeline is identical to the File System Access path.
+function fileHandle(file: File): FsFileHandle {
+  return { kind: "file", name: file.name, getFile: async () => file };
+}
+
+// Build raw entries from a webkitdirectory FileList. webkitRelativePath is
+// "<chosenFolder>/sub/dir/file"; drop the leading chosen-folder segment so the
+// paths match the File System Access scan (relative to the card root), and skip
+// dotfiles / dot-folders (.DS_Store, AppleDouble) anywhere in the path.
+function rawFromFiles(files: File[]): RawEntry[] {
+  const out: RawEntry[] = [];
+  for (const file of files) {
+    const wrp = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    const rel = wrp.includes("/") ? wrp.slice(wrp.indexOf("/") + 1) : wrp;
+    if (!rel || rel.split("/").some((seg) => seg.startsWith("."))) continue;
+    out.push({ relativePath: rel, name: file.name, handle: fileHandle(file), size: file.size, lastModified: file.lastModified });
+  }
+  return out;
+}
+
+export async function scanCard(dir: FsDirHandle, onProgress?: (seen: number) => void): Promise<ScanOutput> {
   const raw: RawEntry[] = [];
   await collect(dir, "", raw);
   onProgress?.(raw.length);
+  return scanEntries(raw);
+}
 
+// Scan a webkitdirectory selection (Safari/Firefox) through the same pass.
+export async function scanFiles(files: File[], onProgress?: (seen: number) => void): Promise<ScanOutput> {
+  const raw = rawFromFiles(files);
+  onProgress?.(raw.length);
+  return scanEntries(raw);
+}
+
+// The shared scan: pair sidecars/thumbnails/proxies to clips, read the small
+// Sony sidecar XML, and emit ScannedFile[] + the handle map. Backend-agnostic.
+async function scanEntries(raw: RawEntry[]): Promise<ScanOutput> {
   const handles = new Map<string, FsFileHandle>();
   for (const e of raw) handles.set(e.relativePath, e.handle);
 
