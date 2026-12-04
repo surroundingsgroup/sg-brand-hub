@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { buildPlan, formatBytes, joinDropbox, captureDateKey, cleanFolderName, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
 import { buildDeliverableNotes, type HandoffDeliverable } from "@/lib/creator/handoff";
-import { isFileSystemAccessSupported, pickDirectory, scanCard, prefixScan, mergeScans, type ScanOutput } from "../_lib/scan";
+import { isDirectoryPickerSupported, pickCard, scanSource, cardSourceName, prefixScan, mergeScans, type ScanOutput } from "../_lib/scan";
 import { FootageUploader, type UploadTask, type UploadProgress } from "../_lib/dropbox-upload";
 import { SelectionGrid } from "./selection-grid";
 import { SourceTree } from "./source-tree";
@@ -79,7 +79,7 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   const uploadIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const ok = isFileSystemAccessSupported();
+    const ok = isDirectoryPickerSupported();
     setSupported(ok);
     if (!ok) setPhase("unsupported");
   }, []);
@@ -180,12 +180,12 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
 
   async function choose() {
     setFolderError(null);
-    const dir = await pickDirectory();
-    if (!dir) return;
+    const src = await pickCard();
+    if (!src) return;
     setPhase("scanning");
     setBusy("Reading the card...");
     try {
-      const out = await scanCard(dir);
+      const out = await scanSource(src);
       setScan(out);
       setExcluded(defaultExcluded(out.files));
       setStars({});
@@ -218,13 +218,14 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   async function addCard() {
     if (!scan) return;
     setFolderError(null);
-    const dir = await pickDirectory();
-    if (!dir) return;
+    const src = await pickCard();
+    if (!src) return;
     setAdding(true);
     try {
-      const out = await scanCard(dir);
+      const out = await scanSource(src);
       const n = cardsRef.current + 1;
-      const prefix = `Card ${n}${dir.name ? ` (${dir.name})` : ""}`;
+      const name = cardSourceName(src);
+      const prefix = `Card ${n}${name ? ` (${name})` : ""}`;
       const prefixed = prefixScan(out, prefix);
       cardsRef.current = n;
       setScan((prev) => (prev ? mergeScans(prev, prefixed) : prefixed));
@@ -298,11 +299,11 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   // existing manifest (finished files are skipped).
   async function resumeUpload() {
     if (!resumeId) return;
-    const dir = await pickDirectory();
-    if (!dir) return;
+    const src = await pickCard();
+    if (!src) return;
     setPhase("scanning");
     setBusy("Reading the card to resume...");
-    const out = await scanCard(dir);
+    const out = await scanSource(src);
     setScan(out);
     const handles = out.handles;
 
@@ -566,7 +567,7 @@ function Unsupported() {
     <div className="rounded-xl border border-dashed border-border bg-panel/50 p-10 text-center">
       <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
       <p className="mt-2 text-sm font-medium text-foreground">This browser cannot read the card folder</p>
-      <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">Open this page in Google Chrome on your Mac. The folder picker it needs is not available here.</p>
+      <p className="mx-auto mt-1 max-w-md text-[13px] text-muted-foreground">Open this page in an up-to-date browser on your Mac, such as Chrome, Safari, or Edge. The folder picker it needs is not available here.</p>
     </div>
   );
 }
