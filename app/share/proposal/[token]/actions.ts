@@ -7,7 +7,7 @@
 import { headers } from "next/headers";
 import { recordProposalView, acceptProposal, declineProposal } from "@/lib/proposals/store";
 import { logDealActivity } from "@/lib/monday/pipeline-board";
-import { notifyProposalAccepted } from "@/lib/proposals/notify";
+import { notifyProposalAccepted, notifyProposalDeclined } from "@/lib/proposals/notify";
 
 // Best-effort client IP for the acceptance audit trail (behind Vercel's proxy the
 // real client is the first entry in x-forwarded-for).
@@ -73,6 +73,13 @@ export async function declineProposalAction(token: string, reason?: string | nul
     await logDealActivity(r.proposal.deal_id, "Note", note, "Client");
   } catch {
     // best-effort
+  }
+  try {
+    // Ping the rep (email) and the team channel (Google Chat). Best-effort:
+    // the decline is already recorded whether or not this reaches anyone.
+    await notifyProposalDeclined(r.proposal, appBaseUrl());
+  } catch {
+    // notifications never block the decline
   }
   return { ok: true };
 }
