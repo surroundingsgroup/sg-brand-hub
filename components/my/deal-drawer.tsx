@@ -60,10 +60,9 @@ function waitText(hours: number | null): string {
   return `${Math.round(hours / 24)} days`;
 }
 
+// One deal → exact dollars ($2,500), matching the kanban card.
 function usd(n: number): string {
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `$${Math.round(n / 1_000)}K`;
-  return `$${Math.round(n)}`;
+  return `$${Math.round(n).toLocaleString("en-US")}`;
 }
 
 const inputCls =

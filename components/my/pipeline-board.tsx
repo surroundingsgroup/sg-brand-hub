@@ -34,6 +34,10 @@ function usd(n: number): string {
   if (n >= 1_000) return `$${Math.round(n / 1_000)}K`;
   return `$${Math.round(n)}`;
 }
+// Exact dollars for a single deal card ($2,500, not $3K); totals stay compact.
+function usdFull(n: number): string {
+  return `$${Math.round(n).toLocaleString("en-US")}`;
+}
 function shortDate(iso: string | null): string {
   if (!iso) return "No date";
   return new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -387,7 +391,7 @@ export function PipelineBoard({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
-                      {c.value > 0 ? <span className="flex-none text-[12.5px] font-bold tabular-nums text-foreground">{usd(c.value)}</span> : null}
+                      {c.value > 0 ? <span className="flex-none text-[12px] font-bold tabular-nums text-foreground">{usdFull(c.value)}</span> : null}
                     </div>
                     {c.name && c.name !== c.property && c.name !== c.company ? (
                       <div className="mt-0.5 truncate text-[10.5px] leading-snug text-muted-foreground/80">{c.name}</div>
@@ -489,7 +493,7 @@ export function PipelineBoard({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
                             <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
-                            <span className="flex-none text-[12.5px] font-bold tabular-nums text-foreground">{usd(c.value)}</span>
+                            <span className="flex-none text-[12px] font-bold tabular-nums text-foreground">{usdFull(c.value)}</span>
                           </div>
                           {c.property && c.company && c.company !== c.property ? (
                             <div className="truncate text-[11px] text-muted-foreground">{c.company}</div>
@@ -567,7 +571,7 @@ export function PipelineBoard({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
-                      <span className="flex-none text-[12.5px] font-bold tabular-nums text-foreground">{usd(c.value)}</span>
+                      <span className="flex-none text-[12px] font-bold tabular-nums text-foreground">{usdFull(c.value)}</span>
                     </div>
                     {c.property && c.company && c.company !== c.property ? <div className="truncate text-[11px] text-muted-foreground">{c.company}</div> : null}
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
