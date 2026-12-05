@@ -6,7 +6,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock, Trophy, Sprout, Plane, Inbox, Hand, CalendarSearch } from "lucide-react";
-import { loadDealDetail, saveDealField, saveDealClientParent, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, claimDeal, requestAvailability, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
+import { loadDealDetail, saveDealField, saveDealClientParent, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, claimDeal, requestAvailability, loadAvailabilityPrefill, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
 import { AVAIL_PROJECT_TYPES, AVAIL_DURATIONS, AVAIL_TIMES, AVAIL_CREATORS, type AvailabilityRequest } from "@/lib/deals/availability";
 import { DealProposals } from "@/components/my/deal-proposals";
 import { ClientCombo } from "@/components/my/client-combo";
@@ -111,6 +111,8 @@ export function DealDrawer({
   const [availOpen, setAvailOpen] = useState(false);
   const [avail, setAvail] = useState<AvailabilityRequest>(emptyAvail);
   const [availBusy, setAvailBusy] = useState(false);
+  const [availPrefilling, setAvailPrefilling] = useState(false);
+  const [availFromForm, setAvailFromForm] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState<DealField | null>(null);
   // Won/Lost "arm" a confirm before firing (they trigger the client-board +
@@ -291,9 +293,30 @@ export function DealDrawer({
         ...a,
         projectName: project,
         projectType: a.projectType || guessType,
-        location: a.location || deal.property || "",
+        location: a.location || deal.projectLocation || deal.property || "",
         pocName: a.pocName || deal.primaryContactName || "",
       }));
+      // Then the rest from the website form's note + the linked contact (timing,
+      // shoot time, email/phone, boat, refs). Only blank fields are filled, so
+      // anything the rep has typed meanwhile is kept.
+      setAvailPrefilling(true);
+      loadAvailabilityPrefill(dealId)
+        .then((r) => {
+          if (!r.ok) return;
+          setAvailFromForm(r.fromForm);
+          setAvail((a) => {
+            const next = { ...a };
+            (Object.keys(r.prefill) as Array<keyof AvailabilityRequest>).forEach((k) => {
+              const v = r.prefill[k];
+              if (!v) return;
+              const untouched = !a[k] || (k === "preferredTime" && a[k] === "No preference");
+              if (untouched) next[k] = v;
+            });
+            return next;
+          });
+        })
+        .catch(() => {})
+        .finally(() => setAvailPrefilling(false));
     }
     setAvailOpen((o) => !o);
   }
@@ -929,6 +952,13 @@ export function DealDrawer({
                     </button>
                     {availOpen ? (
                       <form onSubmit={submitAvail} className="mt-3 space-y-2.5">
+                        {availPrefilling ? (
+                          <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <Loader2 className="h-3 w-3 animate-spin" /> Filling in what the deal already has…
+                          </p>
+                        ) : availFromForm ? (
+                          <p className="text-[11px] text-muted-foreground">Filled in from the client&rsquo;s website request. Check it and adjust anything before sending.</p>
+                        ) : null}
                         <div className="grid grid-cols-1 gap-2.5 min-[460px]:grid-cols-2">
                           <Field label="Project type">
                             <select className={inputCls} value={avail.projectType} onChange={(e) => setAvail((a) => ({ ...a, projectType: e.target.value }))} required>

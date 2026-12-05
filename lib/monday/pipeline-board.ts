@@ -239,6 +239,7 @@ export const DEAL_COLS = {
   approval: APPROVAL_COL, // Approval (In Review / Approved) — Approved moves it out of Deal Intake
   availability: "color_mm99y5n5", // 📅 Availability Request status (read-only here)
   availabilityLink: "link_mm99q9f3", // 📅 Availability Form → the pre-close project once requested
+  projectLocation: "text_mm9ezp2b", // Project Location — set by the website forms (e.g. the marina)
 } as const;
 
 // Editable option lists, straight from the Deals board's column settings.
@@ -288,6 +289,8 @@ export type DealDetail = {
   /** Pre-close availability request status + the link to its project. */
   availabilityStatus: string;
   availabilityUrl: string | null;
+  /** Where the shoot is (Project Location column, filled by the website forms). */
+  projectLocation: string;
 };
 
 /** Resolve Monday user ids → their emails (to impersonate a mailbox for the reply tracker). */
@@ -380,7 +383,33 @@ export async function fetchDealDetail(dealId: string): Promise<DealDetail | null
     approval: t(DEAL_COLS.approval),
     availabilityStatus: t(DEAL_COLS.availability),
     availabilityUrl,
+    projectLocation: t(DEAL_COLS.projectLocation),
   };
+}
+
+/**
+ * The details a website form left on a deal. The nautical.network listing form
+ * (and similar inbound forms) post one update like
+ *   "Listing shoot request from nautical.network/listing-media
+ *    Name: Forest Anderson (Broker) · Email: … · Location: … · Timing: … · Shoot time: …"
+ * Returns those "Label: value" lines keyed by lower-case label, or null when the
+ * deal didn't come from a form.
+ */
+export async function fetchWebsiteIntake(dealId: string): Promise<Record<string, string> | null> {
+  if (!process.env.MONDAY_API_TOKEN) return null;
+  const data = await mf<{ items: Array<{ updates: Array<{ text_body: string | null; created_at: string }> }> }>(
+    `query ($ids: [ID!]) { items(ids: $ids) { updates(limit: 100) { text_body created_at } } }`,
+    { ids: [dealId] }
+  );
+  const ups = [...(data.items?.[0]?.updates ?? [])].sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+  const form = ups.find((u) => /request from [a-z0-9.-]+\.[a-z]{2,}/i.test(u.text_body ?? ""));
+  if (!form?.text_body) return null;
+  const out: Record<string, string> = {};
+  for (const raw of form.text_body.replace(/\r/g, "").split(/\n|<br\s*\/?>/i)) {
+    const m = raw.trim().match(/^([A-Za-z][A-Za-z /]{1,30}):\s*(.+)$/);
+    if (m) out[m[1].trim().toLowerCase()] = m[2].trim();
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** A Monday user's id from their email (to assign the viewer as a deal owner). */

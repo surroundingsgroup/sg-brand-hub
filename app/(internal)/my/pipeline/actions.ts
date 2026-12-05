@@ -3,7 +3,7 @@
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { isSalesEmail } from "@/lib/sales-access";
 import { fetchContacts } from "@/lib/monday/contacts";
-import { setDealStage, setDealField, setDealClientParent, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, fetchUserIdByEmail, activateIntakeDeal, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
+import { setDealStage, setDealField, setDealClientParent, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, fetchUserIdByEmail, activateIntakeDeal, fetchWebsiteIntake, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
 import { fetchAllTeamMembers } from "@/lib/monday/teams";
 import { fetchContactDetail } from "@/lib/monday/contacts";
 import { fetchDealReplyStatus, resolveOwnerEmails, dealBrandName, type DealReplyStatus } from "@/lib/deals/email-status";
@@ -365,6 +365,58 @@ export async function claimDeal(dealId: string): Promise<ClaimResult> {
 // /availability/<deal> page): the project lands on All Projects as
 // "🔒 Not Sold Yet", production gets the Chat card, and the deal is marked
 // "Availability requested ✓" with a link to the project.
+
+// Pre-fill for the drawer's availability form from what the deal already holds:
+// the website form's note (timing, shoot time, contact, boat, refs), the Project
+// Location column, and the linked contact. The drawer only fills blank fields.
+export async function loadAvailabilityPrefill(
+  dealId: string
+): Promise<{ ok: true; prefill: Partial<AvailabilityRequest>; fromForm: boolean } | { ok: false; error: string }> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!(await isSales(user?.email ?? null))) return { ok: false, error: "No access." };
+  if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
+  try {
+    const [deal, intake] = await Promise.all([fetchDealDetail(dealId), fetchWebsiteIntake(dealId).catch(() => null)]);
+    if (!deal) return { ok: false, error: "Deal not found." };
+    const f = intake ?? {};
+    const contact = deal.primaryContactId ? await fetchContactDetail(deal.primaryContactId).catch(() => null) : null;
+
+    // "Flexible, date: 2026-12-10" → "Flexible, preferred date Thu, Dec 10, 2026"
+    const timing = (f.timing ?? "").replace(/date:\s*(\d{4}-\d{2}-\d{2})/i, (_m, iso: string) => {
+      const d = new Date(`${iso}T12:00:00`);
+      return Number.isNaN(d.getTime())
+        ? `preferred date ${iso}`
+        : `preferred date ${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}`;
+    });
+    // The listing form's shoot times: AM · Midday · PM · Your best option.
+    const shoot = (f["shoot time"] ?? "").trim();
+    const timeMap: Record<string, string> = { am: "Morning (8am–12pm)", pm: "Afternoon (12pm–5pm)", "your best option": "No preference" };
+    const preferredTime = timeMap[shoot.toLowerCase()] ?? "";
+    const when = [timing, shoot && !preferredTime ? `${shoot.toLowerCase()} shoot` : ""].filter(Boolean).join(" · ");
+
+    const notes = [
+      f.boat ? `Boat: ${f.boat}` : "",
+      f["photos / refs"] ? `Photos / refs: ${f["photos / refs"]}` : "",
+      f.notes ? `Client notes: ${f.notes}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const prefill: Partial<AvailabilityRequest> = {
+      when,
+      preferredTime,
+      location: deal.projectLocation || f.location || deal.property || "",
+      pocName: (f.name ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim() || contact?.name || deal.primaryContactName || "",
+      pocEmail: f.email || contact?.email || "",
+      pocPhone: f.phone || contact?.phone || "",
+      notes,
+    };
+    return { ok: true, prefill, fromForm: !!intake };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Couldn't read the deal." };
+  }
+}
 
 export async function requestAvailability(
   dealId: string,
