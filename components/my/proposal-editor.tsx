@@ -12,7 +12,7 @@ import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, TermsEditor, i
 import { BRAND_PICKER_THEMES, brandTheme } from "@/lib/proposals/branding";
 import type { EmailResult } from "@/lib/proposals/email";
 import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
-import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, countersignProposalAction, deleteProposalAction } from "@/app/(internal)/my/proposals/actions";
+import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, countersignProposalAction, deleteProposalAction, renameProposalWithAiAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
 
 const BRAND_OPTIONS = BRAND_PICKER_THEMES.map((t) => t.legalName);
@@ -48,6 +48,7 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [sending, setSending] = useState(false);
   const [emailing, setEmailing] = useState(false);
   const [revising, setRevising] = useState(false);
@@ -106,6 +107,21 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
     setDirty(false);
     toast.success("Saved");
     return r.proposal;
+  }
+
+  // AI-name the proposal in the house convention. Persists the title on its own
+  // (it's internal metadata, not frozen client content) and updates only the
+  // title locally so any in-progress content edits are left alone.
+  async function renameWithAi() {
+    setRenaming(true);
+    const r = await renameProposalWithAiAction(p.id);
+    setRenaming(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setP((prev) => ({ ...prev, title: r.proposal.title }));
+    toast.success("Renamed");
   }
 
   async function draft() {
@@ -255,12 +271,24 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
           <span className="h-3 w-3 rounded-full" style={{ background: theme.accent }} title={theme.name} />
           <span className="text-[12px] text-muted-foreground">{theme.name}</span>
         </div>
-        <input
-          className={cn(inputCls, "text-lg font-semibold")}
-          value={p.title}
-          onChange={(e) => patch("title", e.target.value)}
-          placeholder="Proposal title"
-        />
+        <div className="flex items-center gap-2">
+          <input
+            className={cn(inputCls, "text-lg font-semibold")}
+            value={p.title}
+            onChange={(e) => patch("title", e.target.value)}
+            placeholder="Proposal title"
+          />
+          <button
+            type="button"
+            onClick={renameWithAi}
+            disabled={renaming}
+            title="Rename in the house convention (Client | What it is) using AI"
+            className="inline-flex flex-none items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-50"
+          >
+            {renaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            <span className="hidden sm:inline">Rename with AI</span>
+          </button>
+        </div>
       </div>
 
       {/* Action bar */}
