@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchDealDetail } from "@/lib/monday/pipeline-board";
+import { fetchContactDetail } from "@/lib/monday/contacts";
 import { brandTheme } from "./branding";
 import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
@@ -243,6 +244,23 @@ export async function createProposalFromDeal(
 
   const totals = computeTotals(content, 0);
 
+  // Pull the point-of-contact from the deal's linked Contacts record so the rep
+  // doesn't retype what Monday already knows. Best-effort: a missing or
+  // unreadable contact just leaves the fields blank for the rep to fill in.
+  let contactName = (deal.primaryContactName ?? "").trim();
+  let contactEmail = "";
+  if (deal.primaryContactId) {
+    try {
+      const contact = await fetchContactDetail(deal.primaryContactId);
+      if (contact) {
+        contactName = (contact.name || contactName).trim();
+        contactEmail = (contact.email || "").trim();
+      }
+    } catch {
+      /* contact lookup is best-effort; the proposal is created regardless */
+    }
+  }
+
   const insertRow = {
     deal_id: dealId,
     template_id: template?.id ?? null,
@@ -250,6 +268,8 @@ export async function createProposalFromDeal(
     brand: effectiveBrand || theme.legalName,
     accent_color: theme.accent,
     client_name: clientName,
+    client_contact_name: contactName || null,
+    client_contact_email: contactEmail || null,
     status: "draft" as ProposalStatus,
     content,
     currency: "USD",
