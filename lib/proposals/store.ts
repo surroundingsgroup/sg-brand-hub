@@ -261,10 +261,21 @@ export async function createProposalFromDeal(
     }
   }
 
+  // Title the proposal "Client | Deal Name" using Monday's own values: the
+  // client (property/company) and the deal's item name. If the client label is
+  // missing or is itself the deal name (clientName falls back to deal.name),
+  // show the deal name alone rather than repeating it.
+  const dealName = (deal.name ?? "").trim();
+  const clientLabel = (deal.property || deal.company || "").trim();
+  const title =
+    clientLabel && dealName && clientLabel.toLowerCase() !== dealName.toLowerCase()
+      ? `${clientLabel} | ${dealName}`
+      : dealName || clientLabel || "Proposal";
+
   const insertRow = {
     deal_id: dealId,
     template_id: template?.id ?? null,
-    title: `${clientName} — ${template?.name ?? "Proposal"}`,
+    title,
     brand: effectiveBrand || theme.legalName,
     accent_color: theme.accent,
     client_name: clientName,
