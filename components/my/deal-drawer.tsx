@@ -287,10 +287,11 @@ export function DealDrawer({
       const parts = deal.name.split("|").map((s) => s.trim()).filter(Boolean);
       const project = parts.length > 1 ? parts.slice(1).join(" | ") : deal.name;
       const contentish = deal.service.some((s) => s === "Content" || s === "Events" || s === "Influencer");
+      const guessType = /\blisting\b/i.test(deal.name) ? "Standard Listing" : contentish ? "Professional Content Shoot" : "";
       setAvail((a) => ({
         ...a,
         projectName: project,
-        projectType: a.projectType || (contentish ? "Professional Content Shoot" : ""),
+        projectType: a.projectType || guessType,
         location: a.location || deal.property || "",
         pocName: a.pocName || deal.primaryContactName || "",
       }));
@@ -1003,7 +1004,7 @@ export function DealDrawer({
                             placeholder="What they want shot, deliverables, anything the client said about timing"
                           />
                         </Field>
-                        <p className="text-[11px] text-muted-foreground">Leave the contact blank to use the deal&rsquo;s primary contact.</p>
+                        <p className="text-[11px] text-muted-foreground">Blank contact details are filled from the deal&rsquo;s primary contact.</p>
                         <button
                           type="submit"
                           disabled={availBusy}
