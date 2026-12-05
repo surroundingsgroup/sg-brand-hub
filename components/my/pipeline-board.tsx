@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Flame, ArrowUpRight, GripVertical, CalendarClock, Search, Bookmark, X, Plus, Footprints, Trophy } from "lucide-react";
-import { moveDeal, createDealRecord } from "@/app/(internal)/my/pipeline/actions";
+import { Flame, ArrowUpRight, GripVertical, CalendarClock, Search, Bookmark, X, Plus, Footprints, Trophy, Inbox, Hand, Check, Loader2, Globe } from "lucide-react";
+import { moveDeal, createDealRecord, claimDeal } from "@/app/(internal)/my/pipeline/actions";
 import { PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, type PipelineCard } from "@/lib/monday/pipeline-board";
 import { stageHsl } from "@/lib/monday/stage-colors";
 import { cn, initials } from "@/lib/utils";
@@ -37,6 +37,15 @@ function usd(n: number): string {
 function shortDate(iso: string | null): string {
   if (!iso) return "No date";
   return new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+function ago(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "";
+  const h = Math.max(0, Math.round(ms / 3_600_000));
+  if (h < 1) return "just now";
+  if (h < 24) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
 }
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -74,8 +83,22 @@ const filterSelectCls = "rounded-lg border border-border bg-panel px-2.5 py-1.5 
 type SavedView = { name: string; rep: string | null; vertical: string | null; dealType: string | null; search: string; quick: string[] };
 const VIEWS_KEY = "sg-pipeline-views";
 
-export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName = "" }: { initialCards: PipelineCard[]; reps: string[]; recentWon?: PipelineCard[]; viewerName?: string }) {
+export function PipelineBoard({
+  initialCards,
+  reps,
+  recentWon = [],
+  viewerName = "",
+  canApprove = false,
+}: {
+  initialCards: PipelineCard[];
+  reps: string[];
+  recentWon?: PipelineCard[];
+  viewerName?: string;
+  /** Leadership: may approve an owned deal out of Deal Intake. */
+  canApprove?: boolean;
+}) {
   const [cards, setCards] = useState<PipelineCard[]>(initialCards);
+  const [claiming, setClaiming] = useState<string | null>(null);
   // Default the board to the person viewing it (their own deals); they can clear
   // the rep chip to see everyone.
   const [rep, setRep] = useState<string | null>(() => (viewerName && reps.includes(viewerName) ? viewerName : null));
@@ -115,7 +138,14 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
   const days = (d: string) => Math.round((new Date(`${d}T12:00:00`).getTime() - new Date(`${todayStr}T12:00:00`).getTime()) / 86400000);
   const q = search.trim().toLowerCase();
 
+  // Deal Intake is the team's shared inbox: it ignores the person + quick
+  // filters (an unclaimed lead has no owner to filter on), only search applies.
+  const intake = cards
+    .filter((c) => c.intake && (!q || `${c.company} ${c.property} ${c.name} ${c.owner}`.toLowerCase().includes(q)))
+    .sort((a, b) => ((a.createdAt ?? "") > (b.createdAt ?? "") ? -1 : 1));
+
   const visible = cards.filter((c) => {
+    if (c.intake) return false;
     if (rep && !c.owners.includes(rep)) return false;
     if (vertical && c.vertical !== vertical) return false;
     if (dealType && c.dealType !== dealType) return false;
@@ -194,7 +224,25 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
     setOverStage(null);
     if (!id) return;
     const card = cards.find((c) => c.id === id);
-    if (card) void move(card, stage);
+    if (card && !card.intake) void move(card, stage);
+  }
+
+  // Claim (unowned lead) or approve (rep-created deal) → out of Deal Intake and
+  // into the active pipeline.
+  async function claim(card: PipelineCard) {
+    if (claiming) return;
+    setClaiming(card.id);
+    const r = await claimDeal(card.id);
+    setClaiming(null);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setCards((cs) =>
+      cs.map((c) => (c.id === card.id ? { ...c, intake: false, stage: r.stage, owners: r.ownerNames, owner: r.ownerNames[0] ?? "Unassigned" } : c))
+    );
+    const label = card.property || card.company;
+    toast.success(r.claimed ? `${label} is yours — moved to ${r.stage}` : `${label} approved — moved to ${r.stage}`);
   }
 
   const total = visible.reduce((s, c) => s + c.value, 0);
@@ -307,6 +355,85 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
 
       {/* Columns */}
       <div className="flex gap-3 overflow-x-auto pb-3">
+        {/* Deal Intake — new leads (website form, etc.) waiting for a BD to claim
+            them, plus reps' new deals waiting on approval. */}
+        <div className="flex w-[280px] flex-none flex-col rounded-xl border border-dashed border-accent/45 bg-accent-soft/25 p-2.5">
+          <div className="mb-1.5 flex items-center justify-between gap-2 border-b-2 border-accent/40 px-1 pb-2">
+            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+              <Inbox className="h-3.5 w-3.5 flex-none text-accent" /> Deal Intake
+            </span>
+            <span className="text-[11px] tabular-nums text-muted-foreground">{intake.length}</span>
+          </div>
+          <div className="mb-2 px-1 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground/70">New leads · claim to start working</div>
+          <div className="min-h-[120px] flex-1 space-y-2">
+            {intake.length === 0 ? (
+              <div className="flex h-[88px] items-center justify-center rounded-lg border border-dashed border-border/70 px-3 text-center text-[11.5px] text-muted-foreground">
+                No new leads. Website inquiries land here.
+              </div>
+            ) : (
+              intake.map((c) => {
+                const unclaimed = c.owners.length === 0;
+                const busy = claiming === c.id;
+                return (
+                  <div
+                    key={c.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setDrawer({ id: c.id, name: c.property || c.company })}
+                    onKeyDown={(e) => e.key === "Enter" && setDrawer({ id: c.id, name: c.property || c.company })}
+                    title={c.name}
+                    style={{ borderLeft: "3px solid hsl(var(--accent))" }}
+                    className="group cursor-pointer rounded-lg border border-border/70 bg-panel p-2.5 shadow-panel transition hover:border-accent/40 hover:shadow-panel-hover"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
+                      {c.value > 0 ? <span className="flex-none text-[12.5px] font-bold tabular-nums text-foreground">{usd(c.value)}</span> : null}
+                    </div>
+                    {c.name && c.name !== c.property && c.name !== c.company ? (
+                      <div className="mt-0.5 truncate text-[10.5px] leading-snug text-muted-foreground/80">{c.name}</div>
+                    ) : null}
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                        {c.leadSource === "Website Inbound" ? <Globe className="h-3 w-3 flex-none text-accent" /> : null}
+                        <span className="truncate">{c.leadSource || "New deal"}</span>
+                      </span>
+                      <span className="flex-none">{ago(c.createdAt)}</span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                        {unclaimed ? (
+                          <span className="font-medium text-accent-foreground">Unclaimed</span>
+                        ) : (
+                          <>
+                            <span className="flex h-4 w-4 flex-none items-center justify-center rounded-full bg-secondary text-[8px] font-semibold text-secondary-foreground">{initials(c.owner)}</span>
+                            <span className="truncate">{c.owners.join(", ")}</span>
+                          </>
+                        )}
+                      </span>
+                      {unclaimed || canApprove ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void claim(c);
+                          }}
+                          className="inline-flex flex-none items-center gap-1 rounded-md bg-foreground px-2 py-1 text-[11px] font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                        >
+                          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : unclaimed ? <Hand className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+                          {unclaimed ? "Claim" : "Approve"}
+                        </button>
+                      ) : (
+                        <span className="flex-none text-[10.5px] text-muted-foreground/80">Awaiting approval</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
         {PIPELINE_STAGES.map((stage) => {
           const col = visible.filter((c) => c.stage === stage);
           const colVal = col.reduce((s, c) => s + c.value, 0);
@@ -463,6 +590,7 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
       <p className="mt-3 text-[12px] text-muted-foreground">
         <span className="hidden sm:inline">Drag a deal to a new stage, or tap it to open the deal and edit any field</span>
         <span className="sm:hidden">Tap a deal to open it and edit any field</span> — every change saves to Monday instantly. Setting Won/Lost also fires the client-board + invoice steps.
+        {" "}New leads wait in Deal Intake: claim one to make it yours and move it into Discovery.
       </p>
 
       {drawer ? (
@@ -474,7 +602,13 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
             setCards((cs) =>
               cs.map((c) =>
                 c.id === drawer.id
-                  ? { ...c, ...(patch.stage ? { stage: patch.stage } : {}), ...(patch.value !== undefined ? { value: patch.value } : {}) }
+                  ? {
+                      ...c,
+                      ...(patch.stage ? { stage: patch.stage } : {}),
+                      ...(patch.value !== undefined ? { value: patch.value } : {}),
+                      ...(patch.intake !== undefined ? { intake: patch.intake } : {}),
+                      ...(patch.owners ? { owners: patch.owners, owner: patch.owners[0] ?? "Unassigned" } : {}),
+                    }
                   : c
               )
             )
@@ -493,15 +627,18 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
           onClose={() => setAddOpen(false)}
           onCreated={(id, v) => {
             const value = Number(v.value) || 0;
+            // New deals land in Monday's Deal Intake group (board automation), so
+            // the card starts in the Intake lane. Names resolve on the next load.
+            const hasOwner = Array.isArray(v.owner) && v.owner.length > 0;
             setCards((cs) => [
               {
                 id,
                 name: String(v.name ?? ""),
                 url: `https://nauticalnetwork.monday.com/boards/9889817939/pulses/${id}`,
                 company: String(v.company ?? v.name ?? ""),
-                property: "",
-                owner: "Unassigned",
-                owners: [],
+                property: String(v.property ?? ""),
+                owner: hasOwner ? "Assigned" : "Unassigned",
+                owners: hasOwner ? ["Assigned"] : [],
                 stage: String(v.stage ?? "Discovery Set"),
                 value,
                 prob: 0,
@@ -512,8 +649,11 @@ export function PipelineBoard({ initialCards, reps, recentWon = [], viewerName =
                 stalled: false,
                 vertical: String(v.vertical ?? ""),
                 dealType: String(v.dealType ?? ""),
-                nextStep: "",
+                nextStep: String(v.nextStep ?? ""),
                 nextStepDate: null,
+                intake: true,
+                leadSource: String(v.leadSource ?? ""),
+                createdAt: new Date().toISOString(),
               },
               ...cs,
             ]);

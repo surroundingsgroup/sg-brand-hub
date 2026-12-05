@@ -23,6 +23,14 @@ const STAGE_INDEX: Record<string, number> = {
   Won: 6,
 };
 
+// Deal Intake — every new deal lands in this Monday group (a board automation
+// moves it there on create; the website + hub forms also create straight into
+// it). Setting the Approval column to "Approved" moves it to Active Deals. In the
+// hub, intake deals sit in their own lane until someone claims or approves them.
+export const INTAKE_GROUP = "group_mm91n945";
+export const ACTIVE_GROUP = "topics";
+const APPROVAL_COL = "color_mm97737j"; // Approval: In Review / Approved
+
 const COLS = {
   status: "status",
   value: "numeric_mkv5d5ew",
@@ -36,6 +44,7 @@ const COLS = {
   vertical: "color_mm96y6a6",
   nextStep: "text_mm9jvbgt",
   nextStepDate: "date_mm9jy4ct",
+  leadSource: "color_mkv53nze",
 };
 const COL_IDS = Object.values(COLS);
 
@@ -59,6 +68,10 @@ export type PipelineCard = {
   dealType: string;
   nextStep: string;
   nextStepDate: string | null;
+  /** In the Deal Intake group — not yet claimed / approved into the pipeline. */
+  intake?: boolean;
+  leadSource?: string;
+  createdAt?: string | null;
 };
 
 function token() {
@@ -81,7 +94,7 @@ async function mf<T>(query: string, variables?: Record<string, unknown>): Promis
   return body.data;
 }
 
-type RawItem = { id: string; name: string; column_values: Array<{ id: string; text: string | null }> };
+type RawItem = { id: string; name: string; created_at?: string | null; group?: { id: string } | null; column_values: Array<{ id: string; text: string | null }> };
 
 function num(v: string | null | undefined): number {
   if (!v) return 0;
@@ -93,7 +106,7 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
   if (!process.env.MONDAY_API_TOKEN) return null;
 
   const openStages = PIPELINE_STAGES.map((s) => STAGE_INDEX[s]).join(",");
-  const colsFragment = `id name column_values(ids: ${JSON.stringify(COL_IDS)}) { id text }`;
+  const colsFragment = `id name created_at group { id } column_values(ids: ${JSON.stringify(COL_IDS)}) { id text }`;
 
   type Page = { cursor: string | null; items: RawItem[] };
   const firstData = await mf<{ boards: Array<{ items_page: Page }> }>(
@@ -137,10 +150,36 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
       dealType: cv.get(COLS.dealType) || "",
       nextStep: cv.get(COLS.nextStep) || "",
       nextStepDate: cv.get(COLS.nextStepDate) || null,
+      intake: it.group?.id === INTAKE_GROUP,
+      leadSource: cv.get(COLS.leadSource) || "",
+      createdAt: it.created_at ?? null,
     };
   };
 
   const cards: PipelineCard[] = raw.map(toCard);
+
+  // Deal Intake — read the whole group, not just open stages: website leads land
+  // with no Stage set, so the stage query above would never see them.
+  try {
+    const intakeData = await mf<{ boards: Array<{ groups: Array<{ items_page: Page }> }> }>(
+      `query { boards(ids: ${BOARD}) { groups(ids: ["${INTAKE_GROUP}"]) { items_page(limit: 200) { cursor items { ${colsFragment} } } } } }`
+    );
+    const seen = new Set(cards.map((c) => c.id));
+    for (const it of intakeData.boards?.[0]?.groups?.[0]?.items_page?.items ?? []) {
+      const card = toCard(it);
+      card.intake = true;
+      if (card.stage === "Won" || card.stage === "Lost") continue; // closed — not a lead to work
+      if (seen.has(card.id)) {
+        const i = cards.findIndex((c) => c.id === card.id);
+        if (i >= 0) cards[i] = card;
+      } else {
+        cards.push(card);
+        seen.add(card.id);
+      }
+    }
+  } catch {
+    /* intake is additive — never fail the board over it */
+  }
 
   // Recently closed-won deals (last 30 days by close date) — a read-only lane at
   // the end of the board so the team sees what just landed, right in the pipeline.
@@ -197,6 +236,9 @@ export const DEAL_COLS = {
   primaryContact: "board_relation_mkv5f97s", // → Contacts board 9889822568 (the POC)
   verticalType: "dropdown_mm96v0nb", // granular company type within the vertical
   handoff: "link_mm9873c1", // "➕ Handoff" — set by the Won pipeline (read-only here)
+  approval: APPROVAL_COL, // Approval (In Review / Approved) — Approved moves it out of Deal Intake
+  availability: "color_mm99y5n5", // 📅 Availability Request status (read-only here)
+  availabilityLink: "link_mm99q9f3", // 📅 Availability Form → the pre-close project once requested
 } as const;
 
 // Editable option lists, straight from the Deals board's column settings.
@@ -240,6 +282,12 @@ export type DealDetail = {
   primaryContactName: string | null;
   handoffUrl: string | null;
   createdAt: string | null;
+  /** Sitting in the Deal Intake group (not yet claimed / approved). */
+  inIntake: boolean;
+  approval: string;
+  /** Pre-close availability request status + the link to its project. */
+  availabilityStatus: string;
+  availabilityUrl: string | null;
 };
 
 /** Resolve Monday user ids → their emails (to impersonate a mailbox for the reply tracker). */
@@ -255,8 +303,8 @@ export async function fetchUserEmails(ids: string[]): Promise<string[]> {
 /** Full-column read of one deal, for the detail drawer. */
 export async function fetchDealDetail(dealId: string): Promise<DealDetail | null> {
   if (!process.env.MONDAY_API_TOKEN) return null;
-  const data = await mf<{ items: Array<{ id: string; name: string; created_at: string | null; column_values: Array<{ id: string; text: string | null; value: string | null; linked_item_ids?: string[] | null }> }> }>(
-    `query ($ids: [ID!]) { items(ids: $ids) { id name created_at column_values(ids: ${JSON.stringify(Object.values(DEAL_COLS))}) { id text value ... on BoardRelationValue { linked_item_ids } } } }`,
+  const data = await mf<{ items: Array<{ id: string; name: string; created_at: string | null; group: { id: string } | null; column_values: Array<{ id: string; text: string | null; value: string | null; linked_item_ids?: string[] | null }> }> }>(
+    `query ($ids: [ID!]) { items(ids: $ids) { id name created_at group { id } column_values(ids: ${JSON.stringify(Object.values(DEAL_COLS))}) { id text value ... on BoardRelationValue { linked_item_ids } } } }`,
     { ids: [dealId] }
   );
   const it = data.items?.[0];
@@ -295,6 +343,13 @@ export async function fetchDealDetail(dealId: string): Promise<DealDetail | null
   } catch {
     /* no handoff yet */
   }
+  let availabilityUrl: string | null = null;
+  try {
+    const av = JSON.parse(rawVal.get(DEAL_COLS.availabilityLink) || "{}") as { url?: string };
+    availabilityUrl = av.url || null;
+  } catch {
+    /* no availability request yet */
+  }
   return {
     id: it.id,
     name: it.name,
@@ -321,7 +376,46 @@ export async function fetchDealDetail(dealId: string): Promise<DealDetail | null
     primaryContactName,
     handoffUrl,
     createdAt: it.created_at ?? null,
+    inIntake: it.group?.id === INTAKE_GROUP,
+    approval: t(DEAL_COLS.approval),
+    availabilityStatus: t(DEAL_COLS.availability),
+    availabilityUrl,
   };
+}
+
+/** A Monday user's id from their email (to assign the viewer as a deal owner). */
+export async function fetchUserIdByEmail(email: string): Promise<{ id: string; name: string } | null> {
+  if (!process.env.MONDAY_API_TOKEN || !email) return null;
+  const data = await mf<{ users: Array<{ id: string; name: string }> }>(
+    `query ($emails: [String]) { users(emails: $emails) { id name } }`,
+    { emails: [email.toLowerCase()] }
+  );
+  const u = data.users?.[0];
+  return u ? { id: String(u.id), name: u.name } : null;
+}
+
+/** Take a deal out of Deal Intake and into the active pipeline: approve it,
+ *  optionally set its owners and a starting stage, then move it to Active Deals.
+ *  (Approved also fires the board's own move-to-Active automation; the explicit
+ *  move makes it immediate and harmless if the automation already ran.) */
+export async function activateIntakeDeal(dealId: string, opts: { ownerIds?: string[]; stage?: string }): Promise<void> {
+  if (!process.env.MONDAY_API_TOKEN) throw new Error("MONDAY_API_TOKEN is not set");
+  const vals: Record<string, unknown> = { [APPROVAL_COL]: { label: "Approved" } };
+  if (opts.ownerIds?.length) Object.assign(vals, columnValueFor("owner", opts.ownerIds));
+  if (opts.stage) {
+    if (!(PIPELINE_STAGES as readonly string[]).includes(opts.stage)) throw new Error(`"${opts.stage}" isn't a pipeline stage.`);
+    Object.assign(vals, columnValueFor("stage", opts.stage));
+  }
+  await mf(
+    `mutation ($board: ID!, $item: ID!, $vals: JSON!) {
+      change_multiple_column_values(board_id: $board, item_id: $item, column_values: $vals) { id }
+    }`,
+    { board: BOARD, item: dealId, vals: JSON.stringify(vals) }
+  );
+  await mf(
+    `mutation ($item: ID!, $group: String!) { move_item_to_group(item_id: $item, group_id: $group) { id } }`,
+    { item: dealId, group: ACTIVE_GROUP }
+  );
 }
 
 function columnValueFor(field: DealField, value: unknown): Record<string, unknown> {

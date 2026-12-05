@@ -5,8 +5,9 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock, Trophy, Sprout, Plane } from "lucide-react";
-import { loadDealDetail, saveDealField, saveDealClientParent, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
+import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, CalendarDays, MessageSquare, StickyNote, Footprints, CornerDownLeft, AlertTriangle, MailCheck, Clock, Trophy, Sprout, Plane, Inbox, Hand, CalendarSearch } from "lucide-react";
+import { loadDealDetail, saveDealField, saveDealClientParent, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, claimDeal, requestAvailability, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
+import { AVAIL_PROJECT_TYPES, AVAIL_DURATIONS, AVAIL_TIMES, AVAIL_CREATORS, type AvailabilityRequest } from "@/lib/deals/availability";
 import { DealProposals } from "@/components/my/deal-proposals";
 import { ClientCombo } from "@/components/my/client-combo";
 import { ContactCombo } from "@/components/my/contact-combo";
@@ -101,9 +102,16 @@ export function DealDrawer({
   dealId: string;
   initialName?: string;
   onClose: () => void;
-  onSaved?: (patch: { stage?: string; value?: number }) => void;
+  onSaved?: (patch: { stage?: string; value?: number; intake?: boolean; owners?: string[] }) => void;
 }) {
   const [deal, setDeal] = useState<DealDetail | null>(null);
+  const [canApprove, setCanApprove] = useState(false);
+  const [claimBusy, setClaimBusy] = useState(false);
+  // Availability request form (collapsed by default).
+  const emptyAvail: AvailabilityRequest = { projectType: "", projectName: "", when: "", preferredTime: "No preference", duration: "TBD", creators: "", location: "", pocName: "", pocEmail: "", pocPhone: "", notes: "" };
+  const [availOpen, setAvailOpen] = useState(false);
+  const [avail, setAvail] = useState<AvailabilityRequest>(emptyAvail);
+  const [availBusy, setAvailBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState<DealField | null>(null);
   // Won/Lost "arm" a confirm before firing (they trigger the client-board +
@@ -129,8 +137,10 @@ export function DealDrawer({
     let alive = true;
     loadDealDetail(dealId).then((r) => {
       if (!alive) return;
-      if (r.ok) setDeal(r.deal);
-      else setErr(r.error);
+      if (r.ok) {
+        setDeal(r.deal);
+        setCanApprove(r.canApprove);
+      } else setErr(r.error);
     });
     loadTeamMembers().then((r) => {
       if (alive && r.ok) setTeam(r.members);
@@ -249,6 +259,59 @@ export function DealDrawer({
     loadDealActivity(dealId)
       .then((res) => { if (res.ok) setActivity(res.activity); })
       .catch(() => {});
+  }
+
+  // Deal Intake → active pipeline: claim an unowned lead (it becomes yours), or
+  // approve a rep's deal (leadership).
+  async function claimFromIntake() {
+    if (!deal || claimBusy) return;
+    setClaimBusy(true);
+    const r = await claimDeal(dealId);
+    setClaimBusy(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setDeal((cur) => (cur ? { ...cur, inIntake: false, approval: "Approved", stage: r.stage, ownerIds: r.ownerIds, ownerNames: r.ownerNames } : cur));
+    toast.success(r.claimed ? `It's yours — moved to ${r.stage}` : `Approved — moved to ${r.stage}`);
+    onSaved?.({ intake: false, stage: r.stage, owners: r.ownerNames });
+    loadDealActivity(dealId)
+      .then((res) => { if (res.ok) setActivity(res.activity); })
+      .catch(() => {});
+  }
+
+  function toggleAvail() {
+    if (!availOpen && deal && !avail.projectName) {
+      // Pre-fill from what the deal already says. The deal name is usually
+      // "Client | Project", so the part after the bar is the project.
+      const parts = deal.name.split("|").map((s) => s.trim()).filter(Boolean);
+      const project = parts.length > 1 ? parts.slice(1).join(" | ") : deal.name;
+      const contentish = deal.service.some((s) => s === "Content" || s === "Events" || s === "Influencer");
+      setAvail((a) => ({
+        ...a,
+        projectName: project,
+        projectType: a.projectType || (contentish ? "Professional Content Shoot" : ""),
+        location: a.location || deal.property || "",
+        pocName: a.pocName || deal.primaryContactName || "",
+      }));
+    }
+    setAvailOpen((o) => !o);
+  }
+
+  async function submitAvail(e: FormEvent) {
+    e.preventDefault();
+    if (!deal || availBusy) return;
+    setAvailBusy(true);
+    const r = await requestAvailability(dealId, avail);
+    setAvailBusy(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    toast.success("Availability request sent — production will come back with dates");
+    setAvailOpen(false);
+    setAvail(emptyAvail);
+    setDeal((cur) => (cur ? { ...cur, availabilityStatus: "Availability requested ✓", availabilityUrl: r.projectUrl ?? cur.availabilityUrl } : cur));
   }
 
   function SelectField({ label, field, value }: { label: string; field: DealField; value: string }) {
@@ -562,6 +625,39 @@ export function DealDrawer({
               </div>
             ) : null}
 
+            {/* Deal Intake — a new lead nobody's working yet (or a rep's deal
+                waiting on approval). Claiming makes it yours and starts it. */}
+            {deal.inIntake ? (
+              <div className="rounded-xl border border-dashed border-accent/60 bg-accent-soft/50 p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent/20 text-accent-foreground">
+                    <Inbox className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold text-foreground">In Deal Intake</div>
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">
+                      {deal.ownerIds.length === 0
+                        ? `${deal.leadSource ? `${deal.leadSource} lead` : "New lead"}, not claimed yet. Claim it to make it yours and start it in Discovery.`
+                        : canApprove
+                          ? `${deal.ownerNames.join(", ")} owns this deal. Approve it into the active pipeline.`
+                          : `Waiting on approval to move into the active pipeline.`}
+                    </p>
+                    {deal.ownerIds.length === 0 || canApprove ? (
+                      <button
+                        type="button"
+                        onClick={claimFromIntake}
+                        disabled={claimBusy}
+                        className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[12.5px] font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {claimBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : deal.ownerIds.length === 0 ? <Hand className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                        {deal.ownerIds.length === 0 ? "Claim this deal" : "Approve into pipeline"}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
             <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} />
 
             <ActivitySection />
@@ -793,6 +889,134 @@ export function DealDrawer({
                 </form>
               ) : null}
             </div>
+
+            {/* Request availability — before it's signed, ask production when the
+                team could shoot it. Creates a Not Sold Yet project + brief draft
+                (same flow as the Brief tool's pre-close form) and links it here. */}
+            {deal.stage !== "Won" ? (
+              <div className="rounded-xl border border-border bg-secondary/30 p-3">
+                {deal.availabilityStatus.toLowerCase().includes("requested") ? (
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CalendarSearch className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-semibold text-foreground">Availability requested</span>
+                      <span className="block text-[11px] text-muted-foreground">Production has it as a Not Sold Yet project and will come back with dates.</span>
+                    </span>
+                    {deal.availabilityUrl ? (
+                      <a
+                        href={deal.availabilityUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex flex-none items-center gap-1 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-foreground hover:bg-secondary"
+                      >
+                        Open project <ArrowUpRight className="h-3 w-3" />
+                      </a>
+                    ) : null}
+                  </div>
+                ) : (
+                  <>
+                    <button type="button" onClick={toggleAvail} aria-expanded={availOpen} className="flex w-full items-center gap-2.5 text-left">
+                      <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-accent-soft text-accent-foreground">
+                        <CalendarSearch className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[12.5px] font-semibold text-foreground">Request availability</span>
+                        <span className="block text-[11px] text-muted-foreground">Check the team&rsquo;s dates before it&rsquo;s signed. Production gets a Not Sold Yet project.</span>
+                      </span>
+                      <ChevronDown className={cn("h-4 w-4 flex-none text-muted-foreground transition-transform", availOpen && "rotate-180")} />
+                    </button>
+                    {availOpen ? (
+                      <form onSubmit={submitAvail} className="mt-3 space-y-2.5">
+                        <div className="grid grid-cols-1 gap-2.5 min-[460px]:grid-cols-2">
+                          <Field label="Project type">
+                            <select className={inputCls} value={avail.projectType} onChange={(e) => setAvail((a) => ({ ...a, projectType: e.target.value }))} required>
+                              <option value="">Choose…</option>
+                              {AVAIL_PROJECT_TYPES.map((o) => (
+                                <option key={o} value={o}>{o}</option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Field label="Project name">
+                            <input className={inputCls} value={avail.projectName} onChange={(e) => setAvail((a) => ({ ...a, projectName: e.target.value }))} placeholder="Viking 54 listing shoot" required />
+                          </Field>
+                        </div>
+                        <Field label="When are they hoping to shoot?">
+                          <textarea
+                            className={cn(inputCls, "min-h-[52px] resize-y")}
+                            value={avail.when}
+                            onChange={(e) => setAvail((a) => ({ ...a, when: e.target.value }))}
+                            placeholder="Week of Jan 12, or any weekday before the boat show"
+                            required
+                          />
+                        </Field>
+                        <div className="grid grid-cols-1 gap-2.5 min-[460px]:grid-cols-3">
+                          <Field label="Time of day">
+                            <select className={inputCls} value={avail.preferredTime} onChange={(e) => setAvail((a) => ({ ...a, preferredTime: e.target.value }))}>
+                              {AVAIL_TIMES.map((o) => (
+                                <option key={o} value={o}>{o}</option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Field label="Duration">
+                            <select className={inputCls} value={avail.duration} onChange={(e) => setAvail((a) => ({ ...a, duration: e.target.value }))}>
+                              {AVAIL_DURATIONS.map((o) => (
+                                <option key={o} value={o}>{o}</option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Field label="Creators">
+                            <select className={inputCls} value={avail.creators} onChange={(e) => setAvail((a) => ({ ...a, creators: e.target.value }))}>
+                              <option value="">Not sure</option>
+                              {AVAIL_CREATORS.map((o) => (
+                                <option key={o} value={o}>{o}</option>
+                              ))}
+                            </select>
+                          </Field>
+                        </div>
+                        <Field label="Location">
+                          <input
+                            className={inputCls}
+                            value={avail.location}
+                            onChange={(e) => setAvail((a) => ({ ...a, location: e.target.value }))}
+                            placeholder="Marina, address, or city"
+                            required={avail.projectType !== "Edit Request"}
+                          />
+                        </Field>
+                        <div className="grid grid-cols-1 gap-2.5 min-[460px]:grid-cols-3">
+                          <Field label="On-site contact">
+                            <input className={inputCls} value={avail.pocName} onChange={(e) => setAvail((a) => ({ ...a, pocName: e.target.value }))} placeholder="From the deal's contact" />
+                          </Field>
+                          <Field label="Contact email">
+                            <input className={inputCls} type="email" value={avail.pocEmail} onChange={(e) => setAvail((a) => ({ ...a, pocEmail: e.target.value }))} placeholder="Optional" />
+                          </Field>
+                          <Field label="Contact phone">
+                            <input className={inputCls} type="tel" value={avail.pocPhone} onChange={(e) => setAvail((a) => ({ ...a, pocPhone: e.target.value }))} placeholder="Optional" />
+                          </Field>
+                        </div>
+                        <Field label="Notes for production">
+                          <textarea
+                            className={cn(inputCls, "min-h-[52px] resize-y")}
+                            value={avail.notes}
+                            onChange={(e) => setAvail((a) => ({ ...a, notes: e.target.value }))}
+                            placeholder="What they want shot, deliverables, anything the client said about timing"
+                          />
+                        </Field>
+                        <p className="text-[11px] text-muted-foreground">Leave the contact blank to use the deal&rsquo;s primary contact.</p>
+                        <button
+                          type="submit"
+                          disabled={availBusy}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 py-2.5 text-[13px] font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                        >
+                          {availBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarSearch className="h-4 w-4" />} Send availability request
+                        </button>
+                      </form>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ) : null}
 
             {/* Owner (BD / AM) — editable people picker */}
             <Field label="Owner (BD / AM)" saving={saving === "owner"}>

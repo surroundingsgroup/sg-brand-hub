@@ -3,9 +3,11 @@
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { isSalesEmail } from "@/lib/sales-access";
 import { fetchContacts } from "@/lib/monday/contacts";
-import { setDealStage, setDealField, setDealClientParent, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
+import { setDealStage, setDealField, setDealClientParent, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, fetchUserIdByEmail, activateIntakeDeal, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
 import { fetchAllTeamMembers } from "@/lib/monday/teams";
+import { fetchContactDetail } from "@/lib/monday/contacts";
 import { fetchDealReplyStatus, resolveOwnerEmails, dealBrandName, type DealReplyStatus } from "@/lib/deals/email-status";
+import { sendAvailabilityRequest, AVAIL_PROJECT_TYPES, AVAIL_DURATIONS, AVAIL_TIMES, AVAIL_CREATORS, type AvailabilityRequest } from "@/lib/deals/availability";
 
 const LEADERSHIP = ["billy@surroundingsgroup.com", "justin@surroundingsgroup.com"];
 
@@ -33,7 +35,7 @@ export async function moveDeal(dealId: string, toStage: string): Promise<MoveRes
 
 // ── Deal detail drawer: load + inline-edit any field (writes to Monday) ────────
 
-export async function loadDealDetail(dealId: string): Promise<{ ok: true; deal: DealDetail } | { ok: false; error: string }> {
+export async function loadDealDetail(dealId: string): Promise<{ ok: true; deal: DealDetail; canApprove: boolean } | { ok: false; error: string }> {
   const supabase = createSupabaseServerClient();
   const user = await currentUser(supabase);
   if (!user) return { ok: false, error: "Your session expired — refresh and sign in again." };
@@ -42,7 +44,8 @@ export async function loadDealDetail(dealId: string): Promise<{ ok: true; deal: 
   try {
     const deal = await fetchDealDetail(dealId);
     if (!deal) return { ok: false, error: "Deal not found." };
-    return { ok: true, deal };
+    // canApprove: leadership may approve an owned deal out of Deal Intake.
+    return { ok: true, deal, canApprove: LEADERSHIP.includes((user.email ?? "").toLowerCase()) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't load the deal." };
   }
@@ -299,6 +302,123 @@ export async function requestTravelQuote(
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Couldn't send the travel request — try again." };
+  }
+}
+
+// ── Deal Intake: claim a new lead, or approve a rep's deal into the pipeline ───
+// Every new deal lands in Monday's Deal Intake group. An UNCLAIMED one (website
+// leads arrive with no owner) can be claimed by anyone in sales: it becomes
+// theirs and goes straight to Active Deals. One that already HAS an owner (a deal
+// a rep created) keeps the approval step: leadership approves it in.
+
+export type ClaimResult =
+  | { ok: true; ownerIds: string[]; ownerNames: string[]; stage: string; claimed: boolean }
+  | { ok: false; error: string };
+
+export async function claimDeal(dealId: string): Promise<ClaimResult> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!user) return { ok: false, error: "Your session expired — refresh and sign in again." };
+  const email = (user.email ?? "").toLowerCase();
+  if (!(await isSales(email))) return { ok: false, error: "You don't have access to deals." };
+  if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
+
+  try {
+    const deal = await fetchDealDetail(dealId);
+    if (!deal) return { ok: false, error: "Deal not found." };
+    const stage = (PIPELINE_STAGES as readonly string[]).includes(deal.stage) ? deal.stage : "Discovery Set";
+    if (!deal.inIntake) {
+      return { ok: true, ownerIds: deal.ownerIds, ownerNames: deal.ownerNames, stage: deal.stage || stage, claimed: false };
+    }
+    if (deal.stage === "Won" || deal.stage === "Lost") return { ok: false, error: "This deal is already closed." };
+
+    const leadership = LEADERSHIP.includes(email);
+    const name = await repName(email);
+    let ownerIds = deal.ownerIds;
+    let ownerNames = deal.ownerNames;
+    let claimed = false;
+
+    if (!ownerIds.length) {
+      const me = await fetchUserIdByEmail(email);
+      if (!me) return { ok: false, error: "Couldn't find your Monday account to assign you." };
+      ownerIds = [me.id];
+      ownerNames = [name || me.name];
+      claimed = true;
+    } else if (!leadership) {
+      return { ok: false, error: "This deal already has an owner — Billy or Justin approves it into the pipeline." };
+    }
+
+    await activateIntakeDeal(dealId, {
+      ownerIds: claimed ? ownerIds : undefined,
+      stage: stage !== deal.stage ? stage : undefined,
+    });
+    // Leave a trail on the deal's activity log (best-effort, never fails the claim).
+    await logDealActivity(dealId, "Note", claimed ? "Claimed from Deal Intake — now in the active pipeline." : "Approved from Deal Intake into the active pipeline.", name).catch(() => {});
+    return { ok: true, ownerIds, ownerNames, stage, claimed };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Couldn't move the deal — try again." };
+  }
+}
+
+// ── Availability request: check the team's dates before the deal is signed ────
+// Sends a pre-close project request through the Brief tool (same path as its
+// /availability/<deal> page): the project lands on All Projects as
+// "🔒 Not Sold Yet", production gets the Chat card, and the deal is marked
+// "Availability requested ✓" with a link to the project.
+
+export async function requestAvailability(
+  dealId: string,
+  d: AvailabilityRequest
+): Promise<{ ok: true; projectUrl: string | null; briefUrl: string | null } | { ok: false; error: string }> {
+  const supabase = createSupabaseServerClient();
+  const user = await currentUser(supabase);
+  if (!user) return { ok: false, error: "Your session expired — refresh and sign in again." };
+  if (!(await isSales(user.email ?? null))) return { ok: false, error: "You don't have access to deals." };
+  if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
+
+  const t = (s: unknown, max = 300) => String(s ?? "").trim().slice(0, max);
+  const pick = (v: string, list: readonly string[], fallback: string) => (list.includes(v) ? v : fallback);
+  const req: AvailabilityRequest = {
+    projectType: t(d.projectType),
+    projectName: t(d.projectName, 160),
+    when: t(d.when, 1000),
+    preferredTime: pick(t(d.preferredTime), AVAIL_TIMES, "No preference"),
+    duration: pick(t(d.duration), AVAIL_DURATIONS, "TBD"),
+    creators: pick(t(d.creators), AVAIL_CREATORS, ""),
+    location: t(d.location, 200),
+    pocName: t(d.pocName, 120),
+    pocEmail: t(d.pocEmail, 160),
+    pocPhone: t(d.pocPhone, 60),
+    notes: t(d.notes, 1500),
+  };
+  if (!(AVAIL_PROJECT_TYPES as readonly string[]).includes(req.projectType)) return { ok: false, error: "Pick a project type." };
+  if (!req.projectName) return { ok: false, error: "Add a project name." };
+  if (!req.when) return { ok: false, error: "Say when the client is hoping to shoot (dates, window, or how flexible)." };
+  if (req.projectType !== "Edit Request" && !req.location) return { ok: false, error: "Add the location." };
+
+  try {
+    const deal = await fetchDealDetail(dealId);
+    if (!deal) return { ok: false, error: "Deal not found." };
+    if (deal.stage === "Won") return { ok: false, error: "This deal is already Won — start the project from the handoff instead." };
+
+    // POC: fall back to the deal's linked contact for any blank detail.
+    if (deal.primaryContactId && (!req.pocName || !req.pocEmail || !req.pocPhone)) {
+      const c = await fetchContactDetail(deal.primaryContactId).catch(() => null);
+      if (c && (!req.pocName || req.pocName === c.name)) {
+        req.pocName = req.pocName || c.name;
+        req.pocEmail = req.pocEmail || c.email;
+        req.pocPhone = req.pocPhone || c.phone;
+      }
+    }
+    if (!req.pocName) return { ok: false, error: "Add the client's point of contact." };
+
+    // Client identity = Property when set, else Company (matches the Won mirror).
+    const client = (deal.property || deal.company || deal.name.split("|")[0]).trim();
+    const r = await sendAvailabilityRequest({ ...req, dealId, client, requestedBy: await repName(user.email ?? null) });
+    if (!r.ok) return r;
+    return { ok: true, projectUrl: r.projectUrl, briefUrl: r.briefUrl };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Couldn't send the availability request — try again." };
   }
 }
 
