@@ -261,16 +261,12 @@ export async function createProposalFromDeal(
     }
   }
 
-  // Title the proposal "Client | Deal Name" using Monday's own values: the
-  // client (property/company) and the deal's item name. If the client label is
-  // missing or is itself the deal name (clientName falls back to deal.name),
-  // show the deal name alone rather than repeating it.
-  const dealName = (deal.name ?? "").trim();
-  const clientLabel = (deal.property || deal.company || "").trim();
-  const title =
-    clientLabel && dealName && clientLabel.toLowerCase() !== dealName.toLowerCase()
-      ? `${clientLabel} | ${dealName}`
-      : dealName || clientLabel || "Proposal";
+  // Title the proposal with the deal's own Monday item name. The Deals board
+  // already names every deal "Client | Description" (e.g. "SI Yachts | 2019
+  // Princess S78 Listing Shoot"), so the deal name is exactly the title the rep
+  // expects; prepending the client again would just double it. Fall back to the
+  // client name only when a deal somehow has no name.
+  const title = (deal.name ?? "").trim() || clientName || "Proposal";
 
   const insertRow = {
     deal_id: dealId,

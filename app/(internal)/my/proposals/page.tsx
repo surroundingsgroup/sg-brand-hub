@@ -1,21 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChevronLeft, FileText, LayoutTemplate, Eye } from "lucide-react";
+import { ChevronLeft, FileText, LayoutTemplate } from "lucide-react";
 import { PageContainer } from "@/components/shell/page-container";
-import { StatusBadge } from "@/components/my/proposal-blocks";
+import { ProposalsDashboard } from "@/components/my/proposals-dashboard";
 import { salesGate } from "@/lib/proposals/guard";
 import { listProposals } from "@/lib/proposals/store";
-import { money } from "@/lib/proposals/totals";
 
 export const dynamic = "force-dynamic";
-
-function timeAgo(iso: string): string {
-  const d = Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000);
-  if (d < 1) return "today";
-  if (d === 1) return "yesterday";
-  if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 export default async function ProposalsPage() {
   const gate = await salesGate();
@@ -47,38 +38,7 @@ export default async function ProposalsPage() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-border bg-panel">
-          {proposals.map((p, i) => (
-            <Link
-              key={p.id}
-              href={`/my/proposals/${p.id}`}
-              className={`flex items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary/50 ${i > 0 ? "border-t border-border" : ""}`}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[14px] font-medium text-foreground">{p.title}</span>
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted-foreground">
-                  {p.brand ? <span>{p.brand}</span> : null}
-                  <span className="inline-flex items-center gap-1"><Eye className="h-3 w-3" /> {p.view_count}</span>
-                  <span>Updated {timeAgo(p.updated_at)}</span>
-                </div>
-              </div>
-              <div className="flex flex-none flex-col items-end gap-1">
-                <StatusBadge status={p.status} />
-                <span className="text-[13px] font-semibold text-foreground">
-                  {p.recurring_total > 0 ? (
-                    <>
-                      {money(p.recurring_total, p.currency)}<span className="text-[11px] font-normal text-muted-foreground">/mo</span>
-                    </>
-                  ) : (
-                    money(p.total, p.currency)
-                  )}
-                </span>
-              </div>
-            </Link>
-          ))}
-        </div>
+        <ProposalsDashboard proposals={proposals} />
       )}
     </PageContainer>
   );
