@@ -38,7 +38,7 @@ export function escapeHtml(s: string): string {
 
 export async function sendProposalEmail(
   proposal: Proposal,
-  opts: { appUrl: string; replyTo?: string | null; recipients?: string[]; greetingName?: string | null }
+  opts: { appUrl: string; replyTo?: string | null; recipients?: string[]; cc?: string[] | null; greetingName?: string | null }
 ): Promise<EmailResult> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = resolveFrom(proposal.brand);
@@ -49,6 +49,13 @@ export async function sendProposalEmail(
   const raw = opts.recipients && opts.recipients.length ? opts.recipients : [proposal.client_contact_email ?? ""];
   const to = Array.from(new Set(raw.map((e) => (e ?? "").trim()).filter(Boolean)));
   if (!to.length) return { sent: false, reason: "no_recipient" };
+
+  // CC the sending rep so they get their own copy as a send receipt. Deduped
+  // (case-insensitively) against the recipients so no one is double-addressed.
+  const toLower = to.map((e) => e.toLowerCase());
+  const cc = Array.from(new Set((opts.cc ?? []).map((e) => (e ?? "").trim()).filter(Boolean))).filter(
+    (e) => !toLower.includes(e.toLowerCase())
+  );
 
   const theme = brandTheme(proposal.brand);
   const accent = proposal.accent_color || theme.accent;
@@ -87,6 +94,7 @@ export async function sendProposalEmail(
       body: JSON.stringify({
         from,
         to,
+        cc: cc.length ? cc : undefined,
         reply_to: opts.replyTo || undefined,
         subject: `Your proposal from ${theme.name}`,
         html,

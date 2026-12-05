@@ -167,6 +167,7 @@ export async function markSentAction(
           appUrl: APP_URL,
           replyTo: gate.email,
           recipients: recipientsFor(proposal, opts.recipient),
+          cc: gate.email ? [gate.email] : undefined,
           greetingName: greetingFor(proposal, opts.recipient),
         })
       : { sent: false, reason: "not_requested" };
@@ -208,6 +209,7 @@ export async function emailProposalAction(id: string, opts?: { recipient?: Recip
       appUrl: APP_URL,
       replyTo: gate.email,
       recipients: recipientsFor(proposal, opts?.recipient),
+      cc: gate.email ? [gate.email] : undefined,
       greetingName: greetingFor(proposal, opts?.recipient),
     });
     return { ok: true, email };
