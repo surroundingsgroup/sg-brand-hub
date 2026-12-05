@@ -37,6 +37,39 @@ function stripFences(s: string): string {
   return s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 }
 
+// Defensive cleanup of a polished section body. Even with explicit instructions
+// the model occasionally narrates a self-correction or reaches for markdown, so
+// we strip the markup the editor doesn't use and drop any "thinking out loud"
+// preamble. The saved body is then always in the editor's own syntax (bare-label
+// headings + "- " bullets), never literal ** asterisks or a leaked
+// "Here is the corrected output:" line.
+function sanitizePolished(s: string): string {
+  let t = s.replace(/\r\n/g, "\n");
+
+  // If the model narrated a correction ("...Here is the corrected output:"),
+  // keep only what follows the LAST such marker (this also drops the earlier,
+  // wrong attempt it was correcting).
+  const marker = /^[^\n]*\bhere\s+(?:is|are)\s+the\s+(?:corrected|cleaned|final|improved|updated|revised|fixed|tidied)\s+(?:output|version|text|section|copy)\b[^\n]*:?\s*$/gim;
+  let last: RegExpExecArray | null = null;
+  for (let m = marker.exec(t); m; m = marker.exec(t)) last = m;
+  if (last) t = t.slice(last.index + last[0].length);
+
+  // Drop a leading self-correction line the model sometimes opens with.
+  t = t.replace(/^\s*(?:wait[,.]?\s[^\n]*\n|the instructions?\s+(?:specify|say)[^\n]*\n|i\s+(?:must|should|will|'ll)\s[^\n]*\n)+/i, "");
+
+  // Strip markdown the editor doesn't use: ** bold ** and leading # headings.
+  t = t.replace(/\*\*(.+?)\*\*/g, "$1");
+  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, "");
+
+  // Normalize stray bullet markers (*, •) to the editor's "- ", keeping indent.
+  t = t.replace(/^([ \t]*)[*•]\s+/gm, "$1- ");
+
+  // Remove any leftover emphasis asterisks.
+  t = t.replace(/\*\*/g, "");
+
+  return t.trim();
+}
+
 /** Draft section bodies + intro for a proposal using the deal context. */
 export async function aiDraftProposal(deal: DealDetail, content: ProposalContent): Promise<DraftResult> {
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -132,10 +165,22 @@ Hard rules:
   - A line that starts with "- " is a bullet.
   - Two spaces before "- " makes it an indented sub-point.
   - A short label line directly above bullets becomes a bold heading. Do not add a trailing colon to it.
+  - Write a heading as a bare line. NEVER wrap it in ** asterisks **, and never prefix it with "#". The app makes a line that sits directly above bullets bold on its own.
 - If the text is a list of deliverables or scope items, render each item as its own "- " bullet. If it is narrative prose, keep it as prose (one or more short paragraphs), not bullets.
 - Do NOT use em dashes. Do NOT use emojis. Use commas, periods, or parentheses instead.
 - Keep it concise. Do not pad, editorialize, or add a heading the writer did not intend.
-- Return ONLY the cleaned section body as plain text. No markdown fences, no preamble, no commentary, and do not repeat the section title.`;
+- Output ONLY the final cleaned section body as plain text: no markdown fences, no bold/italic/heading markup (no "**", no "#"), no preamble, no commentary, and do not repeat the section title.
+- Do not explain or describe your edits, and do not narrate a correction. If you catch your own mistake, fix it silently and output only the final version. Never write a line like "Here is the corrected output".
+
+Example input:
+production
+one creator onsite at ocean reef club, travel included
+interior exterior and aerial coverage
+
+Example output:
+Production
+- One creator, on-site at Ocean Reef Club, travel included
+- Interior, exterior, and aerial coverage`;
 
   const user = `Section title: ${input.title?.trim() || "(untitled)"}
 
@@ -155,7 +200,7 @@ ${body}`;
       .map((b) => (b.type === "text" ? b.text : ""))
       .join("")
       .trim();
-    const cleaned = stripFences(text).trim();
+    const cleaned = sanitizePolished(stripFences(text));
     if (!cleaned) return { ok: false, reason: "The cleanup came back empty. Leaving your text as is." };
     return { ok: true, text: cleaned };
   } catch (e) {
