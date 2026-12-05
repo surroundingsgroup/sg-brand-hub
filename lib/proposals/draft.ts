@@ -207,3 +207,89 @@ ${body}`;
     return { ok: false, reason: e instanceof Error ? e.message : "AI cleanup failed." };
   }
 }
+
+export type TitleResult = { ok: true; title: string } | { ok: false; reason: string };
+
+// Tidy the model's one-line title: first non-empty line, no wrapping quotes or
+// "Title:" label, single spaces, a single " | " separator, length-capped.
+function sanitizeTitle(s: string): string {
+  let t = (s || "").replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  t = t.replace(/^(?:title|name)\s*[:\-]\s*/i, "");
+  t = t.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim();
+  t = t.replace(/\s*\|\s*/g, " | "); // normalize the separator spacing
+  t = t.replace(/[ \t]{2,}/g, " ");
+  if (t.length > 120) t = t.slice(0, 120).trim();
+  return t;
+}
+
+/**
+ * Name a proposal in the house convention: "Client | What it is (Mon YYYY)".
+ * Draws on the deal and the proposal's own contents so the list stays organized
+ * and consistent. Returns one clean line; the caller falls back to the deal name
+ * on any failure.
+ */
+export async function aiProposalTitle(input: {
+  client: string;
+  dealName?: string;
+  dealType?: string;
+  brand?: string;
+  sections?: string[];
+  lineItems?: string[];
+  oneTimeTotal?: number;
+  recurringTotal?: number;
+}): Promise<TitleResult> {
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return { ok: false, reason: "AI naming is not configured (no ANTHROPIC_API_KEY)." };
+  }
+
+  const recurring = (input.recurringTotal ?? 0) > 0;
+  const kindHint = recurring || /retainer|mix/i.test(input.dealType ?? "") ? "recurring/retainer" : "one-time";
+
+  const system = `You name one client proposal for a premium marketing agency so a rep can find it in a list. Output ONE line and nothing else.
+
+Format EXACTLY: Client | What it is (Mon YYYY)
+- Client: the client's clean, properly cased name. Do not repeat it and do not abbreviate it away (e.g. "SI Yachts", "MarineMax St. Pete", "Windstar Homes", "Mercer Yacht Management").
+- What it is: a short, plain-English descriptor of the engagement, drawn from the deal and the proposal's own contents.
+  - A recurring/retainer engagement ends in "Retainer" with its focus, e.g. "Content & Distribution Retainer", "Content & Social Media Retainer".
+  - A boat or property listing keeps the specific asset, e.g. "2019 Princess S78 Listing Shoot".
+  - Event work names the event, e.g. "Antigua Charter Show Coverage".
+- (Mon YYYY): a trailing month and year in parentheses when the work is tied to a period (a retainer start, an event, a dated shoot). OMIT the parentheses entirely for an asset-specific one-off with no clear month.
+
+Rules: use " | " (space pipe space) exactly once, between Client and the descriptor. No em dashes. No emojis. No quotes around the output. Title Case. Keep it under about 70 characters. Do not explain; output only the title line.
+
+Example input: client "MarineMax St. Pete"; deal name "MarineMax | MarineMax St. Pete Content + Distribution Retainer - November 2026"; type recurring/retainer
+Example output: MarineMax St. Pete | Content & Distribution Retainer (Nov 2026)
+
+Example input: client "SI Yachts"; deal name "SI Yachts | 2019 Princess S78 Listing Shoot"; type one-time
+Example output: SI Yachts | 2019 Princess S78 Listing Shoot
+
+Example input: client "Ikonic Yachts"; deal name "Ikonic Yachts | Antigua Charter Show One Day Coverage - December 2026"; type one-time
+Example output: Ikonic Yachts | Antigua Charter Show Coverage (Dec 2026)`;
+
+  const user = `Name this proposal.
+
+Client: ${input.client || "(unknown)"}
+Deal name on the board: ${input.dealName || "(none)"}
+Deal type: ${input.dealType || "unspecified"} (${kindHint})
+Brand delivering the work: ${input.brand || "(unspecified)"}
+Section headings: ${(input.sections ?? []).filter(Boolean).join("; ") || "(none)"}
+Line items / options offered: ${(input.lineItems ?? []).filter(Boolean).join("; ") || "(none)"}
+
+Return only the one-line title.`;
+
+  try {
+    const anthropic = new Anthropic();
+    const resp = await anthropic.messages.create({
+      model: MODEL,
+      max_tokens: 120,
+      system,
+      messages: [{ role: "user", content: user }],
+    });
+    const text = resp.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const title = sanitizeTitle(stripFences(text));
+    if (!title) return { ok: false, reason: "The name came back empty." };
+    return { ok: true, title };
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : "AI naming failed." };
+  }
+}

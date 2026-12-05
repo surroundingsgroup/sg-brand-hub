@@ -7,6 +7,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { fetchContactDetail } from "@/lib/monday/contacts";
+import { aiProposalTitle } from "./draft";
 import { brandTheme } from "./branding";
 import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
@@ -261,12 +262,22 @@ export async function createProposalFromDeal(
     }
   }
 
-  // Title the proposal with the deal's own Monday item name. The Deals board
-  // already names every deal "Client | Description" (e.g. "SI Yachts | 2019
-  // Princess S78 Listing Shoot"), so the deal name is exactly the title the rep
-  // expects; prepending the client again would just double it. Fall back to the
-  // client name only when a deal somehow has no name.
-  const title = (deal.name ?? "").trim() || clientName || "Proposal";
+  // Name the proposal in the house convention ("Client | What it is (Mon YYYY)")
+  // from the deal and the proposal's contents, so the list stays organized. Best
+  // effort: fall back to the deal's own Monday name (the Deals board already uses
+  // "Client | Description") when AI naming is off or fails.
+  let title = (deal.name ?? "").trim() || clientName || "Proposal";
+  const named = await aiProposalTitle({
+    client: clientName,
+    dealName: (deal.name ?? "").trim(),
+    dealType: deal.dealType,
+    brand: effectiveBrand || theme.name,
+    sections: content.sections.map((s) => s.title),
+    lineItems: content.lineItems.map((li) => li.label),
+    oneTimeTotal: totals.total,
+    recurringTotal: totals.recurring,
+  });
+  if (named.ok && named.title) title = named.title;
 
   const insertRow = {
     deal_id: dealId,

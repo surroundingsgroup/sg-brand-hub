@@ -21,7 +21,7 @@ import {
   deleteProposal,
   type ProposalPatch,
 } from "@/lib/proposals/store";
-import { aiDraftProposal, aiPolishSection } from "@/lib/proposals/draft";
+import { aiDraftProposal, aiPolishSection, aiProposalTitle } from "@/lib/proposals/draft";
 import { sendProposalEmail, type EmailResult } from "@/lib/proposals/email";
 import { isSalesRole } from "@/lib/sales-access";
 import type { Proposal, ProposalListItem, ProposalTemplate } from "@/lib/proposals/types";
@@ -145,6 +145,50 @@ export async function aiDraftAction(id: string): Promise<ProposalActionResult<{ 
     return { ok: true, proposal: saved, usedAi: draft.usedAi, reason: draft.usedAi ? undefined : draft.reason };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't draft the proposal." };
+  }
+}
+
+// Rename a proposal in the house convention ("Client | What it is (Mon YYYY)")
+// using AI, reading the linked deal plus the proposal's own contents. The title
+// is internal metadata (not part of the frozen client content), so this is
+// allowed at any status and persists immediately.
+export async function renameProposalWithAiAction(id: string): Promise<ProposalActionResult<{ proposal: Proposal }>> {
+  const gate = await requireSales();
+  if (!gate.ok) return gate;
+  try {
+    const proposal = await getProposal(id);
+    if (!proposal) return { ok: false, error: "Proposal not found." };
+
+    let dealName = "";
+    let dealType = "";
+    try {
+      const deal = await fetchDealDetail(proposal.deal_id);
+      if (deal) {
+        dealName = (deal.name ?? "").trim();
+        dealType = deal.dealType ?? "";
+      }
+    } catch {
+      // Deal lookup is best-effort; we can still name from the proposal itself.
+    }
+
+    const r = await aiProposalTitle({
+      client: proposal.client_name ?? "",
+      dealName,
+      dealType,
+      brand: proposal.brand ?? "",
+      sections: proposal.content.sections.map((s) => s.title),
+      lineItems: proposal.content.lineItems.map((li) => li.label),
+      oneTimeTotal: proposal.total,
+      recurringTotal: proposal.recurring_total,
+    });
+    if (!r.ok) return { ok: false, error: r.reason };
+
+    const saved = await updateProposal(id, { title: r.title });
+    revalidatePath(`/my/proposals/${id}`);
+    revalidatePath("/my/proposals");
+    return { ok: true, proposal: saved };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Couldn't rename the proposal." };
   }
 }
 
