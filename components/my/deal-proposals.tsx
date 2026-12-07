@@ -29,6 +29,7 @@ export function DealProposals({ dealId }: { dealId: string }) {
   const [templates, setTemplates] = useState<ProposalTemplate[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [brief, setBrief] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -48,7 +49,7 @@ export function DealProposals({ dealId }: { dealId: string }) {
     if (creating) return;
     setPickerOpen(false);
     setCreating(true);
-    const r = await createProposalFromDealAction(dealId, templateId, brand);
+    const r = await createProposalFromDealAction(dealId, templateId, brand, brief.trim() || null);
     setCreating(false);
     if (!r.ok) {
       toast.error(r.error);
@@ -77,6 +78,17 @@ export function DealProposals({ dealId }: { dealId: string }) {
             <>
               <button type="button" aria-label="Close" className="fixed inset-0 z-10 cursor-default" onClick={() => setPickerOpen(false)} />
               <div className="absolute right-0 z-20 mt-1 max-h-[75vh] w-72 overflow-auto rounded-lg border border-border bg-panel p-1 shadow-xl">
+                <div className="p-1.5">
+                  <textarea
+                    value={brief}
+                    onChange={(e) => setBrief(e.target.value)}
+                    rows={3}
+                    maxLength={2000}
+                    placeholder="Anything specific about this job? Deliverables, locations, timeline, special asks. (optional)"
+                    className="w-full resize-none rounded-md border border-border bg-background px-2.5 py-2 text-[12px] leading-snug text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                  />
+                  <p className="px-0.5 pt-1 text-[10px] text-muted-foreground">Feeds the AI first draft. Then pick below.</p>
+                </div>
                 <button type="button" onClick={() => create(null)} className="flex w-full flex-col items-start rounded-md px-2.5 py-2 text-left hover:bg-secondary">
                   <span className="text-[13px] font-medium text-foreground">Auto</span>
                   <span className="text-[11px] text-muted-foreground">Uses the deal&apos;s brand and matching type</span>

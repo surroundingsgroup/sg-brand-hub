@@ -189,7 +189,7 @@ export async function getProposal(id: string): Promise<Proposal | null> {
  *  the deal and seeds content from a template. */
 export async function createProposalFromDeal(
   dealId: string,
-  opts: { templateId?: string | null; brand?: string | null; createdBy: string | null }
+  opts: { templateId?: string | null; brand?: string | null; brief?: string | null; createdBy: string | null }
 ): Promise<Proposal> {
   const db = createSupabaseServerClient();
   const deal = await fetchDealDetail(dealId);
@@ -274,10 +274,11 @@ export async function createProposalFromDeal(
   // Deals board already uses "Client | Description", so the deal name is the
   // fallback.
   let title = (deal.name ?? "").trim() || clientName || "Proposal";
+  const brief = (opts.brief ?? "").trim();
   const [drafted, named] = await Promise.all([
     // Only draft when there are sections to write (a template-less proposal has none).
     content.sections.length
-      ? aiDraftProposal({ ...deal, brand: effectiveBrand || deal.brand }, content)
+      ? aiDraftProposal({ ...deal, brand: effectiveBrand || deal.brand }, content, brief)
       : Promise.resolve(null),
     aiProposalTitle({
       client: clientName,
@@ -288,6 +289,7 @@ export async function createProposalFromDeal(
       lineItems: content.lineItems.map((li) => li.label),
       oneTimeTotal: totals.total,
       recurringTotal: totals.recurring,
+      brief,
     }),
   ]);
   if (drafted) content = drafted.content;
