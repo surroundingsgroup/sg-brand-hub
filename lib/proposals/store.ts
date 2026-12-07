@@ -7,7 +7,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchDealDetail } from "@/lib/monday/pipeline-board";
 import { fetchContactDetail } from "@/lib/monday/contacts";
-import { aiProposalTitle } from "./draft";
+import { aiProposalTitle, aiDraftProposal } from "./draft";
 import { brandTheme } from "./branding";
 import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
@@ -210,7 +210,7 @@ export async function createProposalFromDeal(
   const kind = contractKind({ dealType, templateName: template?.name });
   const isRetainer = kind === "retainer";
 
-  const content: ProposalContent = template
+  let content: ProposalContent = template
     ? JSON.parse(JSON.stringify(template.content))
     : { intro: "", sections: [], lineItems: [], terms: "" };
 
@@ -262,21 +262,35 @@ export async function createProposalFromDeal(
     }
   }
 
-  // Name the proposal in the house convention ("Client | What it is (Mon YYYY)")
-  // from the deal and the proposal's contents, so the list stays organized. Best
-  // effort: fall back to the deal's own Monday name (the Deals board already uses
-  // "Client | Description") when AI naming is off or fails.
+  // AI first pass: draft the section narrative for this client AND name the
+  // proposal, so a new proposal opens already written instead of making the rep
+  // click "Draft with AI" and start from template boilerplate. Both run in
+  // parallel — the draft only rewrites section bodies, so it doesn't change the
+  // section titles, line-item labels, or totals the title is built from. Both
+  // are best-effort: with no API key or on failure, the filled-in template copy
+  // and the deal-based title stand (creation never fails on the AI step).
+  //
+  // Name follows the house convention ("Client | What it is (Mon YYYY)"); the
+  // Deals board already uses "Client | Description", so the deal name is the
+  // fallback.
   let title = (deal.name ?? "").trim() || clientName || "Proposal";
-  const named = await aiProposalTitle({
-    client: clientName,
-    dealName: (deal.name ?? "").trim(),
-    dealType: deal.dealType,
-    brand: effectiveBrand || theme.name,
-    sections: content.sections.map((s) => s.title),
-    lineItems: content.lineItems.map((li) => li.label),
-    oneTimeTotal: totals.total,
-    recurringTotal: totals.recurring,
-  });
+  const [drafted, named] = await Promise.all([
+    // Only draft when there are sections to write (a template-less proposal has none).
+    content.sections.length
+      ? aiDraftProposal({ ...deal, brand: effectiveBrand || deal.brand }, content)
+      : Promise.resolve(null),
+    aiProposalTitle({
+      client: clientName,
+      dealName: (deal.name ?? "").trim(),
+      dealType: deal.dealType,
+      brand: effectiveBrand || theme.name,
+      sections: content.sections.map((s) => s.title),
+      lineItems: content.lineItems.map((li) => li.label),
+      oneTimeTotal: totals.total,
+      recurringTotal: totals.recurring,
+    }),
+  ]);
+  if (drafted) content = drafted.content;
   if (named.ok && named.title) title = named.title;
 
   const insertRow = {
