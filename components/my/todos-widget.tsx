@@ -31,6 +31,34 @@ const dayLabel = (iso: string, today: string): { text: string; tone: "late" | "t
 const fmt = (iso: string, weekday = false) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { ...(weekday ? { weekday: "short" } : {}), month: "short", day: "numeric", timeZone: "UTC" });
 
+// Each section opens on its own, a few rows at a time, so one long list
+// doesn't stretch the whole card.
+type Section = "mine" | "notebook" | "l10" | "tasks";
+const BASE: Record<Section, number> = { mine: 3, notebook: 3, l10: 2, tasks: 2 };
+const STEP = 5;
+
+function SectionMore({ total, shown, expanded, onMore, onLess }: { total: number; shown: number; expanded: boolean; onMore: () => void; onLess: () => void }) {
+  const left = total - shown;
+  if (left <= 0 && !expanded) return null;
+  return (
+    <div className="mt-1 flex items-center gap-3 px-1 text-[11.5px] font-medium text-muted-foreground">
+      {left > 0 ? (
+        <button type="button" onClick={onMore} className="inline-flex items-center gap-1 transition-colors hover:text-foreground">
+          <ChevronDown className="h-3 w-3" />
+          Show {Math.min(STEP, left)} more
+          {left > STEP ? <span className="font-normal text-foreground/40">of {left}</span> : null}
+        </button>
+      ) : null}
+      {expanded ? (
+        <button type="button" onClick={onLess} className="inline-flex items-center gap-1 transition-colors hover:text-foreground">
+          <ChevronDown className="h-3 w-3 rotate-180" />
+          Show less
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function TodosWidget({
   tasks,
   other,
@@ -55,7 +83,11 @@ export function TodosWidget({
   const [text, setText] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false); // false = the compact view
+  // How many extra rows each section shows beyond its compact count.
+  const [extra, setExtra] = useState<Record<Section, number>>({ mine: 0, notebook: 0, l10: 0, tasks: 0 });
+  const limit = (s: Section) => BASE[s] + extra[s];
+  const more = (s: Section) => setExtra((cur) => ({ ...cur, [s]: cur[s] + STEP }));
+  const less = (s: Section) => setExtra((cur) => ({ ...cur, [s]: 0 }));
   // Ticked = in review on the board. Starts from what the board says.
   const [l10Done, setL10Done] = useState<Record<string, boolean>>(() => Object.fromEntries(l10.map((t) => [t.id, t.inReview])));
   const [l10Error, setL10Error] = useState<string | null>(null);
@@ -80,21 +112,13 @@ export function TodosWidget({
   }
 
   useEffect(() => {
+    // The old all-or-nothing "Show all" setting isn't used any more.
     try {
-      setOpen(localStorage.getItem("sg-todos-open") === "1");
+      localStorage.removeItem("sg-todos-open");
     } catch {
-      // Private window: starts compact.
+      // Private window.
     }
   }, []);
-  const toggleOpen = () => {
-    const next = !open;
-    setOpen(next);
-    try {
-      localStorage.setItem("sg-todos-open", next ? "1" : "0");
-    } catch {
-      // Not remembered, still works.
-    }
-  };
 
   useEffect(() => {
     let live = true;
@@ -175,14 +199,13 @@ export function TodosWidget({
       b.created_at.localeCompare(a.created_at)
   );
   const l10Late = l10.filter((t) => t.due && t.due < today && !l10Done[t.id]).length;
-  const mineShown = open ? mine : mine.slice(0, 3);
-  const l10Shown = open ? l10 : l10.slice(0, 2);
-  const hidden = mine.length - mineShown.length + (l10.length - l10Shown.length) + Math.max(0, tasks.length - (open ? tasks.length : 2)) + Math.max(0, notebook.length - (open ? notebook.length : 3));
+  const mineShown = mine.slice(0, limit("mine"));
+  const l10Shown = l10.slice(0, limit("l10"));
+  const notebookShown = notebook.slice(0, limit("notebook"));
   const [decided, setDecided] = useState<Record<string, boolean>>({});
   const waiting = approvals.filter((a) => !decided[a.id]).length;
-  const total = mine.filter((t) => !t.done).length + l10.filter((t) => !l10Done[t.id]).length + tasks.length + waiting + notebook.filter((n) => !n.done).length;
   const late = tasks.filter((t) => t.due < today).length;
-  const shown = open ? tasks : tasks.slice(0, 2);
+  const shown = tasks.slice(0, limit("tasks"));
 
   return (
     <div className="space-y-4">
@@ -209,6 +232,7 @@ export function TodosWidget({
           </form>
           {error ? <p className="mt-1.5 text-[12px] text-red-700">{error}</p> : null}
           {mine.length ? (
+            <>
             <ul className="mt-2.5 space-y-0.5">
               {mineShown.map((t) => (
                 <li key={t.id} className="group/todo flex items-start gap-2.5 rounded-lg px-1 py-1.5 transition-colors hover:bg-secondary/50">
@@ -248,6 +272,8 @@ export function TodosWidget({
                 </li>
               ))}
             </ul>
+            <SectionMore total={mine.length} shown={mineShown.length} expanded={extra.mine > 0} onMore={() => more("mine")} onLess={() => less("mine")} />
+            </>
           ) : (
             <p className="mt-2 text-[12px] text-muted-foreground">Nothing on your own list. Only you can see what you add here.</p>
           )}
@@ -265,7 +291,7 @@ export function TodosWidget({
             </span>
           </div>
           <ul className="space-y-0.5">
-            {(open ? notebook : notebook.slice(0, 3)).map((n) => (
+            {notebookShown.map((n) => (
               <li key={n.id} className="flex items-start gap-2.5 rounded-lg px-1 py-1.5 transition-colors hover:bg-secondary/50">
                 <button
                   type="button"
@@ -290,6 +316,7 @@ export function TodosWidget({
               </li>
             ))}
           </ul>
+          <SectionMore total={notebook.length} shown={notebookShown.length} expanded={extra.notebook > 0} onMore={() => more("notebook")} onLess={() => less("notebook")} />
         </div>
       ) : null}
 
@@ -408,6 +435,7 @@ export function TodosWidget({
               );
             })}
           </ul>
+          <SectionMore total={l10.length} shown={l10Shown.length} expanded={extra.l10 > 0} onMore={() => more("l10")} onLess={() => less("l10")} />
           {l10Error ? <p className="mt-1 text-[12px] text-red-700">{l10Error}</p> : null}
         </div>
       ) : null}
@@ -450,22 +478,14 @@ export function TodosWidget({
                 );
               })}
             </ul>
+            <SectionMore total={tasks.length} shown={shown.length} expanded={extra.tasks > 0} onMore={() => more("tasks")} onLess={() => less("tasks")} />
           </>
         )}
-        {open && mondayOk && other > 0 ? <p className="mt-2 text-[11px] text-muted-foreground">{other} more open on Monday with no due date or one further out.</p> : null}
+        {extra.tasks > 0 && shown.length >= tasks.length && mondayOk && other > 0 ? (
+          <p className="mt-2 text-[11px] text-muted-foreground">{other} more open on Monday with no due date or one further out.</p>
+        ) : null}
       </div>
 
-      {open || hidden > 0 ? (
-        <button
-          type="button"
-          onClick={toggleOpen}
-          aria-expanded={open}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-secondary"
-        >
-          {open ? "Show less" : `Show all ${total}`}
-          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
-        </button>
-      ) : null}
     </div>
   );
 }

@@ -47,6 +47,8 @@ import { findAmByEmail } from "@/lib/monday/teams";
 import { findMondayPerson } from "@/lib/monday/deal-intake";
 import { fetchShoutouts } from "@/lib/monday/shoutouts";
 import { cn } from "@/lib/utils";
+import { CompanyPostButtons } from "@/components/my/company-post-dialog";
+import { eventWhenLabel, isOver } from "@/lib/team/events";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +63,7 @@ export default async function MyHubPage() {
   // with one address and sit on Monday under another, hence the second lookup.
   const me = email ? ((await findAmByEmail(email)) ?? (await findMondayPerson(email).catch(() => null))) : null;
 
-  const [{ data: updates }, shoutoutsFromMonday, { data: upcomingEvents }, { data: myProfile }] = await Promise.all([
+  const [{ data: updates }, shoutoutsFromMonday, { data: recentEvents }, { data: myProfile }] = await Promise.all([
     supabase
       .from("team_updates")
       .select("id, title, kind, pinned, created_at, created_by_name")
@@ -72,14 +74,17 @@ export default async function MyHubPage() {
     supabase
       .from("team_events")
       .select("id, title, kind, starts_at, ends_at, location")
-      .gte("starts_at", new Date().toISOString())
+      // From a month back, so a multi-day closure already under way still shows.
+      .gte("starts_at", new Date(Date.now() - 31 * 86400 * 1000).toISOString())
       .order("starts_at", { ascending: true })
-      .limit(4),
+      .limit(40),
     email
       ? supabase.from("team_profiles").select("name, avatar_url, department, title").eq("email", email.toLowerCase()).maybeSingle()
       : Promise.resolve({ data: null as { name: string | null; avatar_url: string | null; department: string | null; title: string | null } | null }),
   ]);
   const recentShoutouts = shoutoutsFromMonday.items.slice(0, 3);
+  // Dated items come off Company updates on their own once they are over.
+  const upcomingEvents = (recentEvents ?? []).filter((e) => !isOver(e)).slice(0, 4);
   const avatarUrl = myProfile?.avatar_url ?? null;
   const myName = me?.name ?? myProfile?.name?.trim() ?? null;
   const displayName = myName ?? (email ? email.split("@")[0] : "there");
@@ -163,11 +168,12 @@ export default async function MyHubPage() {
           hrefLabel="Manage"
           className="lg:col-span-3"
         >
-          {!upcomingEvents?.length && !updates?.length ? (
+          <CompanyPostButtons className="mb-3.5" />
+          {!upcomingEvents.length && !updates?.length ? (
             <Empty>Nothing posted yet. Holiday closures, boat shows, meetings and company news show here.</Empty>
           ) : (
             <ul className="divide-y divide-border/50">
-              {(upcomingEvents ?? []).slice(0, 4).map((e) => (
+              {upcomingEvents.map((e) => (
                 <li key={`e-${e.id}`}>
                   <Link href="/my/events" className="group/row flex items-center gap-3 py-2.5 first:pt-0">
                     <span className="flex h-11 w-11 flex-shrink-0 flex-col items-center justify-center rounded-xl border border-border/70 bg-secondary/50 leading-none">
@@ -181,14 +187,14 @@ export default async function MyHubPage() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium text-foreground group-hover/row:underline">{e.title}</span>
                       <span className="block truncate text-[11px] text-muted-foreground">
-                        {eventWhen(e)}
+                        {eventWhenLabel(e)}
                         {e.location ? `, ${e.location}` : ""}
                       </span>
                     </span>
                   </Link>
                 </li>
               ))}
-              {(updates ?? []).slice(0, upcomingEvents?.length ? 2 : 4).map((u) => (
+              {(updates ?? []).slice(0, upcomingEvents.length ? 2 : 4).map((u) => (
                 <li key={`u-${u.id}`}>
                   <Link href="/my/updates" className="group/row flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0">
                     <span
@@ -576,19 +582,6 @@ function shortDate(iso: string, yearIfOther = false): string {
   if (isNaN(d.getTime())) return iso;
   const otherYear = yearIfOther && d.getUTCFullYear() !== new Date().getUTCFullYear();
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(otherYear ? { year: "numeric" } : {}), timeZone: "UTC" });
-}
-
-// When a company event happens, in words: a date range for multi-day items
-// (a holiday closure, a boat show), the weekday alone for an all-day holiday,
-// otherwise the weekday and time (a meeting).
-function eventWhen(e: { starts_at: string; ends_at: string | null; kind: string | null }): string {
-  const d = new Date(e.starts_at);
-  const end = e.ends_at ? new Date(e.ends_at) : null;
-  const md = (dt: Date) => dt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: TZ });
-  const multiDay = !!end && end.toLocaleDateString("en-CA", { timeZone: TZ }) !== d.toLocaleDateString("en-CA", { timeZone: TZ });
-  if (multiDay) return `${md(d)} – ${md(end as Date)}`;
-  if (e.kind === "holiday") return d.toLocaleDateString("en-US", { weekday: "long", timeZone: TZ });
-  return `${d.toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ })}`;
 }
 
 function firstName(name: string): string {

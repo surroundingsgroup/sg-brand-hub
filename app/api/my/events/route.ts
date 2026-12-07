@@ -1,6 +1,8 @@
 // Team events + meetings. One feed covers both recurring and one-off.
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { etIso } from "@/lib/team/events";
+import { sendTeamInvite, type InviteResult } from "@/lib/team/company-invite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,12 +42,33 @@ export async function POST(req: NextRequest) {
     ends_at?: string;
     location?: string;
     notes?: string;
+    // Or, from the Company updates composer: a date with optional times, in
+    // Eastern (no times = all day), and who to send a calendar invite to.
+    date?: string;
+    end_date?: string;
+    start_time?: string;
+    end_time?: string;
+    invite?: string[];
   };
   const title = body.title?.toString().trim();
-  const starts = body.starts_at?.toString().trim();
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  const hm = /^\d{2}:\d{2}$/;
+  let starts = body.starts_at?.toString().trim();
+  let ends = body.ends_at?.toString().trim() || null;
+  if (body.date && day.test(body.date)) {
+    const lastDay = body.end_date && day.test(body.end_date) && body.end_date >= body.date ? body.end_date : body.date;
+    if (body.start_time && hm.test(body.start_time)) {
+      starts = etIso(body.date, body.start_time);
+      ends = body.end_time && hm.test(body.end_time) ? etIso(lastDay, body.end_time) : null;
+      if (ends && Date.parse(ends) <= Date.parse(starts)) ends = null;
+    } else {
+      starts = etIso(body.date, "00:00");
+      ends = etIso(lastDay, "23:59");
+    }
+  }
   if (!title || !starts) {
     return NextResponse.json(
-      { error: "Title and start time are required." },
+      { error: "Title and date are required." },
       { status: 400 }
     );
   }
@@ -56,7 +79,7 @@ export async function POST(req: NextRequest) {
   const kind = (KINDS as readonly string[]).includes(body.kind ?? "")
     ? body.kind
     : "meeting";
-  const endsDate = body.ends_at ? new Date(body.ends_at) : null;
+  const endsDate = ends ? new Date(ends) : null;
   const email = user.user.email.toLowerCase();
   const { data: profile } = await supabase
     .from("team_profiles")
@@ -76,10 +99,16 @@ export async function POST(req: NextRequest) {
       created_by_email: email,
       created_by_name: profile?.name ?? email.split("@")[0],
     })
-    .select("id")
+    .select("id, title, starts_at, ends_at, location, notes, created_by_email")
     .single();
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  return NextResponse.json({ id: data.id });
+
+  // Posted; now the calendar invite, if asked for. A failed invite doesn't
+  // undo the post (it can be sent again from the Events page).
+  let invite: InviteResult | null = null;
+  const guests = Array.isArray(body.invite) ? body.invite.map((e) => String(e).trim().toLowerCase()).filter(Boolean) : [];
+  if (guests.length) invite = await sendTeamInvite(data, guests);
+  return NextResponse.json({ id: data.id, invite });
 }
