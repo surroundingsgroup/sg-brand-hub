@@ -34,6 +34,13 @@ const BLANK = {
 };
 
 type Person = { id: string; name: string };
+type Poc = { name: string; title: string; email: string; phone: string; source: "client" | "deal" | "contacts" };
+type ContactFields = { contactName: string; title: string; email: string; phone: string };
+const NO_CONTACT: ContactFields = { contactName: "", title: "", email: "", phone: "" };
+const pocFields = (p: Poc): ContactFields => ({ contactName: p.name, title: p.title, email: p.email, phone: p.phone });
+const sameContact = (a: ContactFields, b: ContactFields) =>
+  a.contactName.trim() === b.contactName.trim() && a.title.trim() === b.title.trim() && a.email.trim() === b.email.trim() && a.phone.trim() === b.phone.trim();
+const POC_SOURCE: Record<Poc["source"], string> = { client: "the client record", deal: "a past deal", contacts: "Contacts" };
 
 // Shrink a photo in the browser before it is sent: phone photos are far larger
 // than reading a card needs. Falls back to the file as it is.
@@ -72,6 +79,10 @@ export function NewDealWidget() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // An existing client's people, and what was filled in from them (so a later
+  // client change can swap or clear it, but never what someone typed).
+  const [pocs, setPocs] = useState<{ client: string; list: Poc[] } | null>(null);
+  const autoFilled = useRef<ContactFields | null>(null);
 
   // The team roster for the BD/AM + Deal Identifier pickers. BD/AM defaults to
   // whoever is signed in; they can reassign it.
@@ -90,6 +101,46 @@ export function NewDealWidget() {
       live = false;
     };
   }, []);
+
+  // Picking an existing client fills in its point of contact.
+  useEffect(() => {
+    const client = f.company.trim();
+    let live = true;
+    const t = window.setTimeout(() => {
+      if (client.length < 2) {
+        setPocs(null);
+        return;
+      }
+      fetch(`/api/my/deal/contacts?client=${encodeURIComponent(client)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j: { existing?: boolean; contacts?: Poc[] } | null) => {
+          if (!live) return;
+          const list = j?.existing ? j.contacts ?? [] : [];
+          setPocs(list.length ? { client, list } : null);
+          setF((cur) => {
+            const now: ContactFields = { contactName: cur.contactName, title: cur.title, email: cur.email, phone: cur.phone };
+            const untouched = sameContact(now, NO_CONTACT) || (!!autoFilled.current && sameContact(now, autoFilled.current));
+            if (!untouched) return cur;
+            const next = list[0] ? pocFields(list[0]) : NO_CONTACT;
+            autoFilled.current = list[0] ? next : null;
+            return { ...cur, ...next };
+          });
+        })
+        .catch(() => {});
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [f.company]);
+
+  const pickPoc = (p: Poc) => {
+    const next = pocFields(p);
+    autoFilled.current = next;
+    setF((cur) => ({ ...cur, ...next }));
+  };
+  const current: ContactFields = { contactName: f.contactName, title: f.title, email: f.email, phone: f.phone };
+  const filledPoc = pocs?.list.find((p) => sameContact(current, pocFields(p))) ?? null;
 
   const deal = mode === "deal";
   // Suggested board name, shown as the Deal name placeholder (the API falls back to this).
@@ -169,6 +220,8 @@ export function NewDealWidget() {
         ownerName: json.ownerName ?? null,
       });
       setF(BLANK);
+      autoFilled.current = null;
+      setPocs(null);
       setServices([]);
       setIdentifiers([]);
       setBd(me?.id ?? "");
@@ -338,6 +391,44 @@ export function NewDealWidget() {
           autoComplete="off"
         />
       </label>
+      {pocs ? (
+        <div className="-mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground sm:col-span-2">
+          {filledPoc ? (
+            <span className="inline-flex items-center gap-1 text-emerald-700">
+              <Check className="h-3 w-3" /> Point of contact from {POC_SOURCE[filledPoc.source]}
+            </span>
+          ) : (
+            <span>On file for {pocs.client}:</span>
+          )}
+          {pocs.list
+            .filter((p) => p !== filledPoc)
+            .map((p) => (
+              <button
+                key={`${p.email}|${p.name}`}
+                type="button"
+                onClick={() => pickPoc(p)}
+                className="rounded-full border border-border bg-panel px-2 py-0.5 text-[11.5px] font-medium text-foreground transition-colors hover:bg-secondary"
+                title={[p.title, p.email, p.phone].filter(Boolean).join(" · ")}
+              >
+                {filledPoc ? "Use " : ""}
+                {p.name}
+                {p.title ? <span className="text-muted-foreground"> · {p.title}</span> : null}
+              </button>
+            ))}
+          {filledPoc ? (
+            <button
+              type="button"
+              onClick={() => {
+                autoFilled.current = null;
+                setF((cur) => ({ ...cur, ...NO_CONTACT }));
+              }}
+              className="px-1 font-medium underline-offset-2 hover:text-foreground hover:underline"
+            >
+              Someone else
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <label className="block">
         <span className={LABEL}>Where it came from</span>
         <select className={FIELD} value={f.source} onChange={set("source")} required={deal}>
