@@ -8,13 +8,32 @@
 // Team addresses (an AM who filled the intake in for the client) are skipped.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { TYPES } from "@/lib/brands/vertical-types";
 
 const API = "https://api.monday.com/v2";
 const CONTACTS_BOARD = process.env.MONDAY_BOARD_ID_CONTACTS || "9889822568";
 const DEALS_BOARD = "9889817939";
 const C = { company: "text_mkv57sgh", title: "text_mm974719", email: "email_mkv5w7sz", phone: "phone_mkv5x1gz", deals: "board_relation_mkv5k8kr" } as const;
-const D = { company: "text_mm969c83", primaryContact: "board_relation_mkv5f97s" } as const;
+const D = { company: "text_mm969c83", primaryContact: "board_relation_mkv5f97s", vertical: "color_mm96y6a6", type: "dropdown_mm96v0nb" } as const;
 const INTERNAL = /@(surroundingsgroup\.com|nautical\.network|nauticalnetwork\.com)$/i;
+
+// The client record's vertical, as the Deals board labels it.
+const VERTICAL_LABEL: Record<string, string> = {
+  marine: "Marine",
+  real_estate: "Real Estate & Development",
+  real_estate_development: "Real Estate & Development",
+  luxury_real_estate: "Real Estate & Development",
+  multifamily_residential: "Multifamily",
+  private_aviation: "Private Aviation",
+  resort_travel: "Resorts & Travel",
+  hospitality: "Hospitality & Experiences",
+  automotive: "Automotive",
+  luxury_goods: "Luxury Goods",
+  other: "Other",
+};
+
+/** What the deal form can fill in about the client besides its people. */
+export type ClientProfile = { vertical: string; companyType: string };
 
 export type ClientContact = {
   name: string;
@@ -55,17 +74,22 @@ function toContact(it: ContactItem, source: ClientContact["source"]): ClientCont
 
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export async function contactsForClient(supabase: SupabaseClient, client: string): Promise<{ existing: boolean; contacts: ClientContact[] }> {
+export async function contactsForClient(
+  supabase: SupabaseClient,
+  client: string
+): Promise<{ existing: boolean; contacts: ClientContact[]; profile?: ClientProfile }> {
   const name = client.trim();
   if (name.length < 2) return { existing: false, contacts: [] };
 
   const { data: brands } = await supabase
     .from("brands")
-    .select("business_name, poc_name, poc_email, poc_num")
+    .select("business_name, poc_name, poc_email, poc_num, vertical, vertical_type")
     .ilike("business_name", name.replace(/[%_]/g, ""))
     .order("created_at", { ascending: true })
     .limit(1);
-  const brand = (brands ?? [])[0] as { business_name: string; poc_name: string | null; poc_email: string | null; poc_num: string | null } | undefined;
+  const brand = (brands ?? [])[0] as
+    | { business_name: string; poc_name: string | null; poc_email: string | null; poc_num: string | null; vertical: string | null; vertical_type: string | null }
+    | undefined;
   if (!brand) return { existing: false, contacts: [] };
 
   const rule = (column: string) => ({ rules: [{ column_id: column, compare_value: [brand.business_name], operator: "contains_text" }] });
@@ -75,7 +99,7 @@ export async function contactsForClient(supabase: SupabaseClient, client: string
       { b: [CONTACTS_BOARD], q: rule(C.company) }
     ).catch(() => null),
     mf<{ boards: Array<{ items_page: { items: Array<{ id: string; created_at: string; column_values: Array<{ id: string; text: string | null; linked_item_ids?: string[] }> }> } }> }>(
-      `query ($b: [ID!], $q: ItemsQuery) { boards(ids: $b) { items_page(limit: 25, query_params: $q) { items { id created_at column_values(ids: ["${D.company}", "${D.primaryContact}"]) { id text ... on BoardRelationValue { linked_item_ids } } } } } }`,
+      `query ($b: [ID!], $q: ItemsQuery) { boards(ids: $b) { items_page(limit: 25, query_params: $q) { items { id created_at column_values(ids: ["${D.company}", "${D.primaryContact}", "${D.vertical}", "${D.type}"]) { id text ... on BoardRelationValue { linked_item_ids } } } } } }`,
       { b: [DEALS_BOARD], q: rule(D.company) }
     ).catch(() => null),
   ]);
@@ -94,9 +118,21 @@ export async function contactsForClient(supabase: SupabaseClient, client: string
         .map((it) => toContact(it, "deal"))
     : [];
 
+  const want = squash(brand.business_name);
+
+  // Vertical and company type: the client record first, then the newest of
+  // this client's deals that has them (the contains-match is loose, so only
+  // deals whose Company really is this client).
+  const ownDeals = dealItems.filter((d) => squash(d.column_values.find((c) => c.id === D.company)?.text ?? "") === want);
+  const fromDeals = (id: string) => ownDeals.map((d) => (d.column_values.find((c) => c.id === id)?.text ?? "").trim()).find(Boolean) ?? "";
+  const recordType = (brand.vertical_type ?? "").trim();
+  const profile: ClientProfile = {
+    vertical: VERTICAL_LABEL[brand.vertical ?? ""] ?? fromDeals(D.vertical),
+    companyType: (TYPES as readonly string[]).includes(recordType) ? recordType : fromDeals(D.type).split(",")[0].trim(),
+  };
+
   // The Contacts board's contains-match is loose; keep the ones whose company
   // really is this client.
-  const want = squash(brand.business_name);
   const companyContacts = (byCompany?.boards?.[0]?.items_page?.items ?? [])
     .map((it) => ({ c: toContact(it, "contacts"), company: squash(it.column_values.find((x) => x.id === C.company)?.text ?? "") }))
     .filter((x) => x.company === want || x.company.startsWith(want))
@@ -122,5 +158,5 @@ export async function contactsForClient(supabase: SupabaseClient, client: string
     }
     out.push({ name: c.name, title: c.title, email: c.email, phone: c.phone, source: c.source });
   }
-  return { existing: true, contacts: out.slice(0, 6) };
+  return { existing: true, contacts: out.slice(0, 6), profile };
 }

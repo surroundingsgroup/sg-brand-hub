@@ -43,6 +43,28 @@ const pocFields = (p: Poc): ContactFields => ({ contactName: p.name, title: p.ti
 const sameContact = (a: ContactFields, b: ContactFields) =>
   a.contactName.trim() === b.contactName.trim() && a.title.trim() === b.title.trim() && a.email.trim() === b.email.trim() && a.phone.trim() === b.phone.trim();
 const POC_SOURCE: Record<Poc["source"], string> = { client: "the client record", deal: "a past deal", contacts: "Contacts" };
+type Profile = { vertical: string; companyType: string };
+
+// A first take on what the deal is, for the suggested name when "What it is
+// for" is blank: from the deal type and the services picked.
+function suggestWhat(dealType: string, services: string[], closeDate: string): string {
+  const svc = services.join(" + ");
+  const close = closeDate ? new Date(`${closeDate}T00:00:00`) : new Date();
+  // A renewal signed in October to December is for the next year.
+  const year = close.getMonth() >= 9 ? close.getFullYear() + 1 : close.getFullYear();
+  switch (dealType) {
+    case "Renewal":
+      return `${year} Marketing Partnership`;
+    case "Retainer":
+      return svc ? `${svc} Retainer` : "Marketing Partnership";
+    case "Retainer Upsell":
+      return svc ? `${svc} Add-On` : "Retainer Add-On";
+    default:
+      return svc;
+  }
+}
+
+const AUTO_TAG = "ml-1 font-normal normal-case tracking-normal text-emerald-700/90 dark:text-emerald-400/90";
 
 // Shrink a photo in the browser before it is sent: phone photos are far larger
 // than reading a card needs. Falls back to the file as it is.
@@ -97,6 +119,11 @@ export function NewDealWidget({
   // client change can swap or clear it, but never what someone typed).
   const [pocs, setPocs] = useState<{ client: string; list: Poc[] } | null>(null);
   const autoFilled = useRef<ContactFields | null>(null);
+  // Vertical and company type filled from the client (shown as "from client"
+  // until changed), and whether the deal name was edited by hand.
+  const autoProfile = useRef<Profile | null>(null);
+  const [fromClient, setFromClient] = useState<(Profile & { client: string }) | null>(null);
+  const [nameEdited, setNameEdited] = useState(false);
 
   // The team roster for the BD/AM + Deal Identifier pickers. BD/AM defaults to
   // whoever is signed in; they can reassign it.
@@ -127,18 +154,29 @@ export function NewDealWidget({
       }
       fetch(`/api/my/deal/contacts?client=${encodeURIComponent(client)}`)
         .then((r) => (r.ok ? r.json() : null))
-        .then((j: { existing?: boolean; contacts?: Poc[] } | null) => {
+        .then((j: { existing?: boolean; contacts?: Poc[]; profile?: Profile } | null) => {
           if (!live) return;
           const list = j?.existing ? j.contacts ?? [] : [];
+          const profile: Profile = j?.existing && j.profile ? j.profile : { vertical: "", companyType: "" };
           setPocs(list.length ? { client, list } : null);
+          // Fill only what is blank or still what was filled in for the last client.
+          const prev = autoProfile.current;
           setF((cur) => {
+            let next = cur;
             const now: ContactFields = { contactName: cur.contactName, title: cur.title, email: cur.email, phone: cur.phone };
             const untouched = sameContact(now, NO_CONTACT) || (!!autoFilled.current && sameContact(now, autoFilled.current));
-            if (!untouched) return cur;
-            const next = list[0] ? pocFields(list[0]) : NO_CONTACT;
-            autoFilled.current = list[0] ? next : null;
-            return { ...cur, ...next };
+            if (untouched) {
+              const people = list[0] ? pocFields(list[0]) : NO_CONTACT;
+              autoFilled.current = list[0] ? people : null;
+              next = { ...next, ...people };
+            }
+            if (!cur.vertical || cur.vertical === prev?.vertical) next = { ...next, vertical: profile.vertical };
+            if (!cur.companyType || cur.companyType === prev?.companyType) next = { ...next, companyType: profile.companyType };
+            return next;
           });
+          // The "from client" tags show only while a field still holds this value.
+          autoProfile.current = profile;
+          setFromClient(profile.vertical || profile.companyType ? { ...profile, client } : null);
         })
         .catch(() => {});
     }, 350);
@@ -157,8 +195,13 @@ export function NewDealWidget({
   const filledPoc = pocs?.list.find((p) => sameContact(current, pocFields(p))) ?? null;
 
   const deal = mode === "deal";
-  // Suggested board name, shown as the Deal name placeholder (the API falls back to this).
-  const autoName = f.company.trim() && f.what.trim() ? `${f.company.trim()} | ${f.what.trim()}` : f.company.trim();
+  // The suggested deal name: client | what it's for (or a first take from the
+  // deal type and services). It follows the form until someone edits it.
+  const whatPart = f.what.trim() || suggestWhat(f.dealType, services, f.closeDate);
+  const autoName = f.company.trim() ? (whatPart ? `${f.company.trim()} | ${whatPart}` : f.company.trim()) : "";
+  const dealName = nameEdited ? f.dealName : autoName;
+  const fromClientTag = (k: keyof Profile) =>
+    fromClient && f[k] && f[k] === fromClient[k] ? <span className={AUTO_TAG}>· from {fromClient.client}</span> : null;
   const set = (k: keyof typeof BLANK) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((cur) => ({ ...cur, [k]: e.target.value }));
 
@@ -214,7 +257,7 @@ export function NewDealWidget({
       const res = await fetch("/api/my/deal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f, services, bdMondayId: bd, identifierMondayIds: identifiers, mode }),
+        body: JSON.stringify({ ...f, dealName: deal ? dealName.trim() : "", services, bdMondayId: bd, identifierMondayIds: identifiers, mode }),
       });
       const json = (await res.json().catch(() => null)) as
         | { ok?: boolean; error?: string; url?: string; contactWasOnFile?: boolean; needsPhone?: boolean; ownerName?: string | null }
@@ -226,7 +269,7 @@ export function NewDealWidget({
       onCreated?.({
         mode,
         id: json.url.match(/\/pulses\/(\d+)/)?.[1] ?? null,
-        name: deal ? f.dealName.trim() || autoName : f.company.trim(),
+        name: deal ? dealName.trim() || autoName : f.company.trim(),
         contactName: f.contactName.trim(),
         status: f.status || "New Prospect",
         vertical: f.vertical,
@@ -235,9 +278,7 @@ export function NewDealWidget({
       });
       setDone({
         mode,
-        name: deal
-          ? f.dealName.trim() || (f.what.trim() ? `${f.company.trim()} | ${f.what.trim()}` : f.company.trim())
-          : f.company.trim(),
+        name: deal ? dealName.trim() || autoName : f.company.trim(),
         url: json.url,
         contactWasOnFile: !!json.contactWasOnFile,
         needsPhone: !!json.needsPhone,
@@ -245,6 +286,9 @@ export function NewDealWidget({
       });
       setF(BLANK);
       autoFilled.current = null;
+      autoProfile.current = null;
+      setFromClient(null);
+      setNameEdited(false);
       setPocs(null);
       setServices([]);
       setIdentifiers([]);
@@ -480,7 +524,9 @@ export function NewDealWidget({
         </select>
       </label>
       <label className="block">
-        <span className={LABEL}>Vertical</span>
+        <span className={LABEL}>
+          Vertical{fromClientTag("vertical")}
+        </span>
         <select className={FIELD} value={f.vertical} onChange={set("vertical")} required>
           <option value="" disabled>
             Choose
@@ -496,7 +542,9 @@ export function NewDealWidget({
       {!deal ? (
         <>
           <label className="block">
-            <span className={LABEL}>Company type</span>
+            <span className={LABEL}>
+              Company type{fromClientTag("companyType")}
+            </span>
             <select className={FIELD} value={f.companyType} onChange={set("companyType")}>
               <option value="">Not sure yet</option>
               {DEAL_COMPANY_TYPES.map((t) => (
@@ -523,15 +571,34 @@ export function NewDealWidget({
       {deal ? (
         <>
           <label className="block sm:col-span-2">
-            <span className={LABEL}>Deal name</span>
+            <span className={LABEL}>
+              Deal name
+              {!nameEdited && autoName ? <span className={AUTO_TAG}>· suggested, edit it freely</span> : null}
+            </span>
             <input
               className={FIELD}
-              value={f.dealName}
-              onChange={set("dealName")}
+              value={dealName}
+              onChange={(e) => {
+                const v = e.target.value;
+                setNameEdited(true);
+                setF((cur) => ({ ...cur, dealName: v }));
+              }}
               maxLength={255}
-              placeholder={autoName || "Company | what it's for"}
+              placeholder="Company | what it's for"
               autoComplete="off"
             />
+            {nameEdited && autoName && dealName.trim() !== autoName ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setNameEdited(false);
+                  setF((cur) => ({ ...cur, dealName: "" }));
+                }}
+                className="mt-1 text-left text-[11.5px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                Use the suggestion: {autoName}
+              </button>
+            ) : null}
           </label>
           <label className="block">
             <span className={LABEL}>Brand</span>
@@ -585,7 +652,9 @@ export function NewDealWidget({
             <input className={FIELD} type="date" value={f.closeDate} onChange={set("closeDate")} />
           </label>
           <label className="block">
-            <span className={LABEL}>Company type</span>
+            <span className={LABEL}>
+              Company type{fromClientTag("companyType")}
+            </span>
             <select className={FIELD} value={f.companyType} onChange={set("companyType")}>
               <option value="">Not sure yet</option>
               {DEAL_COMPANY_TYPES.map((t) => (
