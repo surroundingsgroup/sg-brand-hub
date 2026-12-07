@@ -33,6 +33,14 @@ function servicesContext(services: string[]): string {
   return services.map((s) => `- ${SERVICE_BLURBS[s] ?? s}`).join("\n");
 }
 
+// The rep's optional free-text intake note about this specific job. Returns a
+// prompt block to drop in, or "" when there's nothing to add.
+function briefContext(brief?: string): string {
+  const b = (brief ?? "").trim();
+  if (!b) return "";
+  return `\nWhat the rep said about this specific job (weave these details in; do not contradict them, and do not invent prices, dates, or guarantees beyond what is stated):\n${b}\n`;
+}
+
 function stripFences(s: string): string {
   return s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 }
@@ -71,7 +79,7 @@ function sanitizePolished(s: string): string {
 }
 
 /** Draft section bodies + intro for a proposal using the deal context. */
-export async function aiDraftProposal(deal: DealDetail, content: ProposalContent): Promise<DraftResult> {
+export async function aiDraftProposal(deal: DealDetail, content: ProposalContent, brief?: string): Promise<DraftResult> {
   if (!process.env.ANTHROPIC_API_KEY) {
     return { ok: true, content, usedAi: false, reason: "AI drafting is not configured (no ANTHROPIC_API_KEY)." };
   }
@@ -97,7 +105,7 @@ Brand delivering the work: ${theme.name}
 Deal type: ${deal.dealType || "unspecified"}
 Services in scope:
 ${servicesContext(deal.service)}
-
+${briefContext(brief)}
 Rewrite the body of each section below for this client and these services. Keep the same section ids and titles. If a section is titled "Proposal Overview" (or similar), write it as a short introduction to the client's brand and mission plus a recap of what this proposal covers and why. Do not write a separate opening paragraph.
 
 Sections to write (return a body for each id):
@@ -237,6 +245,7 @@ export async function aiProposalTitle(input: {
   lineItems?: string[];
   oneTimeTotal?: number;
   recurringTotal?: number;
+  brief?: string;
 }): Promise<TitleResult> {
   if (!process.env.ANTHROPIC_API_KEY) {
     return { ok: false, reason: "AI naming is not configured (no ANTHROPIC_API_KEY)." };
@@ -274,6 +283,7 @@ Deal type: ${input.dealType || "unspecified"} (${kindHint})
 Brand delivering the work: ${input.brand || "(unspecified)"}
 Section headings: ${(input.sections ?? []).filter(Boolean).join("; ") || "(none)"}
 Line items / options offered: ${(input.lineItems ?? []).filter(Boolean).join("; ") || "(none)"}
+What the rep said about this job: ${(input.brief ?? "").trim() || "(nothing)"}
 
 Return only the one-line title.`;
 
