@@ -225,14 +225,18 @@ function metaItem(connections: { platform: string; ok: boolean }[], socialdeskUr
     label: "Meta connected in SocialDesk",
     done,
     href: socialdeskUrl ?? undefined,
-    hrefLabel: done ? live.join(" · ") : "Connect",
+    // Not "Connect": the link opens the client in SocialDesk, where the
+    // single-client Connect button sits. Connecting one client on its own makes
+    // Facebook cancel every other client's connection, so the copy steers to
+    // "Reconnect all", run by Billy (every Page sits under his Facebook login).
+    hrefLabel: done ? live.join(" · ") : "Open SocialDesk",
     hint: done
       ? expired.length
-        ? `${expired.join(" and ")} needs reconnecting`
+        ? `${expired.join(" and ")} needs reconnecting: Billy runs Reconnect all in SocialDesk`
         : undefined
       : expired.length
-        ? `${expired.join(" and ")} connected but the access expired: reconnect in SocialDesk`
-        : "Client shares access with SG's Meta Business Portfolio (3480546738856390), then connect their pages in SocialDesk",
+        ? `${expired.join(" and ")} access expired. Billy reconnects in SocialDesk: Client Profile → Direct Publishing → Reconnect all (not the single Connect button)`
+        : "1. Client shares their Facebook Page and Instagram with SG's Meta Business Portfolio (3480546738856390).\n2. Billy connects them in SocialDesk: Client Profile → Direct Publishing → Reconnect all. Never the single Connect button: it cancels every other client's connection.",
   };
 }
 

@@ -126,8 +126,8 @@ export function OnboardingTile({
                     ))}
                   </div>
                 ) : null}
-                {i.hint && !i.done ? <div className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">{i.hint}</div> : null}
-                {i.hint && i.done && (i.key === "am" || i.key === "kickoff") ? (
+                {i.hint && !i.done ? <div className="mt-0.5 whitespace-pre-line text-[11.5px] leading-snug text-muted-foreground">{i.hint}</div> : null}
+                {i.hint && i.done && (i.key === "am" || i.key === "kickoff" || i.key === "meta") ? (
                   <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground">{i.hint}</div>
                 ) : null}
               </div>
