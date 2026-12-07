@@ -555,9 +555,15 @@ export type DealActivity = {
   at: string; // ISO created_at
 };
 
-const BYLINE = "↳ ";
+export const BYLINE = "↳ ";
 
-function parseActivity(textBody: string, creator: string, created_at: string, id: string): DealActivity {
+/** A note's Monday update body: "Kind: note" plus the "↳ Name" byline that
+ *  says who wrote it (the API posts every update as the token owner). */
+export function activityBody(kind: ActivityKind, note: string, repName: string): string {
+  return `${kind}: ${note.trim()}${repName ? `\n${BYLINE}${repName}` : ""}`;
+}
+
+export function parseActivity(textBody: string, creator: string, created_at: string, id: string): DealActivity {
   const lines = (textBody ?? "").replace(/\r/g, "").split("\n");
   let author = creator;
   if (lines.length && lines[lines.length - 1].startsWith(BYLINE)) {
@@ -594,7 +600,7 @@ export async function fetchDealActivity(dealId: string): Promise<DealActivity[]>
 export async function logDealActivity(dealId: string, kind: ActivityKind, note: string, repName: string): Promise<DealActivity> {
   if (!process.env.MONDAY_API_TOKEN) throw new Error("MONDAY_API_TOKEN is not set");
   const clean = note.trim();
-  const body = `${kind}: ${clean}${repName ? `\n${BYLINE}${repName}` : ""}`;
+  const body = activityBody(kind, clean, repName);
   const data = await mf<{ create_update: { id: string; created_at: string } }>(
     `mutation ($item: ID!, $body: String!) { create_update(item_id: $item, body: $body) { id created_at } }`,
     { item: dealId, body }

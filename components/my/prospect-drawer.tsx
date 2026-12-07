@@ -1,14 +1,17 @@
 "use client";
 
-// Prospect detail drawer — edit a prospect inline (saves to Monday) and convert
-// it into a deal.
+// Prospect detail drawer — edit a prospect inline (saves to Monday), keep its
+// next step and touch history (Activity = the item's Monday updates), and
+// convert it into a deal.
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Mail, Phone as PhoneIcon, Handshake } from "lucide-react";
-import { loadProspectDetail, saveProspectField, convertProspect } from "@/app/(internal)/my/prospects/actions";
+import { loadProspectDetail, saveProspectField, convertProspect, loadProspectActivity, logProspectTouch } from "@/app/(internal)/my/prospects/actions";
 import { loadTeamMembers } from "@/app/(internal)/my/pipeline/actions";
 import { PROSPECT_OPTIONS, type ProspectDetail, type ProspectField } from "@/lib/monday/prospects";
+import type { ActivityKind, DealActivity } from "@/lib/monday/pipeline-board";
+import { ActivityFeed, NextStepCard } from "@/components/my/activity-feed";
 import { cn } from "@/lib/utils";
 
 const inputCls = "w-full rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-foreground outline-none transition-colors focus:border-foreground/45";
@@ -36,6 +39,7 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
   const [team, setTeam] = useState<Array<{ id: string; name: string }>>([]);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [converting, setConverting] = useState(false);
+  const [activity, setActivity] = useState<DealActivity[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -46,6 +50,9 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
     });
     loadTeamMembers().then((r) => {
       if (alive && r.ok) setTeam(r.members);
+    });
+    loadProspectActivity(prospectId).then((r) => {
+      if (alive) setActivity(r.ok ? r.activity : []);
     });
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -68,6 +75,18 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
       return;
     }
     toast.success("Saved to Monday");
+  }
+
+  async function logTouch(kind: ActivityKind, note: string): Promise<boolean> {
+    const r = await logProspectTouch(prospectId, kind, note);
+    if (!r.ok) {
+      toast.error(r.error);
+      return false;
+    }
+    setActivity((prev) => [r.entry, ...(prev ?? [])]);
+    if (r.lastTouch) setP((cur) => (cur ? { ...cur, lastTouch: r.lastTouch } : cur));
+    toast.success(kind === "Note" ? "Update saved to Monday" : `${kind} logged`);
+    return true;
   }
 
   async function convert() {
@@ -167,11 +186,23 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
               </button>
             )}
 
+            <NextStepCard
+              step={p.nextStep}
+              date={p.nextStepDate}
+              open={!p.converted && !["Unqualified", "CLOSED"].includes(p.status)}
+              saving={saving === "nextStep" || saving === "nextStepDate"}
+              onSaveStep={(v) => save("nextStep", v, { nextStep: v })}
+              onSaveDate={(v) => save("nextStepDate", v ?? "", { nextStepDate: v })}
+            />
+            <ActivityFeed activity={activity} onLog={logTouch} defaultOpen emptyText="No updates yet. Add the first one above." />
+
             <div className="grid grid-cols-2 gap-3">
               <SelectField label="Status" field="status" value={p.status} />
               <Field label="Last touch" saving={saving === "lastTouch"}>
                 <input className={inputCls} type="date" value={p.lastTouch ?? ""} onChange={(e) => save("lastTouch", e.target.value, { lastTouch: e.target.value || null })} />
               </Field>
+              <SelectField label="Touch" field="touch" value={p.touch} />
+              <SelectField label="Initial touch" field="initialTouch" value={p.initialTouch} />
               <SelectField label="Lead source" field="leadSource" value={p.leadSource} />
               <SelectField label="Type" field="type" value={p.type} />
               <SelectField label="Vertical" field="vertical" value={p.vertical} />
@@ -226,7 +257,7 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
               </div>
             </Field>
 
-            <p className="pt-1 text-[11px] text-muted-foreground">Every change saves to the Monday Prospects board instantly. Converting sets &ldquo;Move to deal&rdquo;, which creates the deal via your Monday automation.</p>
+            <p className="pt-1 text-[11px] text-muted-foreground">Every change saves to the Monday Prospects board instantly. Updates in Activity are posted to the prospect&rsquo;s Monday updates, signed with your name, and move Last touch to today. Converting sets &ldquo;Move to deal&rdquo;, which creates the deal via your Monday automation.</p>
           </div>
         )}
       </div>

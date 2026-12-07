@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isEmailAllowed } from "@/lib/auth/domain";
 import { addDeal, addProspect, findMondayPerson, listMondayPeople } from "@/lib/monday/deal-intake";
+import { repName } from "@/lib/team/rep-name";
 import { DEAL_BRANDS, DEAL_BILLING_METHODS, DEAL_SOURCES, DEAL_VERTICALS, DEAL_TYPES, DEAL_SERVICES, DEAL_STAGES, DEAL_COMPANY_TYPES, DEAL_RANKS, PROSPECT_STATUSES } from "@/lib/monday/deal-options";
 
 export const dynamic = "force-dynamic";
@@ -93,10 +94,12 @@ export async function POST(request: Request) {
 
   // Who is adding it, as a person on Monday (BD/AM, and who added it).
   const owner = await findMondayPerson(user.email ?? "").catch(() => null);
+  // Signs the note: Monday shows every API-posted note under the token owner.
+  const authorName = owner?.name || (await repName(user.email ?? null));
 
   try {
     if (mode === "prospect") {
-      const result = await addProspect({ company, vertical, name: contactName, title, email, phone, source, companyType, status, what, note, ownerMondayId: owner?.id ?? null });
+      const result = await addProspect({ company, vertical, name: contactName, title, email, phone, source, companyType, status, what, note, ownerMondayId: owner?.id ?? null, authorName });
       return NextResponse.json({ ok: true, mode, url: result.prospectUrl, ownerName: owner?.name ?? null });
     }
     const result = await addDeal({
@@ -108,6 +111,7 @@ export async function POST(request: Request) {
       contact: { name: contactName, email, phone, title },
       note,
       ownerMondayId: owner?.id ?? null,
+      authorName,
       stage,
       value,
       dealType,

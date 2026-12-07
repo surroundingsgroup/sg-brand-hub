@@ -1,7 +1,10 @@
 // Prospects board (9889827523) — leads that haven't become deals yet. Powers
 // the /my/prospects surface: list, inline-edit, and convert a prospect into a
 // deal (by setting the board's "Move To Deal" status, which fires Monday's own
-// conversion automation).
+// conversion automation). Also the prospect's touch history (its Monday
+// updates, same feed and format as a deal's Activity) and its next step.
+
+import { activityBody, parseActivity, type ActivityKind, type DealActivity } from "@/lib/monday/pipeline-board";
 
 const MONDAY_API_URL = "https://api.monday.com/v2";
 const BASE = "https://nauticalnetwork.monday.com";
@@ -20,6 +23,10 @@ const COLS = {
   person: "person",
   moveToDeal: "color_mkzsmq2v",
   dealLink: "link_mm96g8qh",
+  touch: "color_mm5f5r2h", // Touch 1 / 2 / 3
+  initialTouch: "color_mm5j70vz", // who made first contact
+  nextStep: "text_mm9t8x38",
+  nextStepDate: "date_mm9tws6t",
 } as const;
 const COL_IDS = Object.values(COLS);
 
@@ -28,9 +35,11 @@ export const PROSPECT_OPTIONS = {
   leadSource: ["Referral", "Network", "In-Person", "Website Inbound", "Event / Show", "Cold Call", "Call In", "Win Back", "Prospecting", "Returning Client", "Current Retainer / Add-On", "Email — Inbound", "Email — Outbound", "Text / WhatsApp", "LinkedIn", "IG DM — Inbound", "IG DM — Outbound", "Instagram — Surroundings", "Instagram — Nautical"],
   type: ["Dealer / Broker / Agent", "Builder / Developer / Designer", "Operator / Service", "Brand / Goods", "Technology / Platform", "Association / Group", "Other"],
   vertical: ["Marine", "Multifamily", "Real Estate & Development", "Hospitality & Experiences", "Private Aviation", "Automotive", "Resorts & Travel", "Luxury Goods", "Other"],
+  touch: ["Touch 1", "Touch 2", "Touch 3"],
+  initialTouch: ["BD/Phallon Touched", "Abbey Touched"],
 } as const;
 
-export type ProspectField = "status" | "lastTouch" | "leadSource" | "type" | "vertical" | "contactName" | "email" | "phone" | "title" | "owner";
+export type ProspectField = "status" | "lastTouch" | "leadSource" | "type" | "vertical" | "contactName" | "email" | "phone" | "title" | "owner" | "touch" | "initialTouch" | "nextStep" | "nextStepDate";
 
 export type ProspectRow = {
   id: string;
@@ -53,6 +62,10 @@ export type ProspectDetail = ProspectRow & {
   ownerNames: string[];
   ownerIds: string[];
   dealLink: string | null;
+  touch: string;
+  initialTouch: string;
+  nextStep: string;
+  nextStepDate: string | null;
 };
 
 function token() {
@@ -157,6 +170,10 @@ export async function fetchProspectDetail(id: string): Promise<ProspectDetail | 
     ownerIds,
     converted: /converted/i.test(g(COLS.moveToDeal)),
     dealLink,
+    touch: g(COLS.touch),
+    initialTouch: g(COLS.initialTouch),
+    nextStep: g(COLS.nextStep),
+    nextStepDate: g(COLS.nextStepDate) || null,
   };
 }
 
@@ -164,13 +181,18 @@ function columnValueFor(field: ProspectField, value: unknown): Record<string, un
   switch (field) {
     case "status":
     case "leadSource":
-    case "type":
     case "vertical":
-      return { [field === "type" ? COLS.type : COLS[field]]: value ? { label: String(value) } : {} };
+    case "touch":
+    case "initialTouch":
+      return { [COLS[field]]: value ? { label: String(value) } : {} };
+    case "type":
+      return { [COLS.type]: value ? { labels: [String(value)] } : {} };
     case "lastTouch":
-      return { [COLS.lastTouch]: value ? { date: String(value) } : {} };
+    case "nextStepDate":
+      return { [COLS[field]]: value ? { date: String(value) } : {} };
     case "contactName":
     case "title":
+    case "nextStep":
       return { [COLS[field]]: String(value ?? "") };
     case "email":
       return { [COLS.email]: { email: String(value ?? ""), text: String(value ?? "") } };
@@ -215,4 +237,29 @@ export async function convertProspectToDeal(id: string): Promise<void> {
     `mutation ($board: ID!, $item: ID!, $vals: JSON!) { change_multiple_column_values(board_id: $board, item_id: $item, column_values: $vals) { id } }`,
     { board: BOARD, item: id, vals: JSON.stringify({ [COLS.moveToDeal]: { label: "Create Deal" } }) }
   );
+}
+
+// ── Activity: the prospect's touch history, on its Monday updates ─────────────
+// Same feed and "Kind: note / ↳ Name" format as a deal's Activity, so notes
+// typed in Monday, posted from the Add prospect form, or logged here all show.
+
+export async function fetchProspectActivity(id: string): Promise<DealActivity[]> {
+  if (!process.env.MONDAY_API_TOKEN) return [];
+  const data = await mf<{ items: Array<{ updates: Array<{ id: string; text_body: string | null; created_at: string; creator: { name: string } | null }> }> }>(
+    `query ($ids: [ID!]) { items(ids: $ids) { updates(limit: 100) { id text_body created_at creator { name } } } }`,
+    { ids: [id] }
+  );
+  return (data.items?.[0]?.updates ?? [])
+    .map((u) => parseActivity(u.text_body ?? "", u.creator?.name ?? "Someone", u.created_at, u.id))
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
+/** Log a touch on a prospect as a Monday update, signed with the rep's name. */
+export async function logProspectActivity(id: string, kind: ActivityKind, note: string, repName: string): Promise<DealActivity> {
+  const clean = note.trim();
+  const data = await mf<{ create_update: { id: string; created_at: string } }>(
+    `mutation ($item: ID!, $body: String!) { create_update(item_id: $item, body: $body) { id created_at } }`,
+    { item: id, body: activityBody(kind, clean, repName) }
+  );
+  return { id: data.create_update.id, kind, note: clean, author: repName || "You", at: data.create_update.created_at };
 }

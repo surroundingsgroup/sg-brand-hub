@@ -4,6 +4,7 @@ import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { isSalesEmail } from "@/lib/sales-access";
 import { fetchContacts } from "@/lib/monday/contacts";
 import { setDealStage, setDealField, setDealClientParent, fetchDealDetail, createDeal, fetchDealActivity, logDealActivity, postDealUpdate, notifyUserOnDeal, loadPipelineDeals, fetchUserIdByEmail, activateIntakeDeal, fetchWebsiteIntake, PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, ACTIVITY_KINDS, type DealField, type DealDetail, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
+import { repName } from "@/lib/team/rep-name";
 import { fetchAllTeamMembers } from "@/lib/monday/teams";
 import { fetchContactDetail } from "@/lib/monday/contacts";
 import { fetchDealReplyStatus, resolveOwnerEmails, dealBrandName, type DealReplyStatus } from "@/lib/deals/email-status";
@@ -61,16 +62,6 @@ const OPTION_FIELDS: Partial<Record<DealField, readonly string[]>> = {
   brand: DEAL_OPTIONS.brand,
   lostReason: DEAL_OPTIONS.lostReason,
 };
-
-/** The acting rep's display name, for stamping activity log entries. */
-async function repName(email: string | null): Promise<string> {
-  if (!email) return "";
-  const supabase = createSupabaseServerClient();
-  const { data } = await supabase.from("team_profiles").select("name").eq("email", email.toLowerCase()).maybeSingle();
-  if (data?.name) return String(data.name);
-  const local = email.split("@")[0] || "";
-  return local ? local.charAt(0).toUpperCase() + local.slice(1) : "";
-}
 
 export async function loadTeamMembers(): Promise<{ ok: true; members: Array<{ id: string; name: string }> } | { ok: false; error: string }> {
   const supabase = createSupabaseServerClient();

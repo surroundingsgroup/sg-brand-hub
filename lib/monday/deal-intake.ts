@@ -142,10 +142,13 @@ export async function listMondayPeople(): Promise<{ id: string; name: string }[]
 }
 
 // The note, as the item's first update. A failure here never loses the item.
-async function postNote(itemId: string, note: string | undefined): Promise<void> {
+// The API posts as the token owner, so the note is signed "↳ Name" (the same
+// byline the hub's Activity feeds read back to show who wrote it).
+async function postNote(itemId: string, note: string | undefined, author?: string | null): Promise<void> {
   const text = (note ?? "").trim();
   if (!text) return;
-  const body = text.slice(0, 5000).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r\n|\r|\n/g, "<br>");
+  const signed = author?.trim() ? `${text.slice(0, 5000)}\n↳ ${author.trim()}` : text.slice(0, 5000);
+  const body = signed.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r\n|\r|\n/g, "<br>");
   await gql(`mutation($i:ID!,$t:String!){ create_update(item_id:$i, body:$t){ id } }`, { i: itemId, t: body }).catch(() => null);
 }
 
@@ -162,6 +165,7 @@ export type NewProspect = {
   what?: string; // what it could be for, kept as the prospect's deal name
   note?: string;
   ownerMondayId: string | null;
+  authorName?: string | null; // signs the note
 };
 
 /** Add a prospect to Prospect Intake. Only the company and vertical are needed. */
@@ -192,7 +196,7 @@ export async function addProspect(p: NewProspect): Promise<{ prospectId: string;
     { b: String(PROSPECTS_BOARD), g: PROSPECT_INTAKE_GROUP, n: p.company.slice(0, 255), c: JSON.stringify(cols) }
   );
   const prospectId = String(made.create_item.id);
-  await postNote(prospectId, p.note);
+  await postNote(prospectId, p.note, p.authorName);
   return { prospectId, prospectUrl: `https://nauticalnetwork.monday.com/boards/${PROSPECTS_BOARD}/pulses/${prospectId}` };
 }
 
@@ -205,6 +209,7 @@ export type NewDeal = {
   contact: { name: string; email: string; phone: string; title?: string };
   note?: string; // posted on the deal as its first update
   ownerMondayId: string | null; // who is adding it: Created By, and the default BD/AM
+  authorName?: string | null; // signs the note
   // Dashboard-shaping fields (all optional). Validated against fixed lists in the API.
   stage?: string | null; // defaults to Discovery Set
   value?: number | null; // dollars
@@ -322,7 +327,7 @@ export async function addDeal(d: NewDeal): Promise<NewDealResult> {
   );
   const dealId = String(deal.create_item.id);
 
-  await postNote(dealId, d.note);
+  await postNote(dealId, d.note, d.authorName);
   return {
     dealId,
     dealUrl: `https://nauticalnetwork.monday.com/boards/${DEALS_BOARD}/pulses/${dealId}`,
