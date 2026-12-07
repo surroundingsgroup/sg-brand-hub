@@ -59,12 +59,48 @@ function retainerSpec(v: RetainerVariant) {
   return RETAINER_VARIANTS.find((x) => x.value === v) ?? RETAINER_VARIANTS[0];
 }
 
-function termClause(v: RetainerVariant): string {
+// ── Start date ───────────────────────────────────────────────────────────────
+// A retainer can name the day it starts (a renewal from January 1, say). The
+// date is written into the term clause as the Effective Date, with the end of
+// the initial term spelled out; with no date the clause reads as before.
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** "2027-01-01" → "January 1, 2027". */
+export function longDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
+/** The last day of an initial term: start + months, less a day. */
+export function termEndDate(startIso: string, months: number): string {
+  const [y, m, d] = startIso.split("-").map(Number);
+  // Same day N months on, clamped to that month's length (Aug 31 + 6 → Feb 28).
+  const firstOfTarget = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(firstOfTarget.getUTCFullYear(), firstOfTarget.getUTCMonth() + 1, 0)).getUTCDate();
+  const end = new Date(Date.UTC(firstOfTarget.getUTCFullYear(), firstOfTarget.getUTCMonth(), Math.min(d, lastDay)));
+  end.setUTCDate(end.getUTCDate() - 1);
+  return end.toISOString().slice(0, 10);
+}
+
+/** "January 1, 2027 – December 31, 2027 (12-month initial term)" for a
+ *  retainer with a start date; null otherwise. */
+export function serviceTermLine(opts: { startDate?: string | null; variant?: string | null; kind?: string | null }): string | null {
+  const start = opts.startDate;
+  if (!start || !ISO_DAY.test(start) || (opts.kind && opts.kind !== "retainer")) return null;
+  const s = retainerSpec((opts.variant as RetainerVariant) || "standard");
+  return `${longDate(start)} – ${longDate(termEndDate(start, s.months))} (${s.months}-month initial term)`;
+}
+
+function termClause(v: RetainerVariant, startDate?: string | null): string {
   const s = retainerSpec(v);
   const m = numWord(s.months);
   const n = numWord(s.notice);
+  const dated = !!startDate && ISO_DAY.test(startDate);
+  const commence = dated ? `${longDate(startDate!)} (the "Effective Date")` : "the Effective Date";
+  const through = dated ? `, through ${longDate(termEndDate(startDate!, s.months))}` : "";
   return `SERVICE AGREEMENT TERM
-This Agreement shall commence on the Effective Date and shall remain in effect for an Initial Term of ${m} months, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive ${m} month Renewal Terms unless either party provides written notice of non-renewal at least ${n} days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon thirty (30) days' prior written notice to the Client.`;
+This Agreement shall commence on ${commence} and shall remain in effect for an Initial Term of ${m} months${through}, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive ${m} month Renewal Terms unless either party provides written notice of non-renewal at least ${n} days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon thirty (30) days' prior written notice to the Client.`;
 }
 
 function terminationClause(v: RetainerVariant): string {
@@ -122,11 +158,11 @@ export function contractKind(opts: { dealType?: string | null; templateName?: st
 /** The composed Statement of Work & Contract for an agreement kind (protected
  *  terms). A change order is a short amendment, not the full SOW. The retainer
  *  variant (term length + notice) defaults to standard. */
-export function statementOfWork(kind: ContractKind, opts?: { retainerVariant?: RetainerVariant }): string {
+export function statementOfWork(kind: ContractKind, opts?: { retainerVariant?: RetainerVariant; startDate?: string | null }): string {
   if (kind === "change_order") return CHANGE_ORDER_TERMS;
   const variant = opts?.retainerVariant ?? "standard";
   const parts: string[] = [HEADER, SCOPE, CONFIDENTIALITY, IP, INDEMNIFICATION, LIABILITY, GOVERNING_LAW];
-  if (kind === "retainer") parts.push(termClause(variant), terminationClause(variant));
+  if (kind === "retainer") parts.push(termClause(variant, opts?.startDate), terminationClause(variant));
   parts.push(NON_SOLICITATION, SPECIALIZED, TRAVEL);
   if (kind === "one_time") parts.push(VALIDITY, PAYMENT_ONE_TIME, CANCELLATION_PROJECT);
   if (kind === "retainer") parts.push(PAYMENT_MONTHLY);

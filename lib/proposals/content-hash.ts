@@ -26,6 +26,8 @@ export function hashProposalContent(content: ProposalContent, discount: number):
     })),
     terms: (content.terms ?? "").trim(),
     discount: Number(discount) || 0,
+    // Only when set, so proposals without a start date hash exactly as before.
+    ...(content.startDate ? { startDate: content.startDate } : {}),
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }

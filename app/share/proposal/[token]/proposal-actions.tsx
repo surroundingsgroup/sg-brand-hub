@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import type { ProposalContent, ProposalLineItem, ProposalStatus } from "@/lib/proposals/types";
 import { computeTotals, defaultSelection, isIncluded, money } from "@/lib/proposals/totals";
+import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 import { recordViewAction, acceptProposalAction, declineProposalAction } from "./actions";
 
 export function ViewPing({ token }: { token: string }) {
@@ -287,6 +288,7 @@ export function InvestmentAndAccept({
   const includedOneTime = items.some((li) => !li.recurring && isIncluded(li, selForTotals));
   const includedRecurring = items.some((li) => li.recurring && isIncluded(li, selForTotals));
   const groups = useMemo(() => groupItems(items), [items]);
+  const termLine = serviceTermLine({ startDate: content.startDate, variant: content.termsVariant, kind: content.termsKind || inferKindFromTerms(content.terms) });
 
   const toggle = (id: string) => {
     if (!interactive) return;
@@ -307,6 +309,11 @@ export function InvestmentAndAccept({
         <section data-proposal-section="investment" className="mt-14 border-t pt-10" style={{ borderColor: line }}>
           <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{sectionNumber}</div>
           <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>Investment</h2>
+          {termLine ? (
+            <p className="mt-3 text-[14px]" style={{ color: muted }}>
+              <span className="font-semibold" style={{ color: ink }}>Service term:</span> {termLine}
+            </p>
+          ) : null}
           {hasSelectable && live ? (
             <p className="mt-3 text-[14px]" style={{ color: muted }}>Select the package you would like to move forward with. Your choice is saved when you sign below.</p>
           ) : null}

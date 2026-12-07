@@ -3,6 +3,7 @@ import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { computeTotals, isIncluded, money } from "@/lib/proposals/totals";
 import { parseBody, type BodyBlock } from "@/lib/proposals/richtext";
 import type { Proposal, ProposalLineItem } from "@/lib/proposals/types";
+import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 
 Font.registerHyphenationCallback((word) => [word]);
 
@@ -82,6 +83,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const discountColor = theme.discountText;
   const upper = theme.headingUppercase;
   const c = proposal.content;
+  const termLine = serviceTermLine({ startDate: c.startDate, variant: c.termsVariant, kind: c.termsKind || inferKindFromTerms(c.terms) });
   // The PDF is static: it shows the rep's default package (the items whose
   // default `selected` flag is on, plus every non-selectable item).
   const totals = computeTotals(c, proposal.discount);
@@ -142,6 +144,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
             <View wrap={false}>
               <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
               <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
+              {termLine ? <Text style={styles.body}>Service term: {termLine}</Text> : null}
               <View style={[styles.invHead, { backgroundColor: tableHeadBg, marginTop: 14 }]}>
                 <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
                 <Text style={[styles.invHeadQty, { color: tableHeadFg }]}>QTY</Text>

@@ -10,7 +10,7 @@ import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, 
 import { polishSectionAction } from "@/app/(internal)/my/proposals/actions";
 import { computeTotals, money } from "@/lib/proposals/totals";
 import { parseBody } from "@/lib/proposals/richtext";
-import { statementOfWork, inferKindFromTerms, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
+import { statementOfWork, inferKindFromTerms, serviceTermLine, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
 import { brandTheme } from "@/lib/proposals/branding";
 import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus } from "@/lib/proposals/types";
 import { cn } from "@/lib/utils";
@@ -55,15 +55,24 @@ export function TermsEditor({
   const variant = (content.termsVariant as RetainerVariant) || "standard";
   const custom = !!content.termsCustom;
 
-  const regenerate = (v: RetainerVariant) => {
+  const regenerate = (v: RetainerVariant, startDate: string | undefined = content.startDate) => {
     const theme = brandTheme(brand);
-    const text = statementOfWork(kind, { retainerVariant: v })
+    const text = statementOfWork(kind, { retainerVariant: v, startDate })
       .replaceAll("{{client}}", clientName || "")
       .replaceAll("{{brand}}", theme.name)
       .replaceAll("{{entity}}", theme.entity);
-    onChange({ ...content, terms: text, termsKind: kind, termsVariant: v, termsCustom: false });
+    onChange({ ...content, terms: text, termsKind: kind, termsVariant: v, termsCustom: false, startDate });
     setEditing(false);
   };
+
+  // A start date rewrites the standard term clause. Custom terms are the rep's
+  // own text, so there the date is only stored (and shown as the service term).
+  const setStart = (iso: string) => {
+    const startDate = iso || undefined;
+    if (custom) onChange({ ...content, startDate });
+    else regenerate(variant, startDate);
+  };
+  const termLine = serviceTermLine({ startDate: content.startDate, variant, kind });
 
   return (
     <div>
@@ -76,6 +85,12 @@ export function TermsEditor({
                 <option key={v.value} value={v.value}>{v.label}</option>
               ))}
             </select>
+          </label>
+        ) : null}
+        {kind === "retainer" ? (
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            Starts
+            <input type="date" className={cn(inputCls, "w-auto py-1.5")} value={content.startDate ?? ""} onChange={(e) => setStart(e.target.value)} />
           </label>
         ) : null}
         {custom ? (
@@ -107,6 +122,14 @@ export function TermsEditor({
           {content.terms ? <p className="whitespace-pre-wrap">{content.terms}</p> : <p>No terms yet.</p>}
         </div>
       )}
+      {termLine ? (
+        <p className="mt-1.5 text-[12px] text-foreground">
+          Service term: {termLine}
+          {custom ? <span className="text-amber-700 dark:text-amber-300"> · custom terms: write the start date into the text yourself</span> : null}
+        </p>
+      ) : kind === "retainer" ? (
+        <p className="mt-1.5 text-[12px] text-muted-foreground">No start date: the contract starts on an undated &ldquo;Effective Date&rdquo;. Set Starts for a renewal or a fixed start.</p>
+      ) : null}
       <p className="mt-1.5 text-[11px] text-muted-foreground">
         Standard terms apply by default. Switching the term or editing the copy flags this proposal as custom and logs it to the deal. Terms are frozen when you send.
       </p>

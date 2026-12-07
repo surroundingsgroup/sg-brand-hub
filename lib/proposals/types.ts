@@ -46,6 +46,9 @@ export type ProposalContent = {
   termsKind?: string;
   termsVariant?: string;
   termsCustom?: boolean;
+  // Retainer start date (YYYY-MM-DD). Written into the term clause as the
+  // Effective Date and shown as the service term on the proposal.
+  startDate?: string;
   // The client's chosen set of selectable line-item ids, recorded at acceptance.
   // Not part of the content hash (it is a choice, not the offered content).
   acceptedSelection?: string[];
@@ -172,6 +175,7 @@ export function normalizeContent(raw: unknown): ProposalContent {
     termsKind: typeof c.termsKind === "string" ? c.termsKind : undefined,
     termsVariant: typeof c.termsVariant === "string" ? c.termsVariant : undefined,
     termsCustom: c.termsCustom === true ? true : undefined,
+    startDate: typeof c.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.startDate) ? c.startDate : undefined,
     acceptedSelection: Array.isArray(c.acceptedSelection)
       ? c.acceptedSelection.filter((x): x is string => typeof x === "string")
       : undefined,
