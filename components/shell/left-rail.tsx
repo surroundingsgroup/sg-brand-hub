@@ -31,8 +31,10 @@ import {
   Moon,
   X,
   ChevronRight,
+  Bell,
 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
+import { InboxCountBadge } from "@/components/shell/inbox-bell";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -208,7 +210,8 @@ export function LeftRail({ email, admin = false }: { email: string; admin?: bool
   const onAccounts = pathname === "/accounts" || pathname.startsWith("/accounts/");
   const onTeam = pathname.startsWith("/my/team");
   const onRetention = pathname.startsWith("/my/retention");
-  const onMy = (pathname === "/my" || pathname.startsWith("/my/")) && !onTeam && !onRetention;
+  const onInbox = pathname === "/my/inbox";
+  const onMy = (pathname === "/my" || pathname.startsWith("/my/")) && !onTeam && !onRetention && !onInbox;
 
   return (
     <>
@@ -224,6 +227,10 @@ export function LeftRail({ email, admin = false }: { email: string; admin?: bool
         <div className="flex flex-col items-center gap-1">
           <RailItem label="My Surroundings" href="/my" active={onMy}>
             <Home className="h-[21px] w-[21px]" strokeWidth={2} />
+          </RailItem>
+          <RailItem label="Inbox" href="/my/inbox" active={onInbox}>
+            <Bell className="h-[21px] w-[21px]" strokeWidth={2} />
+            <InboxCountBadge className="right-0.5 top-0.5" />
           </RailItem>
           <RailItem label="My day" href="/my#myday">
             <CalendarDays className="h-[21px] w-[21px]" strokeWidth={2} />

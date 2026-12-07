@@ -5,6 +5,7 @@ import { LogOut, Users, Briefcase, ChevronLeft, Activity, Columns2 } from "lucid
 import { cn, initials } from "@/lib/utils";
 import { toggleShellMode } from "@/app/(internal)/shell-mode-actions";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
+import { InboxBell } from "@/components/shell/inbox-bell";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,6 +54,9 @@ function buildCrumbs(pathname: string): Crumb[] {
   } else if (pathname.startsWith("/my/pto")) {
     out.push({ label: "My Surroundings", href: "/my" });
     out.push({ label: "PTO" });
+  } else if (pathname.startsWith("/my/inbox")) {
+    out.push({ label: "My Surroundings", href: "/my" });
+    out.push({ label: "Inbox" });
   } else if (pathname.startsWith("/my/signature")) {
     out.push({ label: "My Surroundings", href: "/my" });
     out.push({ label: "Email signature" });
@@ -77,6 +81,7 @@ const MY_TITLES: Record<string, string> = {
   updates: "Updates",
   events: "Events",
   shoutouts: "Shoutouts",
+  inbox: "Inbox",
 };
 function mobileHeader(pathname: string): {
   title: string;
@@ -130,6 +135,7 @@ export function TopNav({ email, admin = false, mode = "classic" }: { email: stri
         <div className="pointer-events-none absolute inset-x-0 text-center text-[15px] font-semibold tracking-tight text-foreground">
           {mobile.title}
         </div>
+        <InboxBell className="absolute right-2 h-10 w-10" />
       </div>
 
       {/* Desktop bar. In rail mode the left rail owns desktop nav, so this
@@ -203,6 +209,7 @@ export function TopNav({ email, admin = false, mode = "classic" }: { email: stri
 
         {/* Right: theme switch + account menu */}
         <div className="flex items-center gap-1.5">
+        <InboxBell />
         <ThemeToggle />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
