@@ -3,27 +3,12 @@
 // Prospects list — searchable / filterable directory of leads that haven't
 // become deals yet. Tap a row to open the drawer (edit inline, convert to deal).
 
-import { useMemo, useState } from "react";
-import { Search, Check, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Search, Check, Plus, X } from "lucide-react";
 import { ProspectDrawer } from "@/components/my/prospect-drawer";
-import { CreateRecordDialog, type CreateField } from "@/components/my/create-record-dialog";
-import { createProspectRecord } from "@/app/(internal)/my/prospects/actions";
+import { NewDealWidget, type CreatedRecord } from "@/components/my/new-deal-widget";
 import { PROSPECT_OPTIONS, type ProspectRow } from "@/lib/monday/prospects";
 import { cn } from "@/lib/utils";
-
-const CREATE_FIELDS: CreateField[] = [
-  { key: "company", label: "Company", type: "text", required: true, placeholder: "Company / account name" },
-  { key: "contactName", label: "Contact", type: "text", half: true },
-  { key: "title", label: "Title", type: "text", half: true },
-  { key: "email", label: "Email", type: "email", half: true },
-  { key: "phone", label: "Phone", type: "phone", half: true },
-  { key: "status", label: "Status", type: "select", options: PROSPECT_OPTIONS.status, half: true },
-  { key: "leadSource", label: "Lead source", type: "select", options: PROSPECT_OPTIONS.leadSource, half: true, placeholder: "—" },
-  { key: "type", label: "Type", type: "select", options: PROSPECT_OPTIONS.type, half: true, placeholder: "—" },
-  { key: "vertical", label: "Vertical", type: "select", options: PROSPECT_OPTIONS.vertical, half: true, placeholder: "—" },
-  { key: "lastTouch", label: "Last touch", type: "date", half: true },
-  { key: "owner", label: "Owner (BD / AM)", type: "people" },
-];
 
 const STATUS_TONE: Record<string, string> = {
   "New Prospect": "bg-[hsl(210_40%_94%)] text-[hsl(210_45%_32%)] dark:bg-[hsl(210_40%_20%)] dark:text-[hsl(210_45%_78%)]",
@@ -201,24 +186,19 @@ export function ProspectsList({ initial }: { initial: ProspectRow[]; boardUrl?: 
       ) : null}
 
       {addOpen ? (
-        <CreateRecordDialog
-          title="New prospect"
-          defaults={{ status: "New Prospect" }}
-          note="Tip: fill contact and email so the board's missing-info reminders don't flag it."
-          fields={CREATE_FIELDS}
-          onCreate={({ company, ...rest }) => createProspectRecord(String(company ?? ""), rest)}
+        <AddProspectDialog
           onClose={() => setAddOpen(false)}
-          onCreated={(id, v) =>
+          onCreated={(r) =>
             setRows((rs) => [
               {
-                id,
-                company: String(v.company ?? ""),
-                contactName: String(v.contactName ?? ""),
-                status: String(v.status ?? "New Prospect"),
-                lastTouch: (v.lastTouch as string) || null,
-                type: String(v.type ?? ""),
-                vertical: String(v.vertical ?? ""),
-                owner: "",
+                id: r.id ?? `new-${Date.now()}`,
+                company: r.name,
+                contactName: r.contactName,
+                status: r.status,
+                lastTouch: null,
+                type: r.companyType,
+                vertical: r.vertical,
+                owner: r.ownerName ?? "",
                 converted: false,
               },
               ...rs,
@@ -226,6 +206,36 @@ export function ProspectsList({ initial }: { initial: ProspectRow[]; boardUrl?: 
           }
         />
       ) : null}
+    </div>
+  );
+}
+
+// The same New prospect form as My Surroundings → New deal (scan a card or
+// screenshot, paste an image, client lookup), in a dialog over the list.
+function AddProspectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (r: CreatedRecord) => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-[75] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="New prospect">
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-black/50 animate-in fade-in duration-150" />
+      <div className="relative max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-panel px-5 pb-6 pt-4 shadow-[0_-8px_48px_rgba(0,0,0,0.4)] animate-in fade-in slide-in-from-bottom-6 duration-200 sm:max-w-[640px] sm:rounded-2xl sm:border sm:border-border sm:slide-in-from-bottom-2">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-[16px] font-semibold text-foreground">New prospect</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-muted-foreground active:opacity-70">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <NewDealWidget initialMode="prospect" lockMode onCreated={onCreated} onClose={onClose} />
+      </div>
     </div>
   );
 }

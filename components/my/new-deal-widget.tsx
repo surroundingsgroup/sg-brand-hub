@@ -14,6 +14,8 @@ import { ClientCombo } from "@/components/my/client-combo";
 import { cn } from "@/lib/utils";
 
 type Mode = "deal" | "prospect";
+/** What was just added, for a list that shows it straight away. */
+export type CreatedRecord = { mode: Mode; id: string | null; name: string; contactName: string; status: string; vertical: string; companyType: string; ownerName: string | null };
 type Done = { mode: Mode; name: string; url: string; contactWasOnFile: boolean; needsPhone: boolean; ownerName: string | null };
 type Card = { name: string; title: string; company: string; email: string; phone: string; website: string };
 
@@ -64,8 +66,20 @@ async function toDataUrl(file: File): Promise<string> {
   }
 }
 
-export function NewDealWidget() {
-  const [mode, setMode] = useState<Mode>("deal");
+export function NewDealWidget({
+  initialMode = "deal",
+  lockMode = false,
+  onCreated,
+  onClose,
+}: {
+  initialMode?: Mode;
+  /** Hide the deal / prospect switch (e.g. opened from the Prospects list). */
+  lockMode?: boolean;
+  onCreated?: (r: CreatedRecord) => void;
+  /** When set (opened in a dialog), the success screen offers Done instead of a link to the list. */
+  onClose?: () => void;
+} = {}) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [f, setF] = useState(BLANK);
   const [services, setServices] = useState<string[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
@@ -209,6 +223,16 @@ export function NewDealWidget() {
         setError(json?.error ?? "That did not go through. Try again.");
         return;
       }
+      onCreated?.({
+        mode,
+        id: json.url.match(/\/pulses\/(\d+)/)?.[1] ?? null,
+        name: deal ? f.dealName.trim() || autoName : f.company.trim(),
+        contactName: f.contactName.trim(),
+        status: f.status || "New Prospect",
+        vertical: f.vertical,
+        companyType: f.companyType,
+        ownerName: json.ownerName ?? null,
+      });
       setDone({
         mode,
         name: deal
@@ -254,13 +278,24 @@ export function NewDealWidget() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={pipeHref}
-            className="inline-flex items-center gap-1 rounded-lg bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
-          >
-            <PipeIcon className="h-3.5 w-3.5" />
-            {pipeLabel}
-          </Link>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 rounded-lg bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Done
+            </button>
+          ) : (
+            <Link
+              href={pipeHref}
+              className="inline-flex items-center gap-1 rounded-lg bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
+            >
+              <PipeIcon className="h-3.5 w-3.5" />
+              {pipeLabel}
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => setDone(null)}
@@ -297,6 +332,7 @@ export function NewDealWidget() {
       className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+        {lockMode ? null : (
         <div role="tablist" aria-label="What to add" className="inline-flex rounded-lg border border-border bg-secondary/60 p-0.5">
           {(["deal", "prospect"] as const).map((m) => (
             <button
@@ -317,6 +353,7 @@ export function NewDealWidget() {
             </button>
           ))}
         </div>
+        )}
         <input
           ref={fileRef}
           type="file"
