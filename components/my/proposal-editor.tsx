@@ -147,14 +147,30 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   // email the client directly, or just mark it sent and copy the link to share
   // it yourself.
   async function send(sendEmail: boolean) {
-    if (dirty) {
-      const saved = await save();
-      if (!saved) return;
-    }
     const prompt = sendEmail
       ? `Email this proposal to ${recipientLabel || "the client"} and mark it sent? This freezes the content, advances the deal, and logs it.`
       : "Mark this proposal as sent and copy the client link? This freezes the content, advances the deal, and logs it.";
     if (!window.confirm(prompt)) return;
+    // Copy-link path: write the clipboard HERE, before the save + markSent
+    // round-trips below. The share URL is stable, so copying it up front is
+    // safe — and it has to happen now, while the click's user activation is
+    // still live. A clipboard write after those awaits is silently rejected by
+    // the browser, which is why the link never actually landed.
+    let didCopy = false;
+    if (!sendEmail) {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        didCopy = true;
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      } catch {
+        // clipboard blocked/unavailable; the link is in the field above to copy by hand
+      }
+    }
+    if (dirty) {
+      const saved = await save();
+      if (!saved) return;
+    }
     setSending(true);
     const r = await markSentAction(p.id, { sendEmail, recipient });
     setSending(false);
@@ -166,14 +182,9 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
     if (sendEmail) {
       toast.success(`Sent, ${describeEmail(r.email)}.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
     } else {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      } catch {
-        // clipboard may be blocked; the link is in the field above either way
-      }
-      toast.success(`Marked sent, link copied.${r.stageAdvanced ? " Deal moved to Proposal Sent." : ""}`);
+      const stage = r.stageAdvanced ? " Deal moved to Proposal Sent." : "";
+      if (didCopy) toast.success(`Marked sent, link copied.${stage}`);
+      else toast.success(`Marked sent. Copy the link from the field above.${stage}`);
     }
   }
 
