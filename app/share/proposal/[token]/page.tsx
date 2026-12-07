@@ -39,6 +39,16 @@ export default async function ProposalSharePage({ params }: { params: { token: s
   const isLive = p.status === "sent" || p.status === "viewed";
   const dateLabel = fmtDate(p.sent_at || p.created_at);
   const preparedFor = p.client_contact_name || p.client_name || "";
+  // The hero title is the client name; surface what the proposal is actually
+  // for underneath it. House titles are "Client | What it is", so show the part
+  // after the "|". If there's no "|", fall back to the whole title when it adds
+  // something beyond the client name.
+  const rawTitle = (p.title ?? "").trim();
+  const subject = rawTitle.includes("|")
+    ? rawTitle.split("|").slice(1).join("|").trim()
+    : rawTitle && rawTitle.toLowerCase() !== (p.client_name ?? "").trim().toLowerCase()
+      ? rawTitle
+      : "";
 
   const trackedSections = [
     ...content.sections.map((s) => ({ id: s.id, title: s.title })),
@@ -75,7 +85,12 @@ export default async function ProposalSharePage({ params }: { params: { token: s
           <h1 className="mt-6 text-[40px] font-bold leading-[1.02] tracking-tight md:text-[64px]" style={{ ...headingStyle, color: heroFg, letterSpacing: "-0.03em" }}>
             {p.client_name}
           </h1>
-          <p className="mt-4 text-[16px] md:text-[18px]" style={{ color: heroSubtle }}>
+          {subject ? (
+            <p className="mt-4 text-[20px] font-medium leading-snug md:text-[26px]" style={{ color: heroFg }}>
+              {subject}
+            </p>
+          ) : null}
+          <p className="mt-3 text-[16px] md:text-[18px]" style={{ color: heroSubtle }}>
             {preparedFor ? `Prepared for ${preparedFor} by ${theme.name}` : `Prepared by ${theme.name}`}
           </p>
         </div>

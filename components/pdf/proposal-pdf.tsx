@@ -19,7 +19,8 @@ const styles = StyleSheet.create({
   eyebrowRight: { position: "absolute", top: 56, right: 56, fontSize: 9, letterSpacing: 2.2, fontFamily: "Helvetica-Bold" },
   coverTitleWrap: { position: "absolute", bottom: 96, left: 56, right: 56 },
   coverTitle: { fontSize: 54, fontFamily: "Helvetica-Bold", letterSpacing: -1.2, lineHeight: 1.03 },
-  coverSub: { marginTop: 16, fontSize: 12, lineHeight: 1.5, maxWidth: 400 },
+  coverSubject: { marginTop: 12, fontSize: 16, fontFamily: "Helvetica-Bold", lineHeight: 1.25, maxWidth: 440 },
+  coverSub: { marginTop: 12, fontSize: 12, lineHeight: 1.5, maxWidth: 400 },
   coverFooter: { position: "absolute", bottom: 48, left: 56, right: 56 },
   coverFooterText: { fontSize: 8, letterSpacing: 1.6, fontFamily: "Helvetica-Bold" },
 
@@ -92,6 +93,15 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const preparedFor = proposal.client_contact_name || proposal.client_name || "";
   const len = (proposal.client_name ?? "").length;
   const titleSize = len <= 12 ? 54 : len <= 20 ? 44 : 34;
+  // Mirror the share page: show what the proposal is for under the client name.
+  // House titles are "Client | What it is"; take the part after the "|", else
+  // the whole title when it adds something beyond the client name.
+  const rawTitle = (proposal.title ?? "").trim();
+  const subject = rawTitle.includes("|")
+    ? rawTitle.split("|").slice(1).join("|").trim()
+    : rawTitle && rawTitle.toLowerCase() !== (proposal.client_name ?? "").trim().toLowerCase()
+      ? rawTitle
+      : "";
 
   return (
     <Document title={`${proposal.client_name ?? "Proposal"} — Proposal`}>
@@ -102,6 +112,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
         <Text style={[styles.eyebrowRight, { color: heroFg, opacity: 0.85 }]}>{date.toUpperCase()}</Text>
         <View style={styles.coverTitleWrap}>
           <Text style={[styles.coverTitle, { color: heroFg, fontSize: titleSize }]}>{proposal.client_name}</Text>
+          {subject ? <Text style={[styles.coverSubject, { color: heroFg }]}>{subject}</Text> : null}
           <Text style={[styles.coverSub, { color: subtle }]}>
             {preparedFor ? `Prepared for ${preparedFor} by ${theme.name}` : `Prepared by ${theme.name}`}
           </Text>
