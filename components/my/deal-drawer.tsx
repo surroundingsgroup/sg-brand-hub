@@ -92,6 +92,129 @@ function withCurrent(options: readonly string[], current: string): string[] {
   return current && !options.includes(current) ? [current, ...options] : [...options];
 }
 
+// The drawer's editable fields live out here, not inside DealDrawer: a
+// component declared inside another one is a new component on every render,
+// so React rebuilds it and the field loses focus and any half-typed text.
+type SaveFn = (field: DealField, value: unknown, patch: Partial<DealDetail>) => void | Promise<void>;
+type SaveProps = { saving: DealField | null; save: SaveFn };
+
+function SelectField({ label, field, value, saving, save }: { label: string; field: DealField; value: string } & SaveProps) {
+  return (
+    <Field label={label} saving={saving === field}>
+      <select className={inputCls} value={value} onChange={(e) => save(field, e.target.value, { [field === "dealType" ? "dealType" : field]: e.target.value } as Partial<DealDetail>)}>
+        {value ? null : <option value="">—</option>}
+        {withCurrent((DEAL_OPTIONS as Record<string, readonly string[]>)[field] ?? [], value).map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+function NumberField({ label, field, value, prefix, suffix, saving, save }: { label: string; field: DealField; value: number; prefix?: string; suffix?: string } & SaveProps) {
+  const [v, setV] = useState(String(value));
+  useEffect(() => setV(String(value)), [value]);
+  const commit = () => {
+    const n = Number(v.replace(/[^0-9.]/g, ""));
+    if (Number.isFinite(n) && n !== value) save(field, n, { [field]: n } as Partial<DealDetail>);
+    else setV(String(value));
+  };
+  return (
+    <Field label={label} saving={saving === field}>
+      <div className="relative">
+        {prefix ? <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-muted-foreground">{prefix}</span> : null}
+        <input
+          className={cn(inputCls, prefix && "pl-6", suffix && "pr-7")}
+          inputMode="decimal"
+          value={v}
+          onChange={(e) => setV(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
+        {suffix ? <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-muted-foreground">{suffix}</span> : null}
+      </div>
+    </Field>
+  );
+}
+
+function TextField({ label, field, value, saving, save }: { label: string; field: DealField; value: string } & SaveProps) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => {
+    if (v.trim() !== value) save(field, v.trim(), { [field]: v.trim() } as Partial<DealDetail>);
+  };
+  return (
+    <Field label={label} saving={saving === field}>
+      <input className={inputCls} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+    </Field>
+  );
+}
+
+function MgmtInput({ value, onCommit, saving }: { value: string; onCommit: (v: string) => void; saving: DealField | null }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <Field label="Management company" saving={saving === "company" || saving === "property"}>
+      <input
+        className={inputCls}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => onCommit(v)}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        placeholder="Parent / billing company, if any (e.g. Greystar)"
+      />
+    </Field>
+  );
+}
+
+// The forward-looking commitment: what's the next move on this deal, and when.
+// The card nudges — amber when the next step is empty or its date is overdue.
+function NextStepCard({ step, date, open, saving, save }: { step: string; date: string | null; open: boolean } & SaveProps) {
+  const [v, setV] = useState(step);
+  useEffect(() => setV(step), [step]);
+  const commit = () => {
+    if (v.trim() !== step) save("nextStep", v.trim(), { nextStep: v.trim() });
+  };
+  const overdue = !!date && date < todayStr() && open;
+  const missing = open && !step.trim();
+  const nudge = overdue || missing;
+  return (
+    <div className={cn("rounded-xl border p-3 transition-colors", nudge ? "border-accent/55 bg-accent-soft/60" : "border-border bg-panel")}>
+      <div className="mb-1.5 flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+          <Footprints className="h-3.5 w-3.5 text-accent" /> Next step
+          {saving === "nextStep" || saving === "nextStepDate" ? <Loader2 className="h-3 w-3 animate-spin text-accent" /> : null}
+        </div>
+        {overdue ? <span className="text-[10px] font-semibold uppercase tracking-wide text-accent-foreground">Overdue</span> : null}
+      </div>
+      <textarea
+        rows={2}
+        className={cn(inputCls, "resize-none")}
+        placeholder={missing ? "What's the next move? (e.g. Send revised proposal)" : "Next move…"}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={commit}
+      />
+      <div className="mt-2 flex items-center gap-2">
+        <span className="text-[11px] text-muted-foreground">Due</span>
+        <input
+          type="date"
+          className={cn(inputCls, "h-8 w-auto flex-1 py-1 text-[12px]", overdue && "border-accent/55 text-accent-foreground")}
+          value={date ?? ""}
+          onChange={(e) => save("nextStepDate", e.target.value, { nextStepDate: e.target.value || null })}
+        />
+        {!date ? (
+          <button type="button" onClick={() => save("nextStepDate", todayStr(), { nextStepDate: todayStr() })} className="whitespace-nowrap rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground">
+            Today
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function DealDrawer({
   dealId,
   initialName,
@@ -337,77 +460,6 @@ export function DealDrawer({
     setDeal((cur) => (cur ? { ...cur, availabilityStatus: "Availability requested ✓", availabilityUrl: r.projectUrl ?? cur.availabilityUrl } : cur));
   }
 
-  function SelectField({ label, field, value }: { label: string; field: DealField; value: string }) {
-    return (
-      <Field label={label} saving={saving === field}>
-        <select className={inputCls} value={value} onChange={(e) => save(field, e.target.value, { [field === "dealType" ? "dealType" : field]: e.target.value } as Partial<DealDetail>)}>
-          {value ? null : <option value="">—</option>}
-          {withCurrent((DEAL_OPTIONS as Record<string, readonly string[]>)[field] ?? [], value).map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </select>
-      </Field>
-    );
-  }
-
-  function NumberField({ label, field, value, prefix, suffix }: { label: string; field: DealField; value: number; prefix?: string; suffix?: string }) {
-    const [v, setV] = useState(String(value));
-    useEffect(() => setV(String(value)), [value]);
-    const commit = () => {
-      const n = Number(v.replace(/[^0-9.]/g, ""));
-      if (Number.isFinite(n) && n !== value) save(field, n, { [field]: n } as Partial<DealDetail>);
-      else setV(String(value));
-    };
-    return (
-      <Field label={label} saving={saving === field}>
-        <div className="relative">
-          {prefix ? <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-muted-foreground">{prefix}</span> : null}
-          <input
-            className={cn(inputCls, prefix && "pl-6", suffix && "pr-7")}
-            inputMode="decimal"
-            value={v}
-            onChange={(e) => setV(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          />
-          {suffix ? <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-muted-foreground">{suffix}</span> : null}
-        </div>
-      </Field>
-    );
-  }
-
-  function TextField({ label, field, value }: { label: string; field: DealField; value: string }) {
-    const [v, setV] = useState(value);
-    useEffect(() => setV(value), [value]);
-    const commit = () => {
-      if (v.trim() !== value) save(field, v.trim(), { [field]: v.trim() } as Partial<DealDetail>);
-    };
-    return (
-      <Field label={label} saving={saving === field}>
-        <input className={inputCls} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
-      </Field>
-    );
-  }
-
-  function MgmtInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
-    const [v, setV] = useState(value);
-    useEffect(() => setV(value), [value]);
-    return (
-      <Field label="Management company" saving={saving === "company" || saving === "property"}>
-        <input
-          className={inputCls}
-          value={v}
-          onChange={(e) => setV(e.target.value)}
-          onBlur={() => onCommit(v)}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-          placeholder="Parent / billing company, if any (e.g. Greystar)"
-        />
-      </Field>
-    );
-  }
-
   // Client = the serviced community (Monday Property when a management company
   // holds the Company column, else the Company value itself). Management company
   // = the billing parent. Adding or removing one moves both columns at once so
@@ -429,6 +481,7 @@ export function DealDrawer({
           />
         </Field>
         <MgmtInput
+          saving={saving}
           value={mgmtVal}
           onCommit={(raw) => {
             const nv = raw.trim();
@@ -442,52 +495,6 @@ export function DealDrawer({
           }}
         />
       </>
-    );
-  }
-
-  // The forward-looking commitment: what's the next move on this deal, and when.
-  // The card nudges — amber when the next step is empty or its date is overdue.
-  function NextStepCard({ step, date, open }: { step: string; date: string | null; open: boolean }) {
-    const [v, setV] = useState(step);
-    useEffect(() => setV(step), [step]);
-    const commit = () => {
-      if (v.trim() !== step) save("nextStep", v.trim(), { nextStep: v.trim() });
-    };
-    const overdue = !!date && date < todayStr() && open;
-    const missing = open && !step.trim();
-    const nudge = overdue || missing;
-    return (
-      <div className={cn("rounded-xl border p-3 transition-colors", nudge ? "border-accent/55 bg-accent-soft/60" : "border-border bg-panel")}>
-        <div className="mb-1.5 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-            <Footprints className="h-3.5 w-3.5 text-accent" /> Next step
-            {saving === "nextStep" || saving === "nextStepDate" ? <Loader2 className="h-3 w-3 animate-spin text-accent" /> : null}
-          </div>
-          {overdue ? <span className="text-[10px] font-semibold uppercase tracking-wide text-accent-foreground">Overdue</span> : null}
-        </div>
-        <textarea
-          rows={2}
-          className={cn(inputCls, "resize-none")}
-          placeholder={missing ? "What's the next move? (e.g. Send revised proposal)" : "Next move…"}
-          value={v}
-          onChange={(e) => setV(e.target.value)}
-          onBlur={commit}
-        />
-        <div className="mt-2 flex items-center gap-2">
-          <span className="text-[11px] text-muted-foreground">Due</span>
-          <input
-            type="date"
-            className={cn(inputCls, "h-8 w-auto flex-1 py-1 text-[12px]", overdue && "border-accent/55 text-accent-foreground")}
-            value={date ?? ""}
-            onChange={(e) => save("nextStepDate", e.target.value, { nextStepDate: e.target.value || null })}
-          />
-          {!date ? (
-            <button type="button" onClick={() => save("nextStepDate", todayStr(), { nextStepDate: todayStr() })} className="whitespace-nowrap rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground">
-              Today
-            </button>
-          ) : null}
-        </div>
-      </div>
     );
   }
 
@@ -681,9 +688,9 @@ export function DealDrawer({
               </div>
             ) : null}
 
-            <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} />
+            <NextStepCard step={deal.nextStep} date={deal.nextStepDate} open={!["Won", "Lost"].includes(deal.stage)} saving={saving} save={save} />
 
-            <ActivitySection />
+            {ActivitySection()}
 
             <DealProposals dealId={dealId} />
 
@@ -797,29 +804,29 @@ export function DealDrawer({
             ) : null}
 
             <div className="grid grid-cols-1 gap-3 min-[460px]:grid-cols-2">
-              <SelectField label="Deal rank" field="rank" value={deal.rank} />
-              <NumberField label="Deal value" field="value" value={deal.value} prefix="$" />
-              <NumberField label="Close probability" field="prob" value={deal.prob} suffix="%" />
+              <SelectField label="Deal rank" field="rank" value={deal.rank} saving={saving} save={save} />
+              <NumberField label="Deal value" field="value" value={deal.value} prefix="$" saving={saving} save={save} />
+              <NumberField label="Close probability" field="prob" value={deal.prob} suffix="%" saving={saving} save={save} />
               <Field label="Close date" saving={saving === "close"}>
                 <input className={inputCls} type="date" value={deal.closeDate ?? ""} onChange={(e) => save("close", e.target.value, { closeDate: e.target.value || null })} />
               </Field>
-              <SelectField label="Deal type" field="dealType" value={deal.dealType} />
-              <SelectField label="Lead source" field="leadSource" value={deal.leadSource} />
-              <SelectField label="Vertical" field="vertical" value={deal.vertical} />
-              <SelectField label="Vertical type" field="verticalType" value={deal.verticalType} />
-              <SelectField label="Brand" field="brand" value={deal.brand} />
+              <SelectField label="Deal type" field="dealType" value={deal.dealType} saving={saving} save={save} />
+              <SelectField label="Lead source" field="leadSource" value={deal.leadSource} saving={saving} save={save} />
+              <SelectField label="Vertical" field="vertical" value={deal.vertical} saving={saving} save={save} />
+              <SelectField label="Vertical type" field="verticalType" value={deal.verticalType} saving={saving} save={save} />
+              <SelectField label="Brand" field="brand" value={deal.brand} saving={saving} save={save} />
             </div>
 
             {deal.stage === "Lost" ? (
               <div className="rounded-xl border border-border bg-secondary/40 p-3">
-                <SelectField label="Why was it lost?" field="lostReason" value={deal.lostReason} />
+                <SelectField label="Why was it lost?" field="lostReason" value={deal.lostReason} saving={saving} save={save} />
                 <p className="mt-1.5 text-[11px] text-muted-foreground">Logging why deals die is how the team sees the patterns worth fixing.</p>
               </div>
             ) : null}
 
-            <TextField label="Deal name" field="name" value={deal.name} />
+            <TextField label="Deal name" field="name" value={deal.name} saving={saving} save={save} />
 
-            <ClientParentFields />
+            {ClientParentFields()}
 
             <Field label="Point of contact" saving={saving === "primaryContact"}>
               <ContactCombo

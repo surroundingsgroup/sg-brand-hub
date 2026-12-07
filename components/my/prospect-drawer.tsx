@@ -32,6 +32,42 @@ function withCurrent(options: readonly string[], current: string): string[] {
   return current && !options.includes(current) ? [current, ...options] : [...options];
 }
 
+// Fields live out here, not inside the drawer: a component declared inside
+// another is a new component on every render, so a save finishing while you
+// type in the next field would rebuild it and drop focus and the text.
+type SaveProps = { saving: ProspectField | null; save: (field: ProspectField, value: unknown, patch: Partial<ProspectDetail>) => void | Promise<void> };
+
+function SelectField({ label, field, value, saving, save }: { label: string; field: ProspectField; value: string } & SaveProps) {
+  return (
+    <Field label={label} saving={saving === field}>
+      <select className={inputCls} value={value} onChange={(e) => save(field, e.target.value, { [field]: e.target.value } as Partial<ProspectDetail>)}>
+        {value ? null : <option value="">—</option>}
+        {withCurrent((PROSPECT_OPTIONS as Record<string, readonly string[]>)[field] ?? [], value).map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+function TextField({ label, field, value, type = "text", icon, saving, save }: { label: string; field: ProspectField; value: string; type?: string; icon?: React.ReactNode } & SaveProps) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const commit = () => {
+    if (v.trim() !== value) save(field, v.trim(), { [field]: v.trim() } as Partial<ProspectDetail>);
+  };
+  return (
+    <Field label={label} saving={saving === field}>
+      <div className="relative">
+        {icon ? <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">{icon}</span> : null}
+        <input className={cn(inputCls, icon && "pl-8")} type={type} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+      </div>
+    </Field>
+  );
+}
+
 export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }: { prospectId: string; initialName?: string; onClose: () => void; onConverted?: (id: string) => void }) {
   const [p, setP] = useState<ProspectDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -103,37 +139,6 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
     onConverted?.(prospectId);
   }
 
-  function SelectField({ label, field, value }: { label: string; field: ProspectField; value: string }) {
-    return (
-      <Field label={label} saving={saving === field}>
-        <select className={inputCls} value={value} onChange={(e) => save(field, e.target.value, { [field]: e.target.value } as Partial<ProspectDetail>)}>
-          {value ? null : <option value="">—</option>}
-          {withCurrent((PROSPECT_OPTIONS as Record<string, readonly string[]>)[field] ?? [], value).map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </select>
-      </Field>
-    );
-  }
-
-  function TextField({ label, field, value, type = "text", icon }: { label: string; field: ProspectField; value: string; type?: string; icon?: React.ReactNode }) {
-    const [v, setV] = useState(value);
-    useEffect(() => setV(value), [value]);
-    const commit = () => {
-      if (v.trim() !== value) save(field, v.trim(), { [field]: v.trim() } as Partial<ProspectDetail>);
-    };
-    return (
-      <Field label={label} saving={saving === field}>
-        <div className="relative">
-          {icon ? <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">{icon}</span> : null}
-          <input className={cn(inputCls, icon && "pl-8")} type={type} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
-        </div>
-      </Field>
-    );
-  }
-
   const header = p?.company || initialName || "Prospect";
 
   return (
@@ -197,22 +202,22 @@ export function ProspectDrawer({ prospectId, initialName, onClose, onConverted }
             <ActivityFeed activity={activity} onLog={logTouch} defaultOpen emptyText="No updates yet. Add the first one above." />
 
             <div className="grid grid-cols-2 gap-3">
-              <SelectField label="Status" field="status" value={p.status} />
+              <SelectField label="Status" field="status" value={p.status} saving={saving} save={save} />
               <Field label="Last touch" saving={saving === "lastTouch"}>
                 <input className={inputCls} type="date" value={p.lastTouch ?? ""} onChange={(e) => save("lastTouch", e.target.value, { lastTouch: e.target.value || null })} />
               </Field>
-              <SelectField label="Touch" field="touch" value={p.touch} />
-              <SelectField label="Initial touch" field="initialTouch" value={p.initialTouch} />
-              <SelectField label="Lead source" field="leadSource" value={p.leadSource} />
-              <SelectField label="Type" field="type" value={p.type} />
-              <SelectField label="Vertical" field="vertical" value={p.vertical} />
+              <SelectField label="Touch" field="touch" value={p.touch} saving={saving} save={save} />
+              <SelectField label="Initial touch" field="initialTouch" value={p.initialTouch} saving={saving} save={save} />
+              <SelectField label="Lead source" field="leadSource" value={p.leadSource} saving={saving} save={save} />
+              <SelectField label="Type" field="type" value={p.type} saving={saving} save={save} />
+              <SelectField label="Vertical" field="vertical" value={p.vertical} saving={saving} save={save} />
             </div>
 
-            <TextField label="Contact name" field="contactName" value={p.contactName} />
-            <TextField label="Title" field="title" value={p.title} />
+            <TextField label="Contact name" field="contactName" value={p.contactName} saving={saving} save={save} />
+            <TextField label="Title" field="title" value={p.title} saving={saving} save={save} />
             <div className="grid grid-cols-2 gap-3">
-              <TextField label="Email" field="email" value={p.email} type="email" icon={<Mail className="h-3.5 w-3.5" />} />
-              <TextField label="Phone" field="phone" value={p.phone} icon={<PhoneIcon className="h-3.5 w-3.5" />} />
+              <TextField label="Email" field="email" value={p.email} type="email" icon={<Mail className="h-3.5 w-3.5" />} saving={saving} save={save} />
+              <TextField label="Phone" field="phone" value={p.phone} icon={<PhoneIcon className="h-3.5 w-3.5" />} saving={saving} save={save} />
             </div>
 
             {/* Owner picker */}
