@@ -193,7 +193,7 @@ export function CompanyPostDialog({ mode, open, onClose }: { mode: PostMode; ope
 
   return (
     <Dialog open={open} onOpenChange={(o) => (!o && !saving ? onClose() : undefined)}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="max-h-[92vh] grid-cols-[minmax(0,1fr)] overflow-y-auto overflow-x-hidden sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle>{heading}</DialogTitle>
           <DialogDescription>
@@ -390,7 +390,7 @@ export function CompanyPostDialog({ mode, open, onClose }: { mode: PostMode; ope
           ) : null}
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
