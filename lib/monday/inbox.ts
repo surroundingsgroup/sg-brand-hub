@@ -222,17 +222,28 @@ export const fetchBoardThreads = unstable_cache(
   { revalidate: 60, tags: [INBOX_TAG] }
 );
 
-/** The signed-in person as a Monday user (id + name), from their email. */
+/** The signed-in person as a Monday user (id + name). Matched on email first;
+ *  some Monday accounts sit on another domain (Billy's is nautical.network),
+ *  so then the same name before the @, then their name. */
 export const mondayUserForEmail = unstable_cache(
-  async (email: string): Promise<{ id: string; name: string } | null> => {
+  async (email: string, name?: string | null): Promise<{ id: string; name: string } | null> => {
+    const want = email.toLowerCase();
     const roster = await cachedRoster().catch(() => []);
-    const hit = roster.find((u) => u.email === email.toLowerCase());
-    if (hit) return { id: hit.id, name: hit.name };
-    const data = await mf<{ users: Array<{ id: string; name: string }> }>(`query ($e: [String]) { users(emails: $e) { id name } }`, { e: [email.toLowerCase()] });
-    const u = data.users?.[0];
-    return u ? { id: String(u.id), name: u.name } : null;
+    const pick = (u: { id: string; name: string } | undefined) => (u ? { id: u.id, name: u.name } : null);
+    const exact = roster.find((u) => u.email === want);
+    if (exact) return pick(exact);
+    if (!roster.length) {
+      const data = await mf<{ users: Array<{ id: string; name: string }> }>(`query ($e: [String]) { users(emails: $e) { id name } }`, { e: [want] });
+      return pick(data.users?.[0] ? { id: String(data.users[0].id), name: data.users[0].name } : undefined);
+    }
+    const local = want.split("@")[0];
+    const sameLocal = roster.filter((u) => u.email?.split("@")[0] === local);
+    if (sameLocal.length === 1) return pick(sameLocal[0]);
+    const byName = name ? roster.filter((u) => norm(u.name) === norm(name)) : [];
+    if (byName.length === 1) return pick(byName[0]);
+    return null;
   },
-  ["monday-inbox-user"],
+  ["monday-inbox-user-v2"],
   { revalidate: 24 * 3600 }
 );
 

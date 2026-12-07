@@ -23,7 +23,7 @@ export async function replyInThread(input: { threadId: string; text: string; men
 
   // Only reply to a thread that's really on the board (and use its item id
   // from Monday, not from the browser).
-  const [board, me] = await Promise.all([fetchBoardThreads(), mondayUserForEmail(user.email)]);
+  const [board, me] = await Promise.all([fetchBoardThreads(), mondayUserForEmail(user.email, user.name)]);
   const thread = board.threads.find((t) => t.id === String(input.threadId));
   if (!thread) return { ok: false as const, error: "That conversation isn't on the board anymore. Refresh and try again." };
   if (!me) return { ok: false as const, error: "Your email isn't a Monday user, so replies can't be posted for you." };

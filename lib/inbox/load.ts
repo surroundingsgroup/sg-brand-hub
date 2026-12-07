@@ -35,10 +35,10 @@ export type LoadedInbox =
   | { ok: true; me: InboxViewer; tokenOwnerId: string; seenAt: string; entries: InboxEntry[]; unread: number }
   | { ok: false; reason: "no_monday_user" | "error"; message?: string };
 
-export async function loadInbox(user: { id: string; email: string | null }): Promise<LoadedInbox> {
+export async function loadInbox(user: { id: string; email: string | null; name?: string | null }): Promise<LoadedInbox> {
   if (!user.email) return { ok: false, reason: "no_monday_user" };
   try {
-    const [me, board, seenAt] = await Promise.all([mondayUserForEmail(user.email), fetchBoardThreads(), getSeenAt(user.id)]);
+    const [me, board, seenAt] = await Promise.all([mondayUserForEmail(user.email, user.name ?? null), fetchBoardThreads(), getSeenAt(user.id)]);
     if (!me) return { ok: false, reason: "no_monday_user" };
     const viewer = { mondayId: me.id, name: me.name };
     const entries = inboxFor(board.threads, viewer, seenAt);
