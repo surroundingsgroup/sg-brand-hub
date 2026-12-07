@@ -14,7 +14,8 @@ export const DEAL_VERTICALS = [
 ] as const;
 
 // Deal type (one-time vs recurring) — feeds the recurring-vs-new revenue split.
-export const DEAL_TYPES = ["One Time", "Recurring", "Mix (One time + Recurring)", "Renewal"] as const;
+// Labels match the live Deals board's Deal Type column.
+export const DEAL_TYPES = ["Retainer", "One Time", "Mix (One time + Recurring)", "Renewal", "Retainer Upsell"] as const;
 // What is being sold. Multi-select on the board.
 export const DEAL_SERVICES = [
   "Content", "Social Media", "Website", "Brand Strategy", "Distribution", "Events", "Paid Ads", "Travel Quote", "Influencer",

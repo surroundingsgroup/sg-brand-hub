@@ -482,7 +482,9 @@ export async function loadSalesPipeline(): Promise<SalesPipeline | null> {
       const mk = close.slice(0, 7);
       const t = w.type;
       const src = w.source;
-      const notReturning = !RETURNING_SOURCES.has(src); // new business = not from a returning / existing client
+      // New business = not from a returning / existing client. A Renewal is
+      // existing-client money whatever its Lead Source says.
+      const notReturning = !RETURNING_SOURCES.has(src) && t !== "Renewal";
       if (bucket.has(mk)) {
         bucket.set(mk, (bucket.get(mk) ?? 0) + value); // all closed revenue
         bucketCount.set(mk, (bucketCount.get(mk) ?? 0) + 1); // deals won that month
@@ -497,7 +499,7 @@ export async function loadSalesPipeline(): Promise<SalesPipeline | null> {
       const isNew = notReturning && RECURRING_TYPES.has(t);
       ytdValue += value;
       ytdCount += 1;
-      if (RETURNING_SOURCES.has(src)) returningValue += value;
+      if (!notReturning) returningValue += value; // renewals + current-retainer add-ons
       else newValue += value;
       if (ONE_OFF_TYPES.has(t)) oneOffWon += value;
       const vert = w.vertical || "Other";

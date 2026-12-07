@@ -156,7 +156,7 @@ function money(value: number | null | undefined): string | null {
 
 /** True iff deal type contains "recurring". */
 function isRecurring(deal: DealSnapshot): boolean {
-  return /recurring/i.test(deal.dealType ?? "");
+  return /recurring|retainer|renewal/i.test(deal.dealType ?? "");
 }
 
 /** "$4,500/mo" for retainers, "$4,500" otherwise, null if no value. */

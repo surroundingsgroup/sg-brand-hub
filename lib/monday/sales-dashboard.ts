@@ -147,7 +147,7 @@ export async function loadSalesDashboard(): Promise<SalesData | null> {
     const owner = owners[0] ?? "Unassigned";
     const vert = cv.get(COLS.vertical) || "Other";
     const type = cv.get(COLS.dealType) || "";
-    const nb = !RETURNING_SOURCES.has(cv.get(COLS.leadSource) || ""); // net-new business
+    const nb = !RETURNING_SOURCES.has(cv.get(COLS.leadSource) || "") && type !== "Renewal"; // net-new business (a renewal never is)
     const close = cv.get(COLS.close) || null;
 
     if (stage === "Won") {
