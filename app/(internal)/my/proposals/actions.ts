@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import {
   setDealStage,
+  setDealField,
   logDealActivity,
   fetchDealDetail,
   PIPELINE_STAGES,
@@ -264,8 +265,11 @@ export async function emailProposalAction(id: string, opts?: { recipient?: Recip
 }
 
 // Agency countersignature (after the client accepts). The acting rep's name is
-// the signer; it's also logged on the deal.
-export async function countersignProposalAction(id: string, signature: string): Promise<ProposalActionResult<{ proposal: Proposal }>> {
+// the signer; it's also logged on the deal. Countersigning is the agency's final
+// execution, so it closes the deal: the Monday deal is moved to Won, which fires
+// the client-board + invoice/handoff cascade (the deal-closed webhook). Returns
+// `dealWon` so the editor can say the deal moved.
+export async function countersignProposalAction(id: string, signature: string): Promise<ProposalActionResult<{ proposal: Proposal; dealWon: boolean }>> {
   const gate = await requireSales();
   if (!gate.ok) return gate;
   const sig = (signature ?? "").trim();
@@ -273,13 +277,29 @@ export async function countersignProposalAction(id: string, signature: string): 
   try {
     const r = await countersignProposal(id, gate.name, sig);
     if (!r.ok) return r;
+    // Close the deal out: move it to Won (unless it's already Won/Lost). This is
+    // the trigger for the invoice/handoff cascade, so it stays a confirmed action
+    // — and typing a countersignature is exactly that. Best-effort: the
+    // countersignature is recorded whether or not the Monday write lands.
+    let dealWon = false;
     try {
-      await logDealActivity(r.proposal.deal_id, "Note", `Proposal countersigned by ${gate.name}`, gate.name);
+      const deal = await fetchDealDetail(r.proposal.deal_id).catch(() => null);
+      const alreadyClosed = deal ? deal.stage === "Won" || deal.stage === "Lost" : false;
+      if (deal && !alreadyClosed) {
+        await setDealField(r.proposal.deal_id, "stage", "Won");
+        dealWon = true;
+      }
+      await logDealActivity(
+        r.proposal.deal_id,
+        "Note",
+        `Proposal countersigned by ${gate.name}${dealWon ? " — deal moved to Won" : ""}`,
+        gate.name
+      );
     } catch {
       // best-effort
     }
     revalidatePath(`/my/proposals/${id}`);
-    return { ok: true, proposal: r.proposal };
+    return { ok: true, proposal: r.proposal, dealWon };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't countersign the proposal." };
   }

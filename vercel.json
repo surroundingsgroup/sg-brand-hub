@@ -6,6 +6,11 @@
       "schedule": "*/10 * * * *",
       "path": "/api/footage/reindex",
       "requestMethod": "GET"
+    },
+    "proposal-nudges": {
+      "schedule": "0 14 * * *",
+      "path": "/api/proposals/nudges",
+      "requestMethod": "GET"
     }
   }
 }

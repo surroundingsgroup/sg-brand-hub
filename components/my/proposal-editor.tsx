@@ -238,7 +238,7 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
       return;
     }
     setP(r.proposal);
-    toast.success("Countersigned");
+    toast.success(r.dealWon ? "Countersigned — deal moved to Won" : "Countersigned");
   }
 
   async function remove() {
@@ -505,6 +505,14 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
           </Labeled>
           <Labeled label="Signer email (if different)">
             <input className={inputCls} type="email" value={p.signer_email ?? ""} onChange={(e) => patch("signer_email", e.target.value)} placeholder="signer@company.com" />
+          </Labeled>
+          <Labeled label="Offer valid through (optional)">
+            <input
+              className={inputCls}
+              type="date"
+              value={content.validUntil ?? ""}
+              onChange={(e) => patchContent({ ...content, validUntil: e.target.value || undefined })}
+            />
           </Labeled>
         </div>
         <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value. Set a signer when the point of contact is not the one who signs; the sign page is pre-filled with them, and you can email the signer, the contact, or both.</p>

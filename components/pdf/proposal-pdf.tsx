@@ -145,6 +145,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
               <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
               <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
               {termLine ? <Text style={styles.body}>Service term: {termLine}</Text> : null}
+              {c.validUntil ? <Text style={styles.body}>Offer valid through: {fmtPdfDay(c.validUntil)}</Text> : null}
               <View style={[styles.invHead, { backgroundColor: tableHeadBg, marginTop: 14 }]}>
                 <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
                 <Text style={[styles.invHeadQty, { color: tableHeadFg }]}>QTY</Text>
@@ -256,6 +257,13 @@ function pdfGroupItems(items: ProposalLineItem[]): Array<{ label: string; items:
     map.get(key)!.push(li);
   }
   return order.map((label) => ({ label, items: map.get(label)! }));
+}
+
+// Format a bare YYYY-MM-DD as a calendar day without a timezone shift.
+function fmtPdfDay(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
 }
 
 function pdfBlock(b: BodyBlock, key: string, accent: string) {

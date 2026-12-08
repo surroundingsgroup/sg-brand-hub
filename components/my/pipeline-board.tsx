@@ -561,29 +561,45 @@ export function PipelineBoard({
                 <div className="flex h-[88px] items-center justify-center rounded-lg border border-dashed border-border/60 px-2 text-center text-[11.5px] text-muted-foreground">Nothing closed here in the last 30 days.</div>
               ) : (
                 visibleWon.map((c) => (
-                  <button
+                  <div
                     key={c.id}
-                    type="button"
-                    onClick={() => setDrawer({ id: c.id, name: c.property || c.company })}
-                    title={c.name}
                     style={{ borderLeft: "3px solid hsl(142 60% 42%)" }}
-                    className="group w-full rounded-lg border border-emerald-500/25 bg-panel p-2.5 text-left shadow-panel transition hover:border-emerald-500/50 hover:shadow-panel-hover"
+                    className="group overflow-hidden rounded-lg border border-emerald-500/25 bg-panel shadow-panel transition hover:border-emerald-500/50 hover:shadow-panel-hover"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
-                      <span className="flex-none text-[12px] font-bold tabular-nums text-foreground">{usdFull(c.value)}</span>
-                    </div>
-                    {c.property && c.company && c.company !== c.property ? <div className="truncate text-[11px] text-muted-foreground">{c.company}</div> : null}
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[8px] font-semibold text-secondary-foreground">{initials(c.owner)}</span>
-                        {c.owner.split(" ")[0]}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
-                        <Trophy className="h-3 w-3" /> {shortDate(c.closeDate)}
-                      </span>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setDrawer({ id: c.id, name: c.property || c.company })}
+                      title={c.name}
+                      className="w-full p-2.5 text-left"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="truncate text-[13px] font-semibold text-foreground">{c.property || c.company}</span>
+                        <span className="flex-none text-[12px] font-bold tabular-nums text-foreground">{usdFull(c.value)}</span>
+                      </div>
+                      {c.property && c.company && c.company !== c.property ? <div className="truncate text-[11px] text-muted-foreground">{c.company}</div> : null}
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-secondary text-[8px] font-semibold text-secondary-foreground">{initials(c.owner)}</span>
+                          {c.owner.split(" ")[0]}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                          <Trophy className="h-3 w-3" /> {shortDate(c.closeDate)}
+                        </span>
+                      </div>
+                    </button>
+                    {c.handoffUrl ? (
+                      <a
+                        href={c.handoffUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title="Open the client handoff form"
+                        className="flex items-center justify-center gap-1.5 border-t border-emerald-500/20 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                      >
+                        <ArrowUpRight className="h-3 w-3" /> Open handoff
+                      </a>
+                    ) : null}
+                  </div>
                 ))
               )}
             </div>

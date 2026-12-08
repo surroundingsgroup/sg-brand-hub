@@ -45,6 +45,7 @@ const COLS = {
   nextStep: "text_mm9jvbgt",
   nextStepDate: "date_mm9jy4ct",
   leadSource: "color_mkv53nze",
+  handoff: "link_mm9873c1", // "➕ Handoff" link, stamped by the Won pipeline
 };
 const COL_IDS = Object.values(COLS);
 
@@ -72,6 +73,8 @@ export type PipelineCard = {
   intake?: boolean;
   leadSource?: string;
   createdAt?: string | null;
+  /** "➕ Handoff" link, stamped by the Won pipeline — shown on Recently-Won cards. */
+  handoffUrl?: string | null;
 };
 
 function token() {
@@ -94,7 +97,7 @@ async function mf<T>(query: string, variables?: Record<string, unknown>): Promis
   return body.data;
 }
 
-type RawItem = { id: string; name: string; created_at?: string | null; group?: { id: string } | null; column_values: Array<{ id: string; text: string | null }> };
+type RawItem = { id: string; name: string; created_at?: string | null; group?: { id: string } | null; column_values: Array<{ id: string; text: string | null; url?: string | null }> };
 
 function num(v: string | null | undefined): number {
   if (!v) return 0;
@@ -106,7 +109,7 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
   if (!process.env.MONDAY_API_TOKEN) return null;
 
   const openStages = PIPELINE_STAGES.map((s) => STAGE_INDEX[s]).join(",");
-  const colsFragment = `id name created_at group { id } column_values(ids: ${JSON.stringify(COL_IDS)}) { id text }`;
+  const colsFragment = `id name created_at group { id } column_values(ids: ${JSON.stringify(COL_IDS)}) { id text ... on LinkValue { url } }`;
 
   type Page = { cursor: string | null; items: RawItem[] };
   const firstData = await mf<{ boards: Array<{ items_page: Page }> }>(
@@ -126,6 +129,10 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
 
   const toCard = (it: RawItem): PipelineCard => {
     const cv = new Map(it.column_values.map((c) => [c.id, c.text]));
+    const urls = new Map(it.column_values.map((c) => [c.id, c.url ?? null]));
+    // Link columns return the URL via the typed fragment; fall back to a bare URL
+    // left in the text (older rows store "https://… label").
+    const handoffUrl = urls.get(COLS.handoff) || (cv.get(COLS.handoff)?.match(/https?:\/\/\S+/)?.[0] ?? null);
     const owners = (cv.get(COLS.person) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const value = num(cv.get(COLS.value));
     const prob = num(cv.get(COLS.prob));
@@ -153,6 +160,7 @@ export async function loadPipelineDeals(): Promise<{ cards: PipelineCard[]; reps
       intake: it.group?.id === INTAKE_GROUP,
       leadSource: cv.get(COLS.leadSource) || "",
       createdAt: it.created_at ?? null,
+      handoffUrl,
     };
   };
 
