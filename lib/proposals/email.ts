@@ -4,7 +4,6 @@
 // why so the editor can tell the rep to copy the link instead.
 
 import { brandTheme, readableOn } from "./branding";
-import { computeTotals, money } from "./totals";
 import type { Proposal } from "./types";
 
 export type EmailResult =
@@ -61,15 +60,7 @@ export async function sendProposalEmail(
   const accent = proposal.accent_color || theme.accent;
   const fg = readableOn(accent);
   const shareUrl = `${opts.appUrl}/share/proposal/${proposal.share_token}`;
-  const totals = computeTotals(proposal.content, proposal.discount);
   const greetingName = opts.greetingName || proposal.client_contact_name || proposal.client_name || "there";
-
-  const headline =
-    totals.recurring > 0 && totals.total > 0
-      ? `${money(totals.total, proposal.currency)} one-time plus ${money(totals.recurring, proposal.currency)}/mo`
-      : totals.recurring > 0
-        ? `${money(totals.recurring, proposal.currency)}/mo`
-        : money(totals.total, proposal.currency);
 
   const html = `<!doctype html>
 <html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:#f5f5f4; padding:32px; color:#2a2a2a;">
@@ -77,8 +68,7 @@ export async function sendProposalEmail(
     <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.14em; color:#a8a29e; margin-bottom:10px;">${escapeHtml(theme.name)}</div>
     <h1 style="font-size:22px; margin:0 0 16px 0; font-weight:600;">A proposal for ${escapeHtml(proposal.client_name ?? "you")}</h1>
     <p style="font-size:15px; line-height:1.6;">Hi ${escapeHtml(greetingName)},</p>
-    <p style="font-size:15px; line-height:1.6;">Thank you for the opportunity to work together. Your proposal is ready to review online, where you can read the full scope and approve it with a signature.</p>
-    <p style="font-size:15px; line-height:1.6;"><strong>Investment:</strong> ${escapeHtml(headline)}</p>
+    <p style="font-size:15px; line-height:1.6;">Thank you for the opportunity to work together. Your proposal is ready to review online, where you can read the full scope and investment and approve it with a signature.</p>
     <div style="margin:28px 0;">
       <a href="${shareUrl}" style="display:inline-block; background:${accent}; color:${fg}; padding:13px 26px; border-radius:999px; text-decoration:none; font-weight:600; font-size:15px;">Review and approve</a>
     </div>
