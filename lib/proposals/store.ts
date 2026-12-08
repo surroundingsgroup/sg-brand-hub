@@ -319,8 +319,13 @@ export async function createProposalFromDeal(
   content.intro = fill(content.intro);
   content.sections = content.sections.map((sec) => ({ ...sec, body: fill(sec.body) }));
   // Protected terms always come from the canonical contract module (the real
-  // Statement of Work), not the template's placeholder.
-  content.terms = fill(statementOfWork(kind, { retainerVariant: "standard" }));
+  // Statement of Work), not the template's placeholder. For retainers, the
+  // "delivered under the Nautical Network brand" sentence defaults on for Nautical
+  // proposals; the client address starts blank for the rep to fill.
+  const nauticalBrandNote = theme.key === "nautical";
+  content.clientAddress = "";
+  content.nauticalBrandNote = nauticalBrandNote;
+  content.terms = fill(statementOfWork(kind, { retainerVariant: "standard", nauticalBrandNote, clientAddress: "" }));
   content.termsKind = kind;
   content.termsVariant = "standard";
   content.termsCustom = false;

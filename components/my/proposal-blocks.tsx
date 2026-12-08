@@ -55,22 +55,42 @@ export function TermsEditor({
   const variant = (content.termsVariant as RetainerVariant) || "standard";
   const custom = !!content.termsCustom;
 
-  const regenerate = (v: RetainerVariant, startDate: string | undefined = content.startDate) => {
+  const [addr, setAddr] = useState(content.clientAddress ?? "");
+
+  const regenerate = (
+    v: RetainerVariant,
+    over?: { startDate?: string; clientAddress?: string; nauticalBrandNote?: boolean }
+  ) => {
+    const startDate = over && "startDate" in over ? over.startDate : content.startDate;
+    const clientAddress = over && "clientAddress" in over ? over.clientAddress : content.clientAddress;
+    const nauticalBrandNote = over && "nauticalBrandNote" in over ? over.nauticalBrandNote : content.nauticalBrandNote;
     const theme = brandTheme(brand);
-    const text = statementOfWork(kind, { retainerVariant: v, startDate })
+    const text = statementOfWork(kind, { retainerVariant: v, startDate, clientAddress, nauticalBrandNote })
       .replaceAll("{{client}}", clientName || "")
       .replaceAll("{{brand}}", theme.name)
       .replaceAll("{{entity}}", theme.entity);
-    onChange({ ...content, terms: text, termsKind: kind, termsVariant: v, termsCustom: false, startDate });
+    onChange({ ...content, terms: text, termsKind: kind, termsVariant: v, termsCustom: false, startDate, clientAddress, nauticalBrandNote });
     setEditing(false);
   };
 
   // A start date rewrites the standard term clause. Custom terms are the rep's
-  // own text, so there the date is only stored (and shown as the service term).
+  // own text, so there the field is only stored (and shown as the service term),
+  // never regenerated over their edits.
   const setStart = (iso: string) => {
     const startDate = iso || undefined;
     if (custom) onChange({ ...content, startDate });
-    else regenerate(variant, startDate);
+    else regenerate(variant, { startDate });
+  };
+  // Client address feeds the retainer header's "located at ..." clause; the toggle
+  // adds the "delivered under the Nautical Network brand" sentence.
+  const setClientAddress = (value: string) => {
+    const clientAddress = value.trim() ? value : "";
+    if (custom) onChange({ ...content, clientAddress });
+    else regenerate(variant, { clientAddress });
+  };
+  const setNauticalNote = (on: boolean) => {
+    if (custom) onChange({ ...content, nauticalBrandNote: on });
+    else regenerate(variant, { nauticalBrandNote: on });
   };
   const termLine = serviceTermLine({ startDate: content.startDate, variant, kind });
 
@@ -91,6 +111,24 @@ export function TermsEditor({
           <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
             Starts
             <input type="date" className={cn(inputCls, "w-auto py-1.5")} value={content.startDate ?? ""} onChange={(e) => setStart(e.target.value)} />
+          </label>
+        ) : null}
+        {kind === "retainer" ? (
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            Client address
+            <input
+              className={cn(inputCls, "w-56 py-1.5")}
+              value={addr}
+              onChange={(e) => setAddr(e.target.value)}
+              onBlur={() => { if ((addr.trim() ? addr : "") !== (content.clientAddress ?? "")) setClientAddress(addr); }}
+              placeholder="Street, City, ST ZIP (optional)"
+            />
+          </label>
+        ) : null}
+        {kind === "retainer" ? (
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground" title="Adds a sentence noting Services may be delivered under the Nautical Network brand.">
+            <input type="checkbox" className="h-3.5 w-3.5" checked={!!content.nauticalBrandNote} onChange={(e) => setNauticalNote(e.target.checked)} />
+            Nautical Network brand
           </label>
         ) : null}
         {custom ? (
