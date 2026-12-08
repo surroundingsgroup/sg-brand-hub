@@ -6,7 +6,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { DealDetail } from "@/lib/monday/pipeline-board";
 import { brandTheme } from "./branding";
-import type { ProposalContent } from "./types";
+import { isDeliverablesSection, type ProposalContent } from "./types";
 
 const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
 
@@ -86,19 +86,21 @@ export async function aiDraftProposal(deal: DealDetail, content: ProposalContent
 
   const theme = brandTheme(deal.brand);
   const client = deal.property || deal.company || deal.name;
-  // The auto-generated "What's Included" deliverables section (id "deliverables")
-  // is a deterministic bullet list; leave it out of the rewrite so the AI doesn't
-  // turn it into prose. Every other section is drafted as normal.
-  const sectionList = content.sections.filter((s) => s.id !== "deliverables").map((s) => ({ id: s.id, title: s.title }));
+  // Scope / deliverables sections are deterministic bullet lists (seeded from the
+  // deal's services); leave them out of the rewrite so the AI doesn't turn them
+  // into prose. Every other section is drafted as normal.
+  const sectionList = content.sections.filter((s) => !isDeliverablesSection(s)).map((s) => ({ id: s.id, title: s.title }));
 
-  const system = `You are a senior proposal writer for ${theme.name}, a premium marketing agency. You write clear, confident, client-facing proposal copy.
+  const system = `You are a senior proposal writer for ${theme.name}, a premium marketing agency. You write clear, specific, client-facing proposal copy that reads like a real agency wrote it, not like marketing filler.
 
 Rules:
-- Write in plain, polished American English. Warm but professional.
+- Write in plain, polished American English. Warm but professional. Specific over grand.
+- Never invent facts about the client: no brand history, heritage, founding story, achievements, awards, or claims about their reputation, products, or audience. You do not know these. Write about the engagement and the work we will do, not a tribute to the client.
+- No marketing clichés or filler. Do not use phrases like "has long stood for", "heritage", "built on the open water", "bring that story to life", "true to the legacy", "in today's landscape", "elevate your brand", or "take it to the next level". If a sentence could appear in any company's proposal, rewrite it or cut it.
 - Do NOT use em dashes. Do NOT use emojis. Use commas, periods, or parentheses instead.
-- Never invent prices, dates, or guarantees. Speak to scope and value, not numbers.
-- Keep each section to 2 to 5 sentences. No headings inside a section body.
-- Address the client by name where natural, and write in the first person plural (we, our team). Frame the work as a partnership.
+- Never invent prices, dates, deliverable counts, or guarantees. Speak to scope and value, not numbers.
+- Keep each section to 2 to 4 tight sentences. No headings and no bullet lists inside a section body (scope deliverables are handled in a separate section).
+- Address the client by name once, where natural. Write in the first person plural (we, our team). Frame the work as a partnership.
 - Return ONLY valid JSON, no markdown fences, no commentary.`;
 
   const user = `Draft the proposal narrative for this engagement.
@@ -109,7 +111,7 @@ Deal type: ${deal.dealType || "unspecified"}
 Services in scope:
 ${servicesContext(deal.service)}
 ${briefContext(brief)}
-Rewrite the body of each section below for this client and these services. Keep the same section ids and titles. If a section is titled "Proposal Overview" (or similar), write it as a short introduction to the client's brand and mission plus a recap of what this proposal covers and why. Do not write a separate opening paragraph.
+Rewrite the body of each section below for this client and these services. Keep the same section ids and titles. For the "Proposal Overview" section, write a short, concrete framing of THIS engagement: what this proposal covers and the outcome we are focused on for ${client}. Do not open with a tribute to the client's brand, history, or reputation. Do not write a separate opening paragraph.
 
 Sections to write (return a body for each id):
 ${JSON.stringify(sectionList, null, 2)}

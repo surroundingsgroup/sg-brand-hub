@@ -13,6 +13,7 @@ import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
 import { statementOfWork, contractKind } from "./contract-terms";
 import {
+  isDeliverablesSection,
   normalizeContent,
   type Proposal,
   type ProposalContent,
@@ -25,36 +26,78 @@ import {
 
 type Db = SupabaseClient;
 
-// Short, client-facing deliverable phrasing per Deals-board service, for the
-// auto-generated "What's Included" scope list. Keep aligned with the service
-// options on the Deals board (and the fuller blurbs in draft.ts).
-const DELIVERABLE_BLURBS: Record<string, string> = {
-  Content: "Photo and video production with a steady library of on-brand assets",
-  "Social Media": "Social media management: strategy, calendar, posting, and reporting",
-  Website: "Website design, build, and ongoing maintenance",
-  "Brand Strategy": "Brand strategy and identity: positioning, voice, and guidelines",
-  Distribution: "Distribution and amplification across the right channels",
-  Events: "Event coverage and activation production",
-  "Paid Ads": "Paid media across Meta and Google: creative and management",
-  "Travel Quote": "Travel and experience planning and quoting",
-  Influencer: "Influencer and creator partnerships: sourcing, briefing, and management",
+// Deliverables per Deals-board service: a bold group heading + concrete bullets.
+// This is the scope-as-deliverables format the real decks use. Rendered as the
+// Scope section body so scope reads the same across proposals instead of as AI
+// prose. Keep aligned with the Deals board's service options.
+const SERVICE_DELIVERABLES: Record<string, { heading: string; items: string[] }> = {
+  Content: {
+    heading: "Content Production",
+    items: ["Monthly photo and video shoots", "Professional editing and color", "A growing library of on-brand assets"],
+  },
+  "Social Media": {
+    heading: "Social Media Management",
+    items: ["Channel strategy and a monthly content calendar", "Posting and scheduling across your channels", "Community management and engagement", "Monthly performance reporting"],
+  },
+  Website: {
+    heading: "Website",
+    items: ["Design and build", "Ongoing updates and maintenance"],
+  },
+  "Brand Strategy": {
+    heading: "Brand Strategy",
+    items: ["Positioning and messaging", "Visual direction and brand guidelines"],
+  },
+  Distribution: {
+    heading: "Distribution",
+    items: ["Amplification across the right channels and partners"],
+  },
+  Events: {
+    heading: "Event Coverage",
+    items: ["On-site coverage and production", "Edited recap assets"],
+  },
+  "Paid Ads": {
+    heading: "Paid Media",
+    items: ["Campaign strategy and creative", "Management across Meta and Google", "Performance reporting"],
+  },
+  "Travel Quote": {
+    heading: "Travel and Experiences",
+    items: ["Planning, booking, and quoting"],
+  },
+  Influencer: {
+    heading: "Influencer Partnerships",
+    items: ["Sourcing and vetting creators", "Briefing and coordination", "Partnership management"],
+  },
 };
 
-// The section id used for the auto-generated deliverables list. The AI re-draft
-// (aiDraftProposal) skips this id so the clean bullet list it builds here is not
-// rewritten into prose.
+// The section id used for an injected "What's Included" list (only when the
+// template has no scope section of its own). The AI draft skips deliverables
+// sections so the bullet list stands.
 export const DELIVERABLES_SECTION_ID = "deliverables";
 
-/** A deterministic "What's Included" scope section from the deal's services, so
- *  a new proposal spells out deliverables without the rep retyping them. Returns
- *  null when the deal lists no services or the template already carries a
- *  scope/deliverables-type section (so we never duplicate one). */
+/** A grouped, bulleted deliverables list from the deal's services, in the
+ *  editor's bullet syntax (a bold group heading per service, then "- " bullets).
+ *  Empty string when there are no services. */
+function deliverableBullets(services: string[]): string {
+  const groups = services.map((s) => SERVICE_DELIVERABLES[s] ?? { heading: s, items: [`${s} services`] });
+  return groups.map((g) => [g.heading, ...g.items.map((it) => `- ${it}`)].join("\n")).join("\n\n");
+}
+
+/** Seed the template's Scope section body with the services' deliverables, so
+ *  scope reads as a consistent bulleted list instead of AI prose. No-op when the
+ *  deal lists no services or the template has no scope section. Mutates content. */
+function seedScopeDeliverables(content: ProposalContent, services: string[]): void {
+  if (!services.length) return;
+  const scope = content.sections.find((s) => isDeliverablesSection(s));
+  if (scope) scope.body = deliverableBullets(services);
+}
+
+/** A standalone "What's Included" deliverables section — used only when the
+ *  template has no scope section of its own (so we never duplicate one). Returns
+ *  null when there are no services or a scope section already exists. */
 function deliverablesSection(services: string[], existing: ProposalSection[]): ProposalSection | null {
   if (!services.length) return null;
-  const alreadyHasScope = existing.some((s) => /deliver|includ|\bscope\b|what\s*('?s)?\s*(you get|included)/i.test(s.title ?? ""));
-  if (alreadyHasScope) return null;
-  const body = services.map((s) => `- ${DELIVERABLE_BLURBS[s] ?? s}`).join("\n");
-  return { id: DELIVERABLES_SECTION_ID, title: "What's Included", body };
+  if (existing.some((s) => isDeliverablesSection(s))) return null;
+  return { id: DELIVERABLES_SECTION_ID, title: "What's Included", body: deliverableBullets(services) };
 }
 
 const PROPOSAL_COLS =
@@ -277,6 +320,11 @@ export async function createProposalFromDeal(
   content.termsVariant = "standard";
   content.termsCustom = false;
 
+  // Scope reads as consistent bulleted deliverables (not AI prose): seed the
+  // template's Scope section from the deal's services. The AI draft skips scope
+  // sections, so these bullets stand.
+  seedScopeDeliverables(content, deal.service);
+
   const totals = computeTotals(content, 0);
 
   // Pull the point-of-contact from the deal's linked Contacts record so the rep
@@ -329,10 +377,10 @@ export async function createProposalFromDeal(
   if (drafted) content = drafted.content;
   if (named.ok && named.title) title = named.title;
 
-  // Spell out the scope: drop in a "What's Included" deliverables section built
-  // from the deal's services (unless the template already has one). Added after
-  // the AI pass so its clean bullet list isn't rewritten into prose, and placed
-  // right after the opening section so it reads near the top.
+  // Fallback for templates with no Scope section of their own (e.g. Change
+  // Order): drop in a "What's Included" deliverables section from the deal's
+  // services, right after the opening section. Templates that DO have a Scope
+  // section had it seeded above instead, so this no-ops for them.
   const deliverables = deliverablesSection(deal.service, content.sections);
   if (deliverables) {
     content.sections = content.sections.length
