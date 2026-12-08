@@ -43,6 +43,12 @@ This Agreement shall be governed by and construed in accordance with the laws of
 // Retainer term variants. Standard is 12 months with 90-day notice; shorter
 // commitments (6 months / 60 or 30 days) are used case-by-case and picked in the
 // editor's terms control.
+// A deal's value on the Monday board is the ANNUAL contract value (e.g. $67,200
+// for a $5,600/mo retainer). Proposal retainer line items are priced per month,
+// so we convert between the two with this factor: monthly = annual / 12 when
+// seeding, annual = monthly × 12 when syncing an accepted retainer back.
+export const DEAL_VALUE_MONTHS = 12;
+
 export type RetainerVariant = "standard" | "six_sixty" | "six_thirty";
 export const RETAINER_VARIANTS: { value: RetainerVariant; label: string; months: number; notice: number }[] = [
   { value: "standard", label: "Standard — 12 months, 90-day notice", months: 12, notice: 90 },
