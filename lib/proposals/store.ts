@@ -17,12 +17,45 @@ import {
   type Proposal,
   type ProposalContent,
   type ProposalListItem,
+  type ProposalSection,
   type ProposalStatus,
   type ProposalTemplate,
   type SectionEngagement,
 } from "./types";
 
 type Db = SupabaseClient;
+
+// Short, client-facing deliverable phrasing per Deals-board service, for the
+// auto-generated "What's Included" scope list. Keep aligned with the service
+// options on the Deals board (and the fuller blurbs in draft.ts).
+const DELIVERABLE_BLURBS: Record<string, string> = {
+  Content: "Photo and video production with a steady library of on-brand assets",
+  "Social Media": "Social media management: strategy, calendar, posting, and reporting",
+  Website: "Website design, build, and ongoing maintenance",
+  "Brand Strategy": "Brand strategy and identity: positioning, voice, and guidelines",
+  Distribution: "Distribution and amplification across the right channels",
+  Events: "Event coverage and activation production",
+  "Paid Ads": "Paid media across Meta and Google: creative and management",
+  "Travel Quote": "Travel and experience planning and quoting",
+  Influencer: "Influencer and creator partnerships: sourcing, briefing, and management",
+};
+
+// The section id used for the auto-generated deliverables list. The AI re-draft
+// (aiDraftProposal) skips this id so the clean bullet list it builds here is not
+// rewritten into prose.
+export const DELIVERABLES_SECTION_ID = "deliverables";
+
+/** A deterministic "What's Included" scope section from the deal's services, so
+ *  a new proposal spells out deliverables without the rep retyping them. Returns
+ *  null when the deal lists no services or the template already carries a
+ *  scope/deliverables-type section (so we never duplicate one). */
+function deliverablesSection(services: string[], existing: ProposalSection[]): ProposalSection | null {
+  if (!services.length) return null;
+  const alreadyHasScope = existing.some((s) => /deliver|includ|\bscope\b|what\s*('?s)?\s*(you get|included)/i.test(s.title ?? ""));
+  if (alreadyHasScope) return null;
+  const body = services.map((s) => `- ${DELIVERABLE_BLURBS[s] ?? s}`).join("\n");
+  return { id: DELIVERABLES_SECTION_ID, title: "What's Included", body };
+}
 
 const PROPOSAL_COLS =
   "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, signer_name, signer_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, sent_by, created_at, updated_at";
@@ -296,6 +329,17 @@ export async function createProposalFromDeal(
   if (drafted) content = drafted.content;
   if (named.ok && named.title) title = named.title;
 
+  // Spell out the scope: drop in a "What's Included" deliverables section built
+  // from the deal's services (unless the template already has one). Added after
+  // the AI pass so its clean bullet list isn't rewritten into prose, and placed
+  // right after the opening section so it reads near the top.
+  const deliverables = deliverablesSection(deal.service, content.sections);
+  if (deliverables) {
+    content.sections = content.sections.length
+      ? [content.sections[0], deliverables, ...content.sections.slice(1)]
+      : [deliverables];
+  }
+
   const insertRow = {
     deal_id: dealId,
     template_id: template?.id ?? null,
@@ -510,6 +554,58 @@ export async function getSectionEngagement(proposalId: string): Promise<SectionE
   return Array.from(map.values()).sort((a, b) => b.seconds - a.seconds);
 }
 
+// ── Nudges (cron) ─────────────────────────────────────────────────────────────
+// The two nudge markers (countersign_nudged_at, follow_up_nudged_at) live ONLY
+// in these functions, not in PROPOSAL_COLS, so a lagging migration can't break
+// any user-facing proposal read — only this internal cron path.
+
+export type NudgeBatch = { countersign: Proposal[]; stale: Proposal[] };
+
+/** Proposals that need a reminder email, for the nudge cron:
+ *   • countersign — accepted 24h+ ago, not yet countersigned, not yet reminded
+ *   • stale       — opened (viewed) 2 days+ ago, still unsigned, not yet reminded
+ *  Each is nudged once (the marker is stamped by markCountersignNudged /
+ *  markFollowUpNudged after the email is sent). */
+export async function findProposalsToNudge(now: Date = new Date()): Promise<NudgeBatch> {
+  const admin = createSupabaseAdminClient();
+  const cols = `${PROPOSAL_COLS}, countersign_nudged_at, follow_up_nudged_at`;
+  const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const twoDaysAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString();
+
+  const { data: cs, error: csErr } = await admin
+    .from("proposals")
+    .select(cols)
+    .eq("status", "accepted")
+    .is("countersigned_at", null)
+    .is("countersign_nudged_at", null)
+    .lte("accepted_at", dayAgo)
+    .limit(100);
+  if (csErr) throw new Error(csErr.message);
+
+  const { data: st, error: stErr } = await admin
+    .from("proposals")
+    .select(cols)
+    .eq("status", "viewed")
+    .is("accepted_at", null)
+    .is("declined_at", null)
+    .is("follow_up_nudged_at", null)
+    .lte("first_viewed_at", twoDaysAgo)
+    .limit(100);
+  if (stErr) throw new Error(stErr.message);
+
+  return { countersign: (cs ?? []).map(rowToProposal), stale: (st ?? []).map(rowToProposal) };
+}
+
+export async function markCountersignNudged(id: string): Promise<void> {
+  const admin = createSupabaseAdminClient();
+  await admin.from("proposals").update({ countersign_nudged_at: new Date().toISOString() }).eq("id", id);
+}
+
+export async function markFollowUpNudged(id: string): Promise<void> {
+  const admin = createSupabaseAdminClient();
+  await admin.from("proposals").update({ follow_up_nudged_at: new Date().toISOString() }).eq("id", id);
+}
+
 /** Client accepts the proposal (typed e-signature). Only valid from sent/viewed. */
 export async function acceptProposal(
   token: string,
@@ -524,6 +620,15 @@ export async function acceptProposal(
 
   const content = normalizeContent(data.content);
   const discount = Number(data.discount) || 0;
+
+  // Offer expiry: past the "valid through" date, acceptance is refused. Compared
+  // in the agency's timezone so "today" means the same thing as on the client page.
+  if (content.validUntil) {
+    const todayET = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    if (todayET > content.validUntil) {
+      return { ok: false, error: `This proposal expired on ${content.validUntil}. Please contact us for an updated version.` };
+    }
+  }
 
   // Defensibility: the offered content must still match what was frozen at send.
   // (The acceptedSelection recorded below is not part of the hash.)

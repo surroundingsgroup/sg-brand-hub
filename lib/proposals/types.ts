@@ -52,6 +52,11 @@ export type ProposalContent = {
   // The client's chosen set of selectable line-item ids, recorded at acceptance.
   // Not part of the content hash (it is a choice, not the offered content).
   acceptedSelection?: string[];
+  // Optional "offer valid through" date (YYYY-MM-DD). Shown on the client page
+  // and the PDF; past it, the client page blocks acceptance and the accept
+  // action refuses. Kept OUT of the content hash so a rep can extend the
+  // deadline without having to re-send (it is not part of the offered scope).
+  validUntil?: string;
 };
 
 export type ProposalTemplate = {
@@ -180,5 +185,6 @@ export function normalizeContent(raw: unknown): ProposalContent {
     acceptedSelection: Array.isArray(c.acceptedSelection)
       ? c.acceptedSelection.filter((x): x is string => typeof x === "string")
       : undefined,
+    validUntil: typeof c.validUntil === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.validUntil) ? c.validUntil : undefined,
   };
 }

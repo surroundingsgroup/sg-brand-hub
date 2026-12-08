@@ -6,7 +6,7 @@
 
 import { headers } from "next/headers";
 import { recordProposalView, acceptProposal, declineProposal } from "@/lib/proposals/store";
-import { logDealActivity, setDealField } from "@/lib/monday/pipeline-board";
+import { fetchDealDetail, logDealActivity, setDealField } from "@/lib/monday/pipeline-board";
 import { notifyProposalAccepted, notifyProposalDeclined } from "@/lib/proposals/notify";
 
 // Best-effort client IP for the acceptance audit trail (behind Vercel's proxy the
@@ -58,12 +58,27 @@ export async function acceptProposalAction(
   try {
     // Push the accepted amount back to the deal value so what the client actually
     // bought — base plus any optional add-ons they chose — becomes the deal's value
-    // and flows downstream into the invoice request. One-time total when there is
-    // one, else the monthly recurring (a pure retainer). Best-effort; never blocks.
+    // and flows downstream into the invoice request (the CFO card on Closed Won
+    // reads this number). One-time total when there is one, else the monthly
+    // recurring (a pure retainer).
+    //
+    // Only ever RAISE the value: if a rep hand-set a higher number (e.g. bundling
+    // something outside the proposal), the client's accepted add-ons shouldn't
+    // silently lower it. Best-effort; never blocks the acceptance.
     const accepted = r.proposal.total > 0 ? r.proposal.total : r.proposal.recurring_total;
     if (accepted > 0) {
-      await setDealField(r.proposal.deal_id, "value", accepted);
-      await logDealActivity(r.proposal.deal_id, "Note", `Deal value set to ${accepted.toLocaleString("en-US", { style: "currency", currency: r.proposal.currency || "USD", maximumFractionDigits: 0 })} from the accepted proposal.`, "Client").catch(() => {});
+      const deal = await fetchDealDetail(r.proposal.deal_id).catch(() => null);
+      const current = deal?.value ?? 0;
+      if (accepted > current) {
+        await setDealField(r.proposal.deal_id, "value", accepted);
+        const fmt = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: r.proposal.currency || "USD", maximumFractionDigits: 0 });
+        await logDealActivity(
+          r.proposal.deal_id,
+          "Note",
+          `Deal value set to ${fmt(accepted)} from the accepted proposal${current > 0 ? ` (was ${fmt(current)})` : ""}.`,
+          "Client"
+        ).catch(() => {});
+      }
     }
   } catch {
     // syncing the deal value is best-effort; the acceptance is recorded regardless

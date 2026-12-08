@@ -22,6 +22,14 @@ function fmtDate(iso: string | null): string {
   return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 }
 
+// Format a bare YYYY-MM-DD as a local calendar day (no timezone shift).
+function fmtDay(ymd: string | null): string {
+  if (!ymd) return "";
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+}
+
 export default async function ProposalSharePage({ params }: { params: { token: string } }) {
   noStore();
   const p = await getProposalByToken(params.token);
@@ -37,6 +45,11 @@ export default async function ProposalSharePage({ params }: { params: { token: s
 
   const content = p.content;
   const isLive = p.status === "sent" || p.status === "viewed";
+  // Offer expiry — compared in the agency's timezone so "today" matches the
+  // server-side accept guard. Only gates acceptance while the proposal is live.
+  const validUntil = content.validUntil || null;
+  const todayET = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const expired = !!validUntil && todayET > validUntil;
   const dateLabel = fmtDate(p.sent_at || p.created_at);
   const preparedFor = p.client_contact_name || p.client_name || "";
   // The hero title is the client name; surface what the proposal is actually
@@ -117,6 +130,15 @@ export default async function ProposalSharePage({ params }: { params: { token: s
         </div>
       ) : null}
 
+      {/* Expired offer — shown while the proposal is still live but past its date. */}
+      {isLive && expired ? (
+        <div style={{ backgroundColor: "#fffbeb", borderColor: "#fde68a" }} className="border-b">
+          <div className="mx-auto max-w-[860px] px-6 py-4 text-[13px] text-amber-800">
+            This proposal was valid through {fmtDay(validUntil)} and can no longer be accepted online. Please reach out and we will send you an updated version.
+          </div>
+        </div>
+      ) : null}
+
       {/* Body */}
       <main className="mx-auto max-w-[860px] px-6 py-14 md:py-20">
         {content.intro ? <p className="text-[18px] leading-[1.7] md:text-[20px]" style={{ color: ink }}>{content.intro}</p> : null}
@@ -136,6 +158,8 @@ export default async function ProposalSharePage({ params }: { params: { token: s
           content={content}
           discount={p.discount}
           currency={p.currency}
+          expired={expired}
+          validThroughLabel={validUntil ? fmtDay(validUntil) : null}
           sectionNumber={String(content.sections.length + 1).padStart(2, "0")}
           headingStyle={headingStyle}
           theme={{ ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg: readableOn(accent) }}

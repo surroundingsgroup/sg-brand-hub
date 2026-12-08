@@ -162,6 +162,64 @@ Client page: ${shareUrl}`;
   await Promise.allSettled([emailRep(p, subject, html, text, "accept notify"), postToChat(chat, "accept notify")]);
 }
 
+// Format a date (ISO or null) as a short "Month Day" for reminder copy.
+function shortWhen(iso: string | null): string {
+  if (!iso) return "recently";
+  return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric" });
+}
+
+/** Remind the rep(s) that an accepted proposal still needs the agency
+ *  countersignature. Email only (their inbox), no team-channel post — this is a
+ *  personal to-do, not news. Sent once by the nudge cron. */
+export async function notifyCountersignReminder(p: Proposal, appUrl: string): Promise<void> {
+  const theme = brandTheme(p.brand);
+  const editorUrl = `${appUrl}/my/proposals/${p.id}`;
+  const client = p.client_name ?? "the client";
+  const when = shortWhen(p.accepted_at);
+
+  const subject = `Countersign needed: ${client} signed "${p.title}"`;
+  const text = `${client} accepted "${p.title}" on ${when}, but it hasn't been countersigned yet.
+Countersign to finalize (this closes the deal): ${editorUrl}`;
+  const html = emailHtml({
+    themeName: theme.name,
+    heading: `Countersign ${escapeHtml(client)}'s proposal`,
+    lines: [
+      `<strong>${escapeHtml(client)}</strong> accepted "${escapeHtml(p.title)}" on ${escapeHtml(when)}.`,
+      `It's waiting on your countersignature to be fully executed. Countersigning also moves the deal to Won.`,
+    ],
+    ctaUrl: editorUrl,
+    ctaLabel: "Open to countersign",
+    footer: `You're getting this because the proposal is accepted but not yet countersigned.`,
+  });
+  await emailRep(p, subject, html, text, "countersign reminder");
+}
+
+/** Nudge the rep(s) that a proposal the client opened is still unsigned, so they
+ *  can follow up while it's warm. Email only; sent once by the nudge cron. */
+export async function notifyProposalStalled(p: Proposal, appUrl: string): Promise<void> {
+  const theme = brandTheme(p.brand);
+  const editorUrl = `${appUrl}/my/proposals/${p.id}`;
+  const client = p.client_name ?? "The client";
+  const opened = shortWhen(p.first_viewed_at);
+  const opens = `${p.view_count} ${p.view_count === 1 ? "open" : "opens"}`;
+
+  const subject = `Follow up: ${client} opened "${p.title}" but hasn't signed`;
+  const text = `${client} opened "${p.title}" on ${opened} (${opens}) and hasn't signed yet.
+A quick check-in might move it along: ${editorUrl}`;
+  const html = emailHtml({
+    themeName: theme.name,
+    heading: `${escapeHtml(client)} hasn't signed yet`,
+    lines: [
+      `<strong>${escapeHtml(client)}</strong> opened "${escapeHtml(p.title)}" on ${escapeHtml(opened)} (${escapeHtml(opens)}) but hasn't signed.`,
+      `A quick, friendly check-in often does the trick.`,
+    ],
+    ctaUrl: editorUrl,
+    ctaLabel: "Open the proposal",
+    footer: `You're getting this because the proposal was opened a couple of days ago and is still unsigned.`,
+  });
+  await emailRep(p, subject, html, text, "stalled follow-up");
+}
+
 /** Email the rep and ping the team channel for a declined proposal. */
 export async function notifyProposalDeclined(p: Proposal, appUrl: string): Promise<void> {
   const theme = brandTheme(p.brand);

@@ -86,7 +86,10 @@ export async function aiDraftProposal(deal: DealDetail, content: ProposalContent
 
   const theme = brandTheme(deal.brand);
   const client = deal.property || deal.company || deal.name;
-  const sectionList = content.sections.map((s) => ({ id: s.id, title: s.title }));
+  // The auto-generated "What's Included" deliverables section (id "deliverables")
+  // is a deterministic bullet list; leave it out of the rewrite so the AI doesn't
+  // turn it into prose. Every other section is drafted as normal.
+  const sectionList = content.sections.filter((s) => s.id !== "deliverables").map((s) => ({ id: s.id, title: s.title }));
 
   const system = `You are a senior proposal writer for ${theme.name}, a premium marketing agency. You write clear, confident, client-facing proposal copy.
 

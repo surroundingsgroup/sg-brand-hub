@@ -252,6 +252,8 @@ export function InvestmentAndAccept({
   content,
   discount,
   currency,
+  expired = false,
+  validThroughLabel = null,
   sectionNumber,
   headingStyle,
   theme,
@@ -264,6 +266,8 @@ export function InvestmentAndAccept({
   content: ProposalContent;
   discount: number;
   currency: string;
+  expired?: boolean;
+  validThroughLabel?: string | null;
   sectionNumber: string;
   headingStyle: CSSProperties;
   theme: InvestmentTheme;
@@ -316,6 +320,11 @@ export function InvestmentAndAccept({
           ) : null}
           {hasSelectable && live ? (
             <p className="mt-3 text-[14px]" style={{ color: muted }}>Select the package you would like to move forward with. Your choice is saved when you sign below.</p>
+          ) : null}
+          {live && validThroughLabel && !expired ? (
+            <p className="mt-3 text-[14px]" style={{ color: muted }}>
+              <span className="font-semibold" style={{ color: ink }}>Offer valid through:</span> {validThroughLabel}
+            </p>
           ) : null}
 
           <div className="mt-6 overflow-hidden rounded-2xl" style={{ backgroundColor: "#ffffff", boxShadow: "0 26px 64px -30px rgba(15,30,45,0.55)" }}>
@@ -394,7 +403,7 @@ export function InvestmentAndAccept({
 
       {terms}
 
-      {live ? (
+      {live && !expired ? (
         <section className="mt-14">
           <AcceptPanel
             token={token}
