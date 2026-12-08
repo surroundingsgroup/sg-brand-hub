@@ -146,6 +146,23 @@ function isThumbnailPath(relativePath: string, name: string): boolean {
   return /(^|\/)THMBNL(\/|$)/i.test(relativePath) || /^C\d+T\d+\.(JPG|JPEG)$/i.test(name);
 }
 
+// Sony Proxy Recording writes a small, browser-decodable H.264 proxy for each
+// clip into a SUB folder: CLIP/C0001.MP4 -> SUB/C0001S01.MP4 (plus a
+// C0001S01M01.XML sidecar). We pair the proxy to its base clip so Sony clips get
+// a poster, a player and hover-scrub — the 10-bit XAVC HS/S-I originals do not
+// decode in the browser. The proxy and its sidecar are preview-only: never
+// listed in the plan, never uploaded.
+function isSonyProxyName(name: string): boolean {
+  return /^C\d+S\d+\.(MP4|MOV|M4V)$/i.test(name);
+}
+function isSonyProxySidecar(name: string): boolean {
+  return /^C\d+S\d+M\d+\.XML$/i.test(name);
+}
+function sonyProxyBaseStem(name: string): string | null {
+  const m = stem(name).match(/^(C\d+)S\d+$/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
 function looksDrone(relativePath: string, name: string): boolean {
   return /dji|drone|mavic|(^|\/)air\s?\d|(^|\/)mini\s?\d|hyperlapse/i.test(relativePath) || /^DJI_\d+/i.test(name);
 }
@@ -276,6 +293,14 @@ async function scanEntries(raw: RawEntry[]): Promise<ScanOutput> {
     if (ext(e.name) === "lrf") proxyByKey.set(`${dirOf(e.relativePath)}::${stem(e.name).toUpperCase()}`, e.relativePath);
   }
 
+  // Sony proxies live in a sibling SUB folder with a different stem (C####S01),
+  // so index them by the BASE clip stem (C####) rather than by folder + stem.
+  const sonyProxyByStem = new Map<string, string>();
+  for (const e of raw) {
+    const base = isSonyProxyName(e.name) ? sonyProxyBaseStem(e.name) : null;
+    if (base && !sonyProxyByStem.has(base)) sonyProxyByStem.set(base, e.relativePath);
+  }
+
   // Which sidecars/thumbnails are attached to a clip (so we don't list them twice).
   const attached = new Set<string>();
   const warnings: string[] = [];
@@ -283,6 +308,7 @@ async function scanEntries(raw: RawEntry[]): Promise<ScanOutput> {
 
   for (const e of raw) {
     if (IGNORE_EXT.has(ext(e.name))) continue; // DJI proxy (.lrf), db, and similar non-footage files
+    if (isSonyProxyName(e.name) || isSonyProxySidecar(e.name)) continue; // Sony SUB proxy + its sidecar; paired to the base clip below
     const kind = kindFor(e.name, e.relativePath);
 
     if (kind === "video") {
@@ -317,7 +343,8 @@ async function scanEntries(raw: RawEntry[]): Promise<ScanOutput> {
         sidecarRelativePath: sidecar?.relativePath ?? null,
         sidecarBytes: sidecar?.size ?? null,
         thumbnailRelativePath: thumb?.relativePath ?? null,
-        proxyRelativePath: proxyByKey.get(`${dirOf(e.relativePath)}::${stem(e.name).toUpperCase()}`) ?? null,
+        // DJI .LRF (same folder + stem) or Sony SUB proxy (base clip stem).
+        proxyRelativePath: proxyByKey.get(`${dirOf(e.relativePath)}::${s}`) ?? sonyProxyByStem.get(s) ?? null,
         capturedAtMs: captureMs(e.name, e.lastModified),
       });
       continue;
