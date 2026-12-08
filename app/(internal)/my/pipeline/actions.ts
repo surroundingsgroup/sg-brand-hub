@@ -45,8 +45,10 @@ export async function loadDealDetail(dealId: string): Promise<{ ok: true; deal: 
   try {
     const deal = await fetchDealDetail(dealId);
     if (!deal) return { ok: false, error: "Deal not found." };
-    // canApprove: leadership may approve an owned deal out of Deal Intake.
-    return { ok: true, deal, canApprove: LEADERSHIP.includes((user.email ?? "").toLowerCase()) };
+    // canApprove: anyone on the sales team may approve an owned deal out of Deal
+    // Intake — the approval is a second-set-of-eyes check on the rep's input, not
+    // a leadership-only gate (reached here only after the isSales check above).
+    return { ok: true, deal, canApprove: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't load the deal." };
   }
@@ -300,7 +302,8 @@ export async function requestTravelQuote(
 // Every new deal lands in Monday's Deal Intake group. An UNCLAIMED one (website
 // leads arrive with no owner) can be claimed by anyone in sales: it becomes
 // theirs and goes straight to Active Deals. One that already HAS an owner (a deal
-// a rep created) keeps the approval step: leadership approves it in.
+// a rep created) keeps the approval step: anyone on the sales team can approve it
+// in — a second-set-of-eyes check on the rep's input before it enters the cycle.
 
 export type ClaimResult =
   | { ok: true; ownerIds: string[]; ownerNames: string[]; stage: string; claimed: boolean }
@@ -323,20 +326,19 @@ export async function claimDeal(dealId: string): Promise<ClaimResult> {
     }
     if (deal.stage === "Won" || deal.stage === "Lost") return { ok: false, error: "This deal is already closed." };
 
-    const leadership = LEADERSHIP.includes(email);
     const name = await repName(email);
     let ownerIds = deal.ownerIds;
     let ownerNames = deal.ownerNames;
     let claimed = false;
 
+    // No owner → the caller claims it (becomes theirs). Already owned → the caller
+    // approves it in; any sales teammate can, so a second person checks the input.
     if (!ownerIds.length) {
       const me = await fetchUserIdByEmail(email);
       if (!me) return { ok: false, error: "Couldn't find your Monday account to assign you." };
       ownerIds = [me.id];
       ownerNames = [name || me.name];
       claimed = true;
-    } else if (!leadership) {
-      return { ok: false, error: "This deal already has an owner — Billy or Justin approves it into the pipeline." };
     }
 
     await activateIntakeDeal(dealId, {

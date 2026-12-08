@@ -203,7 +203,7 @@ export async function markSentAction(
   const gate = await requireSales();
   if (!gate.ok) return gate;
   try {
-    const proposal = await markProposalSent(id);
+    const proposal = await markProposalSent(id, gate.email);
 
     // Either email the client the link (brand sender, replies go to the rep) or,
     // for the copy-link flow, just mark it sent so the rep can share it their way.

@@ -6,7 +6,7 @@
 
 import { resolveFrom, escapeHtml } from "./email";
 import { brandTheme } from "./branding";
-import { money } from "./totals";
+import { money, defaultSelection } from "./totals";
 import type { Proposal } from "./types";
 
 // The investment figure, from the totals on the proposal (for an accepted one
@@ -23,6 +23,21 @@ function whoAccepted(p: Proposal): string {
   const name = (p.accepted_by_name ?? "").trim() || "The client";
   const email = (p.accepted_by_email ?? "").trim();
   return email ? `${name} (${email})` : name;
+}
+
+// The client-selectable options (optional add-ons) and whether the client
+// included each at acceptance — so the rep can see the choice without opening the
+// proposal. Empty when the proposal had no options to choose.
+function chosenOptions(p: Proposal): { label: string; included: boolean; amount: number; recurring: boolean }[] {
+  const items = (p.content.lineItems ?? []).filter((li) => li.selectable);
+  if (!items.length) return [];
+  const chosen = p.content.acceptedSelection ? new Set(p.content.acceptedSelection) : defaultSelection(p.content);
+  return items.map((li) => ({
+    label: (li.label ?? "").trim() || "Option",
+    included: chosen.has(li.id),
+    amount: (Number(li.qty) || 0) * (Number(li.unitPrice) || 0),
+    recurring: !!li.recurring,
+  }));
 }
 
 // Shared email shell. `heading` and `lines` may contain safe inline HTML; escape
@@ -43,18 +58,26 @@ function emailHtml(opts: { themeName: string; heading: string; lines: string[]; 
 </body></html>`;
 }
 
-// Email the rep who created the proposal. No-ops when Resend or the recipient
-// isn't available.
+// Email the reps on the proposal: the creator AND whoever actually sent it (often
+// the same person, but not always). Deduped case-insensitively. No-ops when Resend
+// or every recipient is missing.
 async function emailRep(p: Proposal, subject: string, html: string, text: string, label: string): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
-  const to = (p.created_by ?? "").trim();
+  const to = Array.from(
+    new Map(
+      [p.created_by, p.sent_by]
+        .map((e) => (e ?? "").trim())
+        .filter(Boolean)
+        .map((e) => [e.toLowerCase(), e] as const)
+    ).values()
+  );
   const from = resolveFrom(p.brand);
-  if (!apiKey || !from || !to) return;
+  if (!apiKey || !from || !to.length) return;
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, html, text }),
+      body: JSON.stringify({ from, to, subject, html, text }),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
@@ -99,20 +122,42 @@ export async function notifyProposalAccepted(p: Proposal, appUrl: string): Promi
   const amount = amountLine(p);
   const client = p.client_name ?? "the client";
 
+  const options = chosenOptions(p);
+
   const subject = `Accepted: ${client} signed "${p.title}"`;
+  const optionsText = options.length
+    ? `\nOptions:\n${options
+        .map((o) => `${o.included ? "✓ Added" : "✗ Not added"} — ${o.label}${o.included ? ` (${money(o.amount, p.currency)}${o.recurring ? "/mo" : ""})` : ""}`)
+        .join("\n")}`
+    : "";
   const text = `${who} accepted "${p.title}" for ${client}.
-Investment: ${amount}
+Investment: ${amount}${optionsText}
 Countersign: ${editorUrl}
 Client page: ${shareUrl}`;
+
+  const lines = [`<strong>${escapeHtml(who)}</strong> signed "${escapeHtml(p.title)}".`, `<strong>Investment:</strong> ${escapeHtml(amount)}`];
+  if (options.length) {
+    const rows = options
+      .map((o) =>
+        o.included
+          ? `<span style="color:#15803d;">✓ Added</span> — ${escapeHtml(o.label)} <span style="color:#78716c;">(${escapeHtml(money(o.amount, p.currency))}${o.recurring ? "/mo" : ""})</span>`
+          : `<span style="color:#a8a29e;">✗ Not added — ${escapeHtml(o.label)}</span>`
+      )
+      .join("<br>");
+    lines.push(`<strong>Options:</strong><br>${rows}`);
+  }
   const html = emailHtml({
     themeName: theme.name,
     heading: `${escapeHtml(client)} accepted your proposal`,
-    lines: [`<strong>${escapeHtml(who)}</strong> signed "${escapeHtml(p.title)}".`, `<strong>Investment:</strong> ${escapeHtml(amount)}`],
+    lines,
     ctaUrl: editorUrl,
     ctaLabel: "Open to countersign",
     footer: `Client page: <a href="${shareUrl}" style="color:#57534e;">${escapeHtml(shareUrl)}</a>`,
   });
-  const chat = `*Proposal accepted:* ${chatSafe(client)} (${theme.name})\n${chatSafe(who)} signed "${chatSafe(p.title)}" for ${amount}.\n<${editorUrl}|Open to countersign>`;
+  const chatOptions = options.length
+    ? `\nOptions: ${options.map((o) => `${o.included ? "✓" : "✗"} ${chatSafe(o.label)}`).join(", ")}`
+    : "";
+  const chat = `*Proposal accepted:* ${chatSafe(client)} (${theme.name})\n${chatSafe(who)} signed "${chatSafe(p.title)}" for ${amount}.${chatOptions}\n<${editorUrl}|Open to countersign>`;
 
   await Promise.allSettled([emailRep(p, subject, html, text, "accept notify"), postToChat(chat, "accept notify")]);
 }

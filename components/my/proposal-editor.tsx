@@ -7,8 +7,9 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
+import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, X, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
 import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, TermsEditor, inputCls } from "@/components/my/proposal-blocks";
+import { money } from "@/lib/proposals/totals";
 import { BRAND_PICKER_THEMES, brandTheme } from "@/lib/proposals/branding";
 import type { EmailResult } from "@/lib/proposals/email";
 import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
@@ -62,6 +63,15 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   const theme = useMemo(() => brandTheme(p.brand), [p.brand]);
   const locked = p.status !== "draft";
   const closed = p.status === "accepted" || p.status === "declined";
+
+  // When accepted, the optional add-ons the client did and didn't include. Null
+  // when the proposal had no client-selectable items (nothing to choose).
+  const acceptedChoice = useMemo(() => {
+    if (p.status !== "accepted") return null;
+    const opts = content.lineItems.filter((li) => li.selectable);
+    if (!opts.length) return null;
+    return { opts, chosen: new Set(content.acceptedSelection ?? []) };
+  }, [p.status, content]);
 
   const signerEmail = (p.signer_email ?? "").trim();
   const contactEmail = (p.client_contact_email ?? "").trim();
@@ -403,6 +413,41 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
           </div>
         ) : null}
       </div>
+
+      {/* What the client included — the optional add-ons chosen at acceptance.
+          The Investment section below shows the offered config; this shows the
+          accepted package, so there's no ambiguity about what was actually bought. */}
+      {acceptedChoice ? (
+        <div className="mb-6 rounded-xl border border-border bg-secondary/30 p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+            <CheckCircle2 className="h-3.5 w-3.5" /> What the client included
+          </div>
+          <ul className="mt-2.5 space-y-1.5">
+            {acceptedChoice.opts.map((li) => {
+              const inc = acceptedChoice.chosen.has(li.id);
+              const amt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+              return (
+                <li key={li.id} className="flex items-center justify-between gap-3 text-[13px]">
+                  <span className={cn("inline-flex min-w-0 items-center gap-1.5", inc ? "text-foreground" : "text-muted-foreground")}>
+                    {inc ? <Check className="h-3.5 w-3.5 flex-none text-emerald-600 dark:text-emerald-400" /> : <X className="h-3.5 w-3.5 flex-none text-muted-foreground" />}
+                    <span className={cn("truncate", !inc && "line-through")}>{li.label || "Option"}</span>
+                  </span>
+                  <span className={cn("flex-none", inc ? "font-medium text-foreground" : "text-muted-foreground")}>
+                    {inc ? `${money(amt, p.currency)}${li.recurring ? "/mo" : ""}` : "Not added"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2.5 text-[13px]">
+            <span className="font-semibold text-foreground">Accepted total</span>
+            <span className="font-bold text-foreground">
+              {money(p.total, p.currency)}
+              {p.recurring_total > 0 ? ` + ${money(p.recurring_total, p.currency)}/mo` : ""}
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       {/* Agency countersignature (after the client accepts) */}
       {p.status === "accepted" ? (

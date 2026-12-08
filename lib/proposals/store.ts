@@ -25,7 +25,7 @@ import {
 type Db = SupabaseClient;
 
 const PROPOSAL_COLS =
-  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, signer_name, signer_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, created_at, updated_at";
+  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, signer_name, signer_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, sent_by, created_at, updated_at";
 
 const LIST_COLS =
   "id, deal_id, title, brand, client_name, status, total, recurring_total, currency, view_count, sent_at, last_viewed_at, accepted_at, updated_at";
@@ -67,6 +67,7 @@ function rowToProposal(r: any): Proposal {
     countersigned_by_name: r.countersigned_by_name ?? null,
     countersign_signature: r.countersign_signature ?? null,
     created_by: r.created_by ?? null,
+    sent_by: r.sent_by ?? null,
     created_at: r.created_at,
     updated_at: r.updated_at,
   };
@@ -361,8 +362,10 @@ export async function updateProposal(id: string, patch: ProposalPatch): Promise<
   return rowToProposal(data);
 }
 
-/** Mark a proposal as sent (first time it leaves draft). */
-export async function markProposalSent(id: string): Promise<Proposal> {
+/** Mark a proposal as sent (first time it leaves draft). `sentBy` is the rep who
+ *  sent it — recorded once (like sent_at) so the accept/decline notifications can
+ *  reach the sender, who may not be the creator. */
+export async function markProposalSent(id: string, sentBy?: string | null): Promise<Proposal> {
   const db = createSupabaseServerClient();
   const current = await getProposal(id);
   if (!current) throw new Error("Proposal not found.");
@@ -373,6 +376,8 @@ export async function markProposalSent(id: string): Promise<Proposal> {
     content_hash: hashProposalContent(current.content, current.discount),
   };
   if (!current.sent_at) row.sent_at = new Date().toISOString();
+  const sender = (sentBy ?? "").trim();
+  if (sender && !current.sent_by) row.sent_by = sender;
   const { data, error } = await db.from("proposals").update(row).eq("id", id).select(PROPOSAL_COLS).single();
   if (error) throw new Error(error.message);
   return rowToProposal(data);
