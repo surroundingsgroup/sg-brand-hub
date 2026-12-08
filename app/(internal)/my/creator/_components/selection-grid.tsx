@@ -11,7 +11,7 @@
 // grouped into one tile so you pick the whole stack at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, Layers, MessageSquare, Plane, Play, Scissors, Star, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Film, Image as ImageIcon, Layers, MessageSquare, Plane, Play, Scissors, Star, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
@@ -123,29 +123,14 @@ export function SelectionGrid({
     <div className="flex flex-col gap-8">
       {cameraVideos.length > 0 && (
         <section>
-          <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Set up the folders for this shoot, then send each clip to one. Anything left goes to General." />
-          {cameraVideos.every((f) => !f.thumbnailRelativePath) && (
+          <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Set up the folders for this shoot, then send each clip to one. Anything left goes to General. With Proxy Recording on, hover a clip to scrub or click to play." />
+          {cameraVideos.every((f) => !f.thumbnailRelativePath && !f.proxyRelativePath) && (
             <p className="mb-3 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-900 dark:border-amber-400/25 dark:bg-amber-950/40 dark:text-amber-200">
-              No clip previews found on this card. Sony stores them in a <span className="font-medium">THMBNL</span> folder next to <span className="font-medium">CLIP</span> — if you picked the CLIP folder, re-pick the whole card (the one holding CLIP and THMBNL) so previews come through. Uploading still works without them. (Sony clips can&apos;t be scrubbed in-browser yet; drone clips can.)
+              No clip previews found on this card. Sony keeps stills in a <span className="font-medium">THMBNL</span> folder and (with Proxy Recording on) scrubbable proxies in a <span className="font-medium">SUB</span> folder, both next to <span className="font-medium">CLIP</span> — re-pick the whole card so they come through. Uploading works either way.
             </p>
           )}
           <VideoFolders customFolders={customFolders} onAddFolder={onAddFolder} onRemoveFolder={onRemoveFolder} />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {cameraVideos.map((f) => (
-              <ClipCard
-                key={f.relativePath}
-                file={f}
-                handles={handles}
-                destination={destinations[f.relativePath] ?? "General"}
-                onDestination={(d) => onDestination(f.relativePath, d)}
-                customFolders={customFolders}
-                starred={!!stars[f.relativePath]}
-                onStar={() => onStar(f.relativePath)}
-                comment={comments[f.relativePath] ?? ""}
-                onComment={(t) => onComment(f.relativePath, t)}
-              />
-            ))}
-          </div>
+          <ClipGrid clips={cameraVideos} handles={handles} destinations={destinations} onDestination={onDestination} customFolders={customFolders} stars={stars} onStar={onStar} comments={comments} onComment={onComment} />
         </section>
       )}
 
@@ -249,19 +234,118 @@ function VideoFolders({ customFolders, onAddFolder, onRemoveFolder }: { customFo
   );
 }
 
-function ClipCard({ file, handles, destination, onDestination, customFolders, starred, onStar, comment, onComment }: { file: ScannedFile; handles: Map<string, FsFileHandle>; destination: string; onDestination: (folder: string) => void; customFolders: string[]; starred: boolean; onStar: () => void; comment: string; onComment: (t: string) => void }) {
+// Poster + hover-scrub for a clip that has a decodable preview proxy (drone .LRF
+// or Sony SUB/C####S01.MP4): hover and move left-to-right to scrub; click opens
+// the player. Falls back to the camera still thumbnail (Sony THMBNL), then an
+// icon. (The drone tile has its own parallel copy of this behaviour; kept
+// separate so that working card is untouched.)
+function ScrubThumb({ proxyRelativePath, thumbnailRelativePath, handles, onOpen, fallback }: { proxyRelativePath: string | null | undefined; thumbnailRelativePath: string | null | undefined; handles: Map<string, FsFileHandle>; onOpen?: () => void; fallback: React.ReactNode }) {
+  const hasProxy = !!proxyRelativePath;
   const { ref, url } = useInViewUrl(async () => {
-    const u = await thumbnailUrl(handles, file.thumbnailRelativePath);
-    return u ? { url: u } : null;
+    if (proxyRelativePath) {
+      const h = handles.get(proxyRelativePath);
+      if (h) {
+        const u = await videoPosterUrl(await h.getFile());
+        if (u) return { url: u };
+      }
+    }
+    if (thumbnailRelativePath) {
+      const u = await thumbnailUrl(handles, thumbnailRelativePath);
+      if (u) return { url: u };
+    }
+    return null;
   });
+
+  const areaRef = useRef<HTMLButtonElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const [vsrc, setVsrc] = useState<string | null>(null);
+  const [hover, setHover] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  const enter = useCallback(async () => {
+    if (!proxyRelativePath) return;
+    setHover(true);
+    if (vsrc) return;
+    const h = handles.get(proxyRelativePath);
+    if (!h) return;
+    try {
+      const f = await h.getFile();
+      setVsrc(URL.createObjectURL(f.slice(0, f.size, "video/mp4")));
+    } catch {
+      /* fall back to the poster */
+    }
+  }, [vsrc, proxyRelativePath, handles]);
+
+  const leave = useCallback(() => {
+    setHover(false);
+    setReady(false);
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    setVsrc((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, []);
+
+  const scrub = useCallback(
+    (e: React.MouseEvent) => {
+      const v = videoRef.current;
+      const el = areaRef.current;
+      if (!v || !el || !ready || !v.duration) return;
+      const rect = el.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        try {
+          v.currentTime = x * v.duration;
+        } catch {
+          /* ignore mid-load seeks */
+        }
+      });
+    },
+    [ready]
+  );
+
+  useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
+
+  return (
+    <div ref={ref} className="absolute inset-0">
+      <button
+        ref={areaRef}
+        type="button"
+        onClick={onOpen}
+        onMouseEnter={enter}
+        onMouseLeave={leave}
+        onMouseMove={scrub}
+        className={cn("group relative block h-full w-full bg-secondary", hasProxy ? "cursor-pointer" : "cursor-default")}
+        title={hasProxy ? "Hover to scrub, click to play" : undefined}
+      >
+        {url ? <PreviewImg url={url} orientation={1} alt="" /> : <div className="flex h-full items-center justify-center text-muted-foreground">{fallback}</div>}
+        {vsrc && (
+          // eslint-disable-next-line jsx-a11y/media-has-caption
+          <video ref={videoRef} src={vsrc} muted playsInline preload="auto" onLoadedMetadata={() => setReady(true)} className={cn("absolute inset-0 h-full w-full object-cover transition-opacity duration-150", hover && ready ? "opacity-100" : "opacity-0")} />
+        )}
+        {hasProxy && (
+          <span className={cn("pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity", hover && ready ? "opacity-0" : "opacity-100")}>
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white">
+              <Play className="h-5 w-5 translate-x-0.5" fill="currentColor" />
+            </span>
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+function ClipCard({ file, handles, destination, onDestination, customFolders, starred, onStar, comment, onComment, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; destination: string; onDestination: (folder: string) => void; customFolders: string[]; starred: boolean; onStar: () => void; comment: string; onComment: (t: string) => void; onOpen?: () => void }) {
   const options = [...DEFAULT_VIDEO_FOLDERS, ...customFolders, "NG"];
   const isNg = destination === "NG";
   const tagColor = destination === "On-Camera" ? "bg-emerald-600" : destination === "B-Roll" ? "bg-sky-600" : isNg ? "bg-rose-600" : "bg-violet-600";
 
   return (
-    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", isNg ? "opacity-60 ring-2 ring-rose-500" : starred && "ring-2 ring-amber-400")}>
+    <div className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", isNg ? "opacity-60 ring-2 ring-rose-500" : starred && "ring-2 ring-amber-400")}>
       <div className="relative aspect-video bg-secondary">
-        {url ? <PreviewImg url={url} orientation={1} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><Film className="h-6 w-6" /></div>}
+        <ScrubThumb proxyRelativePath={file.proxyRelativePath} thumbnailRelativePath={file.thumbnailRelativePath} handles={handles} onOpen={file.proxyRelativePath ? onOpen : undefined} fallback={<Film className="h-6 w-6" />} />
         <StarButton starred={starred} onClick={onStar} />
         {comment.trim() && <CommentDot />}
         {destination !== "General" && <Tag className={tagColor}>{destination}</Tag>}
@@ -290,6 +374,167 @@ function ClipCard({ file, handles, destination, onDestination, customFolders, st
         <div className="mt-2">
           <CommentField value={comment} onChange={onComment} />
         </div>
+      </div>
+    </div>
+  );
+}
+
+// The camera-clip grid plus its player. Clips with a decodable proxy (Sony
+// Proxy Recording's SUB/C####S01.MP4) can be clicked to play and scrub; clips
+// without one show a still (or an icon) and don't open a player.
+function ClipGrid({ clips, handles, destinations, onDestination, customFolders, stars, onStar, comments, onComment }: { clips: ScannedFile[]; handles: Map<string, FsFileHandle>; destinations: Record<string, string>; onDestination: (relativePath: string, folder: string) => void; customFolders: string[]; stars: Record<string, boolean>; onStar: (relativePath: string) => void; comments: Record<string, string>; onComment: (relativePath: string, text: string) => void }) {
+  const [lightbox, setLightbox] = useState<number | null>(null);
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        {clips.map((f, i) => (
+          <ClipCard
+            key={f.relativePath}
+            file={f}
+            handles={handles}
+            destination={destinations[f.relativePath] ?? "General"}
+            onDestination={(d) => onDestination(f.relativePath, d)}
+            customFolders={customFolders}
+            starred={!!stars[f.relativePath]}
+            onStar={() => onStar(f.relativePath)}
+            comment={comments[f.relativePath] ?? ""}
+            onComment={(t) => onComment(f.relativePath, t)}
+            onOpen={() => setLightbox(i)}
+          />
+        ))}
+      </div>
+      {lightbox !== null && (
+        <ClipPlayerLightbox clips={clips} startIndex={lightbox} handles={handles} destinations={destinations} onDestination={onDestination} customFolders={customFolders} stars={stars} onStar={onStar} comments={comments} onComment={onComment} onClose={() => setLightbox(null)} />
+      )}
+    </>
+  );
+}
+
+async function clipProxyUrl(handles: Map<string, FsFileHandle>, file: ScannedFile): Promise<string | null> {
+  const p = file.proxyRelativePath;
+  const h = p ? handles.get(p) : null;
+  if (!h) return null;
+  try {
+    const f = await h.getFile();
+    // Re-type the blob as video/mp4 (a slice, no copy) so the browser plays it.
+    return URL.createObjectURL(f.slice(0, f.size, "video/mp4"));
+  } catch {
+    return null;
+  }
+}
+
+// Full-screen player for a camera clip: play/scrub the proxy with native
+// controls, arrow-key through the set, set its folder / star / note from here.
+// The full-resolution clip is what uploads; this plays the small proxy.
+function ClipPlayerLightbox({ clips, startIndex, handles, destinations, onDestination, customFolders, stars, onStar, comments, onComment, onClose }: { clips: ScannedFile[]; startIndex: number; handles: Map<string, FsFileHandle>; destinations: Record<string, string>; onDestination: (relativePath: string, folder: string) => void; customFolders: string[]; stars: Record<string, boolean>; onStar: (relativePath: string) => void; comments: Record<string, string>; onComment: (relativePath: string, text: string) => void; onClose: () => void }) {
+  const [index, setIndex] = useState(startIndex);
+  const [src, setSrc] = useState<string | null>(null);
+  const [noProxy, setNoProxy] = useState(false);
+  const clip = clips[index];
+
+  const prev = useCallback(() => setIndex((i) => Math.max(0, i - 1)), []);
+  const next = useCallback(() => setIndex((i) => Math.min(clips.length - 1, i + 1)), [clips.length]);
+
+  useEffect(() => {
+    let revoked: string | null = null;
+    let cancelled = false;
+    setSrc(null);
+    setNoProxy(false);
+    if (clip) {
+      clipProxyUrl(handles, clip).then((u) => {
+        if (cancelled) {
+          if (u) URL.revokeObjectURL(u);
+          return;
+        }
+        if (u) {
+          revoked = u;
+          setSrc(u);
+        } else {
+          setNoProxy(true);
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+      if (revoked) URL.revokeObjectURL(revoked);
+    };
+  }, [index, clip, handles]);
+
+  const starred = clip ? !!stars[clip.relativePath] : false;
+  const toggleStar = useCallback(() => {
+    if (clip) onStar(clip.relativePath);
+  }, [clip, onStar]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        prev();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        next();
+      } else if (e.key === "Escape") onClose();
+      else if (e.key === "s" || e.key === "S") toggleStar();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [prev, next, onClose, toggleStar]);
+
+  if (!clip) return null;
+  const options = [...DEFAULT_VIDEO_FOLDERS, ...customFolders, "NG"];
+  const destination = destinations[clip.relativePath] ?? "General";
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/95" onClick={onClose}>
+      <div className="flex items-center justify-between gap-3 px-4 py-3 text-white" onClick={(e) => e.stopPropagation()}>
+        <div className="min-w-0 truncate text-[13px] text-white/70">
+          {index + 1} of {clips.length} · <span className="text-white/90">{clip.name}</span> · {formatBytes(clip.sizeBytes)}
+        </div>
+        <button type="button" onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-white/80 hover:bg-white/10" aria-label="Close">
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-14" onClick={(e) => e.stopPropagation()}>
+        <button type="button" onClick={prev} disabled={index === 0} className="absolute left-2 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 disabled:opacity-30" aria-label="Previous clip">
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+        {src ? (
+          // key forces a fresh element per clip so controls/scrubber reset.
+          // eslint-disable-next-line jsx-a11y/media-has-caption
+          <video key={src} src={src} controls autoPlay muted playsInline className="max-h-full max-w-full rounded-lg" />
+        ) : noProxy ? (
+          <div className="max-w-sm text-center text-[13px] text-white/60">No preview proxy for this clip (turn on Proxy Recording to scrub Sony clips). It still uploads in full.</div>
+        ) : (
+          <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/40 border-t-transparent" />
+        )}
+        <button type="button" onClick={next} disabled={index === clips.length - 1} className="absolute right-2 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 disabled:opacity-30" aria-label="Next clip">
+          <ChevronRight className="h-6 w-6" />
+        </button>
+      </div>
+
+      <div className="flex flex-col items-center gap-2 px-4 py-3" onClick={(e) => e.stopPropagation()}>
+        <div className="w-full max-w-xl">
+          <CommentField value={comments[clip.relativePath] ?? ""} onChange={(t) => onComment(clip.relativePath, t)} dark placeholder="Add a note for the editor (saved beside this clip in Dropbox)" />
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3 text-white">
+          <label className="inline-flex items-center gap-2 text-[13px]">
+            <span className="text-white/60">Folder</span>
+            <select value={destination} onChange={(e) => onDestination(clip.relativePath, e.target.value)} className="rounded-md border border-white/20 bg-white/10 px-2 py-1.5 text-[13px] font-medium text-white focus:outline-none">
+              {options.map((o) => (
+                <option key={o} value={o} className="text-black">
+                  {o === "NG" ? "NG (skip)" : o}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={toggleStar} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", starred ? "bg-amber-500 text-black" : "bg-white/15 text-white hover:bg-white/25")}>
+            <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"}
+          </button>
+        </div>
+        <span className="hidden text-[12px] text-white/50 lg:inline">Proxy preview; the full clip uploads. ← → move · s star</span>
       </div>
     </div>
   );
