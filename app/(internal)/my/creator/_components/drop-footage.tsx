@@ -673,9 +673,7 @@ function ReviewStep({
             </li>
           ))}
         </ul>
-        {plan.unrecognized.length > 0 && (
-          <p className="mt-3 text-[12px] text-muted-foreground">{plan.unrecognized.length} unrecognized file{plan.unrecognized.length === 1 ? "" : "s"} will not be uploaded.</p>
-        )}
+        {plan.unrecognized.length > 0 && <UnrecognizedNote unrecognized={plan.unrecognized} scanPaths={[...scan.handles.keys()]} />}
       </div>
 
       <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} customFolders={customFolders} onAddFolder={onAddFolder} onRemoveFolder={onRemoveFolder} destinations={destinations} onDestination={onDestination} onBulkPhotos={onBulkPhotos} />
@@ -697,6 +695,67 @@ function PlanStat({ label, value, sub }: { label: string; value: string; sub: st
       <div className="mt-1 text-2xl font-bold text-foreground">{value}</div>
       <div className="text-[12px] text-muted-foreground">{sub}</div>
     </div>
+  );
+}
+
+// Diagnostic: what the scan actually saw. The headline count, whether the
+// Sony card folders (CLIP / THMBNL / SUB) turned up anywhere in the scan, and a
+// breakdown of the unrecognized files by their folder + type. This turns a blank
+// grid into something we can read: "THMBNL ✓ but no previews" = a pairing bug;
+// "THMBNL —" = the folder was not in the picked selection.
+function UnrecognizedNote({ unrecognized, scanPaths }: { unrecognized: { relativePath: string; bytes: number }[]; scanPaths: string[] }) {
+  const seen = (re: RegExp) => scanPaths.some((p) => re.test(p));
+  const folders: [string, boolean][] = [
+    ["CLIP", seen(/(^|\/)CLIP(\/|$)/i)],
+    ["THMBNL", seen(/(^|\/)THMBNL(\/|$)/i)],
+    ["SUB", seen(/(^|\/)SUB(\/|$)/i)],
+  ];
+
+  // Group the unrecognized files by their immediate parent folder + extension.
+  const groups = new Map<string, number>();
+  for (const u of unrecognized) {
+    const p = u.relativePath;
+    const slash = p.lastIndexOf("/");
+    const parent = slash >= 0 ? p.slice(0, slash) : "";
+    const parentName = parent ? (parent.includes("/") ? parent.slice(parent.lastIndexOf("/") + 1) : parent) : "(root)";
+    const dot = p.lastIndexOf(".");
+    const kind = dot >= 0 ? p.slice(dot + 1).toUpperCase() : "(no ext)";
+    const key = `${parentName}\u0000${kind}`;
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+  }
+  const rows = [...groups.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+
+  return (
+    <details className="mt-3">
+      <summary className="cursor-pointer text-[12px] text-muted-foreground">
+        {unrecognized.length} unrecognized file{unrecognized.length === 1 ? "" : "s"} will not be uploaded. <span className="underline">What are these?</span>
+      </summary>
+      <div className="mt-2 rounded-md border border-border bg-canvas p-2.5 text-[11px] text-muted-foreground">
+        <div className="mb-2">
+          Card folders seen in this selection:{" "}
+          {folders.map(([name, ok], i) => (
+            <span key={name}>
+              {i > 0 ? " · " : ""}
+              <span className="font-medium text-foreground">{name}</span> {ok ? "✓" : "—"}
+            </span>
+          ))}
+        </div>
+        <div className="mb-1 font-medium text-foreground/80">Unrecognized files by folder:</div>
+        <ul className="flex flex-col gap-0.5">
+          {rows.map(([k, n]) => {
+            const [folder, kind] = k.split("\u0000");
+            return (
+              <li key={k} className="flex justify-between gap-3">
+                <span className="truncate">
+                  {folder}/ <span className="text-foreground/70">·{kind}</span>
+                </span>
+                <span className="tabular-nums">{n}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </details>
   );
 }
 
