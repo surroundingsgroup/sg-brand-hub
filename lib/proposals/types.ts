@@ -150,6 +150,15 @@ export type SectionEngagement = {
   samples: number;
 };
 
+// A "deliverables" section — the Scope of Services / What's Included list. Its
+// body is a deterministic bulleted deliverables list (not AI prose), so the AI
+// draft skips it and it reads the same way across proposals. Matched by id
+// ("scope" / "deliverables") or a scope/deliverables-type title.
+export function isDeliverablesSection(s: { id?: string; title?: string | null }): boolean {
+  if (s.id === "scope" || s.id === "deliverables") return true;
+  return /deliver|includ|\bscope\b|what'?s? (you get|included)/i.test(s.title ?? "");
+}
+
 // Normalize whatever JSON is stored in `content` into a safe ProposalContent.
 export function normalizeContent(raw: unknown): ProposalContent {
   const c = (raw ?? {}) as Partial<ProposalContent>;
