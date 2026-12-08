@@ -172,6 +172,7 @@ export async function aiPolishSection(input: { title: string; body: string }): P
 
 Hard rules:
 - Never change the meaning. Never add, remove, or invent facts, services, deliverables, or claims.
+- PRESERVE EVERYTHING. This is reformatting, NOT summarizing. Every line, deliverable, item, and point in the input must still appear in your output. Never shorten, condense, merge, combine, or drop items. If the input has 40 items, your output has 40 items. A shorter result is WRONG even if it reads better — the rep wrote every line on purpose.
 - Never change any number, price, quantity, date, name, email address, URL, or proper noun. Carry them through exactly as written (for example "15 to 20", "30 to 60 seconds", "December 8th 2026", "Ikonic Yachts").
 - Fix spelling, capitalization, punctuation, and grammar.
 - Format for readability using this plain-text syntax ONLY:
@@ -181,8 +182,8 @@ Hard rules:
   - Write a heading as a bare line. NEVER wrap it in ** asterisks **, and never prefix it with "#". The app makes a line that sits directly above bullets bold on its own.
 - If the text is a list of deliverables or scope items, render each item as its own "- " bullet. If it is narrative prose, keep it as prose (one or more short paragraphs), not bullets.
 - Do NOT use em dashes. Do NOT use emojis. Use commas, periods, or parentheses instead.
-- Keep it concise. Do not pad, editorialize, or add a heading the writer did not intend.
-- Output ONLY the final cleaned section body as plain text: no markdown fences, no bold/italic/heading markup (no "**", no "#"), no preamble, no commentary, and do not repeat the section title.
+- Do not pad, editorialize, or add a heading the writer did not intend.
+- Output ONLY the final cleaned section body as plain text, in ONE pass: no markdown fences, no bold/italic/heading markup (no "**", no "#"), no preamble, no commentary, and do not repeat the section title. Do not write a draft and then a "final" or "concise" version — output the full cleaned text once.
 - Do not explain or describe your edits, and do not narrate a correction. If you catch your own mistake, fix it silently and output only the final version. Never write a line like "Here is the corrected output".
 
 Example input:
@@ -205,7 +206,9 @@ ${body}`;
     const anthropic = new Anthropic();
     const resp = await anthropic.messages.create({
       model: MODEL,
-      max_tokens: 1500,
+      // Generous ceiling: a long scope section cleaned up can run well past the old
+      // 1,500-token cap, and a truncated response would silently lose the tail.
+      max_tokens: 8000,
       system,
       messages: [{ role: "user", content: user }],
     });
@@ -215,6 +218,21 @@ ${body}`;
       .trim();
     const cleaned = sanitizePolished(stripFences(text));
     if (!cleaned) return { ok: false, reason: "The cleanup came back empty. Leaving your text as is." };
+
+    // Guard against the model SUMMARIZING a long section instead of just tidying
+    // it (e.g. collapsing a 40-line deliverables list into 4 bullets). Cleanup
+    // must only reformat, never drop content, so if a substantial section comes
+    // back with far fewer non-empty lines, reject it and keep the rep's original
+    // rather than silently destroying their scope. They can still edit by hand.
+    const countLines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean).length;
+    const inLines = countLines(body);
+    const outLines = countLines(cleaned);
+    if (inLines >= 8 && outLines < Math.ceil(inLines * 0.6)) {
+      return {
+        ok: false,
+        reason: `Clean up would have shortened this section from ${inLines} lines to ${outLines} and likely dropped deliverables, so your text is unchanged. Edit it directly, or clean up a few lines at a time.`,
+      };
+    }
     return { ok: true, text: cleaned };
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : "AI cleanup failed." };
