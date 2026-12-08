@@ -11,7 +11,7 @@
 // grouped into one tile so you pick the whole stack at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, Layers, MessageSquare, Plane, Play, Star, X } from "lucide-react";
+import { Check, Film, Image as ImageIcon, Layers, MessageSquare, Plane, Play, Scissors, Star, X } from "lucide-react";
 import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { cameraLabel, formatBytes, photoHdrGroups } from "@/lib/creator/plan";
 import { thumbnailUrl, type FsFileHandle } from "../_lib/scan";
@@ -124,6 +124,11 @@ export function SelectionGrid({
       {cameraVideos.length > 0 && (
         <section>
           <SectionHead icon={<Film className="h-4 w-4" />} title="Clips" count={cameraVideos.length} hint="Set up the folders for this shoot, then send each clip to one. Anything left goes to General." />
+          {cameraVideos.every((f) => !f.thumbnailRelativePath) && (
+            <p className="mb-3 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-900 dark:border-amber-400/25 dark:bg-amber-950/40 dark:text-amber-200">
+              No clip previews found on this card. Sony stores them in a <span className="font-medium">THMBNL</span> folder next to <span className="font-medium">CLIP</span> — if you picked the CLIP folder, re-pick the whole card (the one holding CLIP and THMBNL) so previews come through. Uploading still works without them. (Sony clips can&apos;t be scrubbed in-browser yet; drone clips can.)
+            </p>
+          )}
           <VideoFolders customFolders={customFolders} onAddFolder={onAddFolder} onRemoveFolder={onRemoveFolder} />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {cameraVideos.map((f) => (
@@ -324,9 +329,15 @@ function BulkButton({ onClick, children }: { onClick: () => void; children: Reac
 
 // A photo tile or an HDR-stack tile, built from the scan order with bracket sets
 // collapsed into one unit.
-type PhotoUnit = { kind: "single"; file: ScannedFile } | { kind: "stack"; id: string; files: ScannedFile[] };
+type PhotoUnit =
+  | { kind: "single"; file: ScannedFile; burstId?: string; burstCount?: number }
+  | { kind: "stack"; id: string; files: ScannedFile[] };
 
-function buildUnits(photos: ScannedFile[], groups: Map<string, string>): PhotoUnit[] {
+// Collapse each HDR bracket set into one "stack" unit, EXCEPT groups the creator
+// has separated (ids in `expanded`), whose frames become individual tiles again
+// so they can be picked one at a time — e.g. a high-burst run that only looked
+// like an HDR bracket and where you want just one frame.
+function buildUnits(photos: ScannedFile[], groups: Map<string, string>, expanded: Set<string>): PhotoUnit[] {
   const byGroup = new Map<string, ScannedFile[]>();
   for (const p of photos) {
     const g = groups.get(p.relativePath);
@@ -340,11 +351,13 @@ function buildUnits(photos: ScannedFile[], groups: Map<string, string>): PhotoUn
   const units: PhotoUnit[] = [];
   for (const p of photos) {
     const g = groups.get(p.relativePath);
-    if (g) {
+    if (g && !expanded.has(g)) {
       if (!emitted.has(g)) {
         emitted.add(g);
         units.push({ kind: "stack", id: g, files: byGroup.get(g) ?? [p] });
       }
+    } else if (g) {
+      units.push({ kind: "single", file: p, burstId: g, burstCount: (byGroup.get(g) ?? [p]).length });
     } else {
       units.push({ kind: "single", file: p });
     }
@@ -357,8 +370,20 @@ function buildUnits(photos: ScannedFile[], groups: Map<string, string>): PhotoUn
 function PhotoList({ photos, handles, picks, onPick, comments, onComment }: { photos: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; comments: Record<string, string>; onComment: (relativePath: string, text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(150);
+  // HDR bracket sets the creator has separated back into individual frames.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const expand = useCallback((id: string) => setExpanded((s) => new Set(s).add(id)), []);
+  const regroup = useCallback(
+    (id: string) =>
+      setExpanded((s) => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      }),
+    []
+  );
   const groups = useMemo(() => photoHdrGroups(photos), [photos]);
-  const units = useMemo(() => buildUnits(photos, groups), [photos, groups]);
+  const units = useMemo(() => buildUnits(photos, groups, expanded), [photos, groups, expanded]);
   const items = useMemo<LightboxItem[]>(
     () => units.map((u) => (u.kind === "stack" ? { id: u.id, files: u.files, isStack: true } : { id: u.file.relativePath, files: [u.file], isStack: false })),
     [units]
@@ -381,9 +406,18 @@ function PhotoList({ photos, handles, picks, onPick, comments, onComment }: { ph
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
             {units.slice(0, limit).map((u, i) =>
               u.kind === "stack" ? (
-                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} hasComment={!!comments[u.files[0].relativePath]?.trim()} onOpen={() => setLightbox(i)} />
+                <StackCard key={u.id} files={u.files} handles={handles} picks={picks} onPick={onPick} hasComment={!!comments[u.files[0].relativePath]?.trim()} onOpen={() => setLightbox(i)} onExpand={() => expand(u.id)} />
               ) : (
-                <PhotoCard key={u.file.relativePath} file={u.file} handles={handles} pick={picks[u.file.relativePath] ?? "none"} onPick={onPick} hasComment={!!comments[u.file.relativePath]?.trim()} onOpen={() => setLightbox(i)} />
+                <PhotoCard
+                  key={u.file.relativePath}
+                  file={u.file}
+                  handles={handles}
+                  pick={picks[u.file.relativePath] ?? "none"}
+                  onPick={onPick}
+                  hasComment={!!comments[u.file.relativePath]?.trim()}
+                  onOpen={() => setLightbox(i)}
+                  burst={u.burstId ? { count: u.burstCount ?? 0, onRegroup: () => regroup(u.burstId!) } : undefined}
+                />
               )
             )}
           </div>
@@ -401,18 +435,19 @@ function PhotoList({ photos, handles, picks, onPick, comments, onComment }: { ph
   );
 }
 
-function PhotoCard({ file, handles, pick, onPick, hasComment, onOpen }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; hasComment: boolean; onOpen: () => void }) {
+function PhotoCard({ file, handles, pick, onPick, hasComment, onOpen, burst }: { file: ScannedFile; handles: Map<string, FsFileHandle>; pick: FilePick; onPick: (p: string, pick: FilePick) => void; hasComment: boolean; onOpen: () => void; burst?: { count: number; onRegroup: () => void } }) {
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(file.relativePath);
     if (!h) return null;
     return photoPreviewUrl(await h.getFile());
   });
   return (
-    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", pick === "select" && "ring-2 ring-emerald-500", pick === "skip" && "ring-2 ring-rose-500 opacity-60")}>
+    <div ref={ref} className={cn("overflow-hidden rounded-lg bg-canvas shadow-panel", pick === "select" && "ring-2 ring-emerald-500", pick === "skip" && "ring-2 ring-rose-500 opacity-60", burst && pick === "none" && "ring-1 ring-border")}>
       <button type="button" onClick={onOpen} className="relative block aspect-square w-full bg-secondary" title="Open larger">
         {url ? <PreviewImg url={url} orientation={orientation} alt={file.name} /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImageIcon className="h-5 w-5" /></div>}
         {pick === "select" && <Tag className="bg-emerald-600">Select</Tag>}
         {pick === "skip" && <Tag className="bg-rose-600">Skip</Tag>}
+        {burst && pick === "none" && <Tag className="bg-slate-600/90">Burst</Tag>}
         {hasComment && <CommentDot />}
       </button>
       <div className="p-1.5">
@@ -425,6 +460,16 @@ function PhotoCard({ file, handles, pick, onPick, hasComment, onOpen }: { file: 
             <X className="mx-auto h-3 w-3" />
           </PickButton>
         </div>
+        {burst && (
+          <button
+            type="button"
+            onClick={burst.onRegroup}
+            title={`Put these ${burst.count} frames back into one HDR tile`}
+            className="mt-1 flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-border bg-panel px-1 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <Layers className="h-3 w-3" /> Regroup
+          </button>
+        )}
       </div>
     </div>
   );
@@ -432,7 +477,7 @@ function PhotoCard({ file, handles, pick, onPick, hasComment, onOpen }: { file: 
 
 // One tile for an HDR bracket set: a single preview (the middle frame) and a
 // Select/Skip that applies to every frame in the stack at once.
-function StackCard({ files, handles, picks, onPick, hasComment, onOpen }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; hasComment: boolean; onOpen: () => void }) {
+function StackCard({ files, handles, picks, onPick, hasComment, onOpen, onExpand }: { files: ScannedFile[]; handles: Map<string, FsFileHandle>; picks: Picks; onPick: (p: string, pick: FilePick) => void; hasComment: boolean; onOpen: () => void; onExpand: () => void }) {
   const rep = files[0]; // first frame of the bracket is the well-exposed base shot
   const { ref, url, orientation } = useInViewUrl(async () => {
     const h = handles.get(rep.relativePath);
@@ -468,6 +513,14 @@ function StackCard({ files, handles, picks, onPick, hasComment, onOpen }: { file
             <X className="mx-auto h-3 w-3" />
           </PickButton>
         </div>
+        <button
+          type="button"
+          onClick={onExpand}
+          title={`Split this burst into ${files.length} separate frames so you can pick one`}
+          className="mt-1 flex w-full items-center justify-center gap-1 rounded-md border border-border bg-panel px-1 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          <Scissors className="h-3 w-3" /> Separate {files.length}
+        </button>
       </div>
     </div>
   );
