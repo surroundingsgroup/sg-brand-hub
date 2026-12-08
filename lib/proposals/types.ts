@@ -114,6 +114,7 @@ export type Proposal = {
   countersign_signature: string | null;
 
   created_by: string | null;
+  sent_by: string | null; // the rep who sent it (may differ from the creator)
   created_at: string;
   updated_at: string;
 };

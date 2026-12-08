@@ -6,7 +6,7 @@
 
 import { headers } from "next/headers";
 import { recordProposalView, acceptProposal, declineProposal } from "@/lib/proposals/store";
-import { logDealActivity } from "@/lib/monday/pipeline-board";
+import { logDealActivity, setDealField } from "@/lib/monday/pipeline-board";
 import { notifyProposalAccepted, notifyProposalDeclined } from "@/lib/proposals/notify";
 
 // Best-effort client IP for the acceptance audit trail (behind Vercel's proxy the
@@ -54,6 +54,19 @@ export async function acceptProposalAction(
     await logDealActivity(r.proposal.deal_id, "Note", `Proposal accepted by ${who}: ${r.proposal.title}`, "Client");
   } catch {
     // tie-back is best-effort; the acceptance is recorded regardless
+  }
+  try {
+    // Push the accepted amount back to the deal value so what the client actually
+    // bought — base plus any optional add-ons they chose — becomes the deal's value
+    // and flows downstream into the invoice request. One-time total when there is
+    // one, else the monthly recurring (a pure retainer). Best-effort; never blocks.
+    const accepted = r.proposal.total > 0 ? r.proposal.total : r.proposal.recurring_total;
+    if (accepted > 0) {
+      await setDealField(r.proposal.deal_id, "value", accepted);
+      await logDealActivity(r.proposal.deal_id, "Note", `Deal value set to ${accepted.toLocaleString("en-US", { style: "currency", currency: r.proposal.currency || "USD", maximumFractionDigits: 0 })} from the accepted proposal.`, "Client").catch(() => {});
+    }
+  } catch {
+    // syncing the deal value is best-effort; the acceptance is recorded regardless
   }
   try {
     // Ping the rep (email) and the team channel (Google Chat). Best-effort:

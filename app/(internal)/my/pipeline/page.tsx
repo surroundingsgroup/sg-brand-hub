@@ -89,7 +89,7 @@ export default async function PipelinePage() {
       ) : data.cards.length === 0 ? (
         <div className="panel p-8 text-center text-[14px] text-muted-foreground">No active deals in the pipeline right now.</div>
       ) : (
-        <PipelineBoard initialCards={data.cards} reps={data.reps} recentWon={data.recentWon} viewerName={viewerName.trim()} canApprove={leadership} />
+        <PipelineBoard initialCards={data.cards} reps={data.reps} recentWon={data.recentWon} viewerName={viewerName.trim()} canApprove={allowed} />
       )}
     </PageContainer>
   );
