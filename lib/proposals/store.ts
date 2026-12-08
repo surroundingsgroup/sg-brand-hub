@@ -11,7 +11,7 @@ import { aiProposalTitle, aiDraftProposal } from "./draft";
 import { brandTheme } from "./branding";
 import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
-import { statementOfWork, contractKind } from "./contract-terms";
+import { statementOfWork, contractKind, DEAL_VALUE_MONTHS } from "./contract-terms";
 import {
   isDeliverablesSection,
   normalizeContent,
@@ -295,13 +295,18 @@ export async function createProposalFromDeal(
   // immediately. The rep (or the AI draft) refines this.
   if (!content.lineItems || content.lineItems.length === 0) {
     const label = deal.service.length ? deal.service.join(", ") : isRetainer ? "Monthly retainer" : "Project";
+    // The deal value is the ANNUAL contract value. A retainer line item is priced
+    // per month, so seed the monthly figure (annual / 12) — not the full year's
+    // value as the monthly price. A one-time project seeds the value as-is.
+    const dealValue = deal.value || 0;
+    const unitPrice = isRetainer ? Math.round((dealValue / DEAL_VALUE_MONTHS) * 100) / 100 : dealValue;
     content.lineItems = [
       {
         id: "li0",
         label,
         description: "",
         qty: 1,
-        unitPrice: deal.value || 0,
+        unitPrice,
         recurring: isRetainer,
         cadence: isRetainer ? "per month" : undefined,
       },

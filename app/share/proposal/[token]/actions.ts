@@ -8,6 +8,7 @@ import { headers } from "next/headers";
 import { recordProposalView, acceptProposal, declineProposal } from "@/lib/proposals/store";
 import { fetchDealDetail, logDealActivity, setDealField } from "@/lib/monday/pipeline-board";
 import { notifyProposalAccepted, notifyProposalDeclined } from "@/lib/proposals/notify";
+import { DEAL_VALUE_MONTHS } from "@/lib/proposals/contract-terms";
 
 // Best-effort client IP for the acceptance audit trail (behind Vercel's proxy the
 // real client is the first entry in x-forwarded-for).
@@ -59,13 +60,13 @@ export async function acceptProposalAction(
     // Push the accepted amount back to the deal value so what the client actually
     // bought — base plus any optional add-ons they chose — becomes the deal's value
     // and flows downstream into the invoice request (the CFO card on Closed Won
-    // reads this number). One-time total when there is one, else the monthly
-    // recurring (a pure retainer).
+    // reads this number). The deal value is ANNUAL, so a retainer's monthly
+    // recurring is annualized (× 12); a one-time total is added as-is.
     //
     // Only ever RAISE the value: if a rep hand-set a higher number (e.g. bundling
     // something outside the proposal), the client's accepted add-ons shouldn't
     // silently lower it. Best-effort; never blocks the acceptance.
-    const accepted = r.proposal.total > 0 ? r.proposal.total : r.proposal.recurring_total;
+    const accepted = r.proposal.total + r.proposal.recurring_total * DEAL_VALUE_MONTHS;
     if (accepted > 0) {
       const deal = await fetchDealDetail(r.proposal.deal_id).catch(() => null);
       const current = deal?.value ?? 0;
