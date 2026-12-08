@@ -127,14 +127,21 @@ export async function loadOnboardingChecklist(opts: {
       done: Boolean(b.account_manager?.trim()),
       hint: b.account_manager ? b.account_manager : "Set it at the top of this page",
     },
-    {
-      key: "contract",
-      label: "Signed contract on All Accounts",
-      done: Boolean(row?.hasAgreement),
-      href: row?.url,
-      hrefLabel: row?.hasAgreement ? "Open row" : "Add it",
-      hint: row?.hasAgreement ? undefined : "Upload it to the deal's Signed Contract column (it copies here) or straight to the row",
-    },
+    // The signed agreement on All Accounts is a retainer thing. Project
+    // (non-retainer) clients may sign per shoot, but that isn't part of
+    // onboarding (Billy, 2026-12-08).
+    ...(b.engagement_type === "retainer"
+      ? [
+          {
+            key: "contract",
+            label: "Signed contract on All Accounts",
+            done: Boolean(row?.hasAgreement),
+            href: row?.url,
+            hrefLabel: row?.hasAgreement ? "Open row" : "Add it",
+            hint: row?.hasAgreement ? undefined : "Upload it to the deal's Signed Contract column (it copies here) or straight to the row",
+          },
+        ]
+      : []),
     {
       key: "board",
       label: "Client board on Monday",
