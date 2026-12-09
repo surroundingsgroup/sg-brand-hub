@@ -25,7 +25,8 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { MergeDuplicateBanner } from "@/components/brand/merge-duplicate-banner";
 import { findDuplicateBrands } from "@/lib/brands/duplicates";
 import { Tile } from "@/components/client-profile/tile";
-import { ProjectsTile } from "@/components/client-profile/projects-tile";
+import { ProjectsTile, type FeedbackCtx } from "@/components/client-profile/projects-tile";
+import { loadFeedbackAsks } from "@/lib/feedback/asks";
 import { SocialDeskTile } from "@/components/client-profile/socialdesk-tile";
 import { MonthlyCadence } from "@/components/client-profile/monthly-cadence";
 import { cadenceStatus } from "@/lib/todos/client-todos";
@@ -117,6 +118,8 @@ export default async function ClientProfilePage({
   // tell a real empty Projects tile from a client whose name doesn't line up.
   const projectLabelsPromise = fetchProjectClientLabels().catch(() => [] as string[]);
   const viewerPromise = getViewer(supabase);
+  // When each project last had client feedback asked for (Feedback button).
+  const feedbackAsksPromise = loadFeedbackAsks(supabase, params.id).catch(() => ({}));
   const [{ data: brand }, { data: logos }] = await Promise.all([
     supabase.from("brands").select("*").eq("id", params.id).single(),
     supabase
@@ -180,6 +183,11 @@ export default async function ClientProfilePage({
   const boardAllocations = await boardAllocationsPromise;
   const allInvoices = await invoicesPromise;
   const viewer = await viewerPromise;
+  const feedback: FeedbackCtx = {
+    asks: await feedbackAsksPromise,
+    contactName: b.submitter_name?.trim() || null,
+    contactEmail: b.submitter_email?.trim() || null,
+  };
   const amOptions: string[] = (await amOptionsPromise).map((m) => m.name).filter(Boolean);
   const clientInvoices = invoicesFor(allInvoices.rows, b as unknown as { business_name: string; monday_board_id?: string | number | null });
   const allocationCurrent = currentAlloc as {
@@ -380,6 +388,9 @@ export default async function ClientProfilePage({
             ? `https://nauticalnetwork.monday.com/boards/${clientBoardData.boardId}`
             : null
         }
+        feedback={feedback}
+        brandId={b.id}
+        brandName={b.business_name}
       />
 
       {/* Name-match check — only shows when a board-backed tile couldn't be
@@ -399,7 +410,7 @@ export default async function ClientProfilePage({
 
         {/* Row 2 — work in motion: each Monday project with its brief and
             deliverables in one row (full width) */}
-        <ProjectsTile data={projectsData} brandId={b.id} brandName={b.business_name} briefs={briefsData} />
+        <ProjectsTile data={projectsData} brandId={b.id} brandName={b.business_name} briefs={briefsData} feedback={feedback} />
 
         {/* Row 3 — social: this month and next (full width) */}
         <SocialDeskTile pulse={pulseData} contractChannels={scope?.channels} />

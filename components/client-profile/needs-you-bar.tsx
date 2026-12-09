@@ -10,13 +10,17 @@
 //   • Renewal date within 60 days (from scope)
 //   • Creators changed on an upcoming shoot (last 3 days, from the Brief
 //     Tool feed), with "Update invite" right on it while the invite is behind
+//   • A project that wrapped in the last 3 weeks with no feedback asked for
+//     yet, with the Feedback button right on it
 //
 // Nothing to flag? → "All clear" state, which is intentionally quiet.
 
 import { isShootProject } from "@/lib/monday/projects";
 import Link from "next/link";
-import { CalendarCheck, Instagram, AlarmClock, CheckCircle2, Receipt, Users } from "lucide-react";
+import { CalendarCheck, Instagram, AlarmClock, CheckCircle2, Receipt, Users, MessageSquareHeart } from "lucide-react";
 import { UpdateInviteButton } from "./update-invite-button";
+import { FeedbackRequest } from "./feedback-request";
+import { projectWrapped, type FeedbackCtx } from "./projects-tile";
 import { firstNames, inviteNeedsUpdate, recentCreatorChange, shootAhead } from "@/lib/briefs/invite";
 import { easternToday } from "@/lib/scope/summary";
 import type { HubBrief } from "@/lib/briefs/fetch";
@@ -42,7 +46,13 @@ export function NeedsYouBar({
   socialdeskClientUrl,
   overdueInvoices,
   clientBoardUrl,
+  feedback,
+  brandId,
+  brandName,
 }: {
+  feedback?: FeedbackCtx;
+  brandId?: string;
+  brandName?: string;
   projects: HubProject[];
   pulse: ContentPulse;
   briefs: HubBrief[];
@@ -108,6 +118,40 @@ export function NeedsYouBar({
       external: true,
       action: behind ? <UpdateInviteButton briefId={b.id} emphasize compact /> : undefined,
     });
+  }
+
+  // Wrapped in the last 3 weeks and nobody has asked the client how it went.
+  // Billy, 2026-12-09: when a shoot is fully done, one click to send the
+  // feedback survey from the AM.
+  if (feedback && brandId && brandName) {
+    const since = now - 21 * 86400 * 1000;
+    const wrapped = projects
+      .filter((p) => isShootProject(p) && !feedback.asks[p.id] && p.status !== "Archived" && projectWrapped(p) && Date.parse(p.updatedAt) >= since)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, 2);
+    for (const p of wrapped) {
+      callouts.push({
+        tone: "info",
+        icon: <MessageSquareHeart className="h-3.5 w-3.5" />,
+        label: "Wrapped",
+        detail: p.name,
+        action: (
+          <FeedbackRequest
+            brandId={brandId}
+            brandName={brandName}
+            projectId={p.id}
+            projectName={p.name}
+            shootDate={p.shootDateIso}
+            projectAm={p.am}
+            contactName={feedback.contactName}
+            contactEmail={feedback.contactEmail}
+            asked={null}
+            ready
+            compact
+          />
+        ),
+      });
+    }
   }
 
   // Overdue invoices — $$$ first

@@ -29,6 +29,16 @@ import { ProjectComment } from "./project-comment";
 import { ShootDateRequest } from "./shoot-date-request";
 import { UpdateInviteButton } from "./update-invite-button";
 import { inviteNeedsUpdate, shootAhead } from "@/lib/briefs/invite";
+import { FeedbackRequest } from "./feedback-request";
+import type { FeedbackAsk } from "@/lib/feedback/link";
+
+// For the Feedback button on each project: who to send it to and when it
+// was last asked for.
+export type FeedbackCtx = {
+  asks: Record<string, FeedbackAsk>;
+  contactName: string | null;
+  contactEmail: string | null;
+};
 
 const BRIEF_TOOL_URL = process.env.BRIEF_TOOL_URL ?? "https://briefs.surroundingsgroup.com";
 
@@ -244,6 +254,15 @@ function shownSubitems(subitems: HubSubitem[]): ShownSub[] {
   });
 }
 
+// A project has wrapped once Monday marks it finished, or once every
+// deliverable on it is done. That is when the Feedback button stands out.
+const DELIVERED = /done|complete|approved|delivered/i;
+export function projectWrapped(p: HubProject): boolean {
+  if (["Completed", "Done", "Archived"].includes(p.status ?? "") || p.group === "Completed") return true;
+  const subs = shownSubitems(p.subitems ?? []);
+  return subs.length > 0 && subs.every((s) => DELIVERED.test(s.status ?? ""));
+}
+
 // Deliverables the brief lists that are not tied to one of the Monday
 // sub-items shown above them.
 function briefOnlyDeliverables(brief: HubBrief | undefined, subitems: HubSubitem[]): HubBriefDeliverable[] {
@@ -367,18 +386,20 @@ function WorkRow({
   brandId,
   brandName,
   links,
+  fb,
 }: {
   work: Work;
   brandId: string;
   brandName: string;
   links: BriefLinks;
+  fb: FeedbackCtx;
 }) {
   const subitems = work.p?.subitems ?? [];
   const onBrief = briefOnlyDeliverables(work.brief, subitems).length;
   // Counted the way they are listed: one per deliverable, housekeeping left out.
   const count = shownSubitems(subitems).length || onBrief;
   const line = work.p ? (
-    <ProjectLine p={work.p} brief={work.brief} brandId={brandId} count={count} />
+    <ProjectLine p={work.p} brief={work.brief} brandId={brandId} brandName={brandName} count={count} fb={fb} />
   ) : (
     <BriefLine brief={work.brief} count={count} />
   );
@@ -441,12 +462,16 @@ function ProjectLine({
   p,
   brief,
   brandId,
+  brandName,
   count,
+  fb,
 }: {
   p: HubProject;
   brief: HubBrief | undefined;
   brandId: string;
+  brandName: string;
   count: number;
+  fb: FeedbackCtx;
 }) {
   // The Brief Tool's own link when we have it; the link typed on Monday otherwise.
   const briefHref = brief?.url ?? p.briefUrl;
@@ -504,6 +529,18 @@ function ProjectLine({
       <div className="flex flex-shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-2">
         <span className="order-1 flex items-center gap-1.5 sm:order-2">
           <StatusChip status={p.status} />
+          <FeedbackRequest
+            brandId={brandId}
+            brandName={brandName}
+            projectId={p.id}
+            projectName={p.name}
+            shootDate={p.shootDateIso}
+            projectAm={p.am}
+            contactName={fb.contactName}
+            contactEmail={fb.contactEmail}
+            asked={fb.asks[p.id] ?? null}
+            ready={projectWrapped(p)}
+          />
           <ProjectComment brandId={brandId} projectId={p.id} projectName={p.name} />
         </span>
         {briefHref ? (
@@ -564,12 +601,14 @@ function WorkSection({
   brandId,
   brandName,
   links,
+  fb,
 }: {
   label: string;
   items: Work[];
   brandId: string;
   brandName: string;
   links: BriefLinks;
+  fb: FeedbackCtx;
 }) {
   if (items.length === 0) return null;
   return (
@@ -580,7 +619,7 @@ function WorkSection({
       </div>
       <ul className="divide-y divide-border rounded-md border border-border bg-secondary/20">
         {items.map((w) => (
-          <WorkRow key={w.key} work={w} brandId={brandId} brandName={brandName} links={links} />
+          <WorkRow key={w.key} work={w} brandId={brandId} brandName={brandName} links={links} fb={fb} />
         ))}
       </ul>
     </div>
@@ -592,12 +631,14 @@ export function ProjectsTile({
   brandId,
   brandName,
   briefs,
+  feedback,
 }: {
   data: ProjectsForClient;
   brandId: string;
   brandName: string;
   // This client's briefs from the Brief Tool.
   briefs: BriefsForClient;
+  feedback: FeedbackCtx;
 }) {
   const allBriefs = briefs.briefs;
   const links = linkBriefs(allBriefs, data.projects);
@@ -677,8 +718,8 @@ export function ProjectsTile({
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          <WorkSection links={links} label="Upcoming" items={upcomingWork} brandId={brandId} brandName={brandName} />
-          <WorkSection links={links} label="In progress" items={openWork} brandId={brandId} brandName={brandName} />
+          <WorkSection links={links} label="Upcoming" items={upcomingWork} brandId={brandId} brandName={brandName} fb={feedback} />
+          <WorkSection links={links} label="In progress" items={openWork} brandId={brandId} brandName={brandName} fb={feedback} />
           {recent.length > 0 ? (
             // Folded away while there is open work; shown when this is all there is.
             <details className="group/recent" open={nothingOpen}>
@@ -689,7 +730,7 @@ export function ProjectsTile({
               <div className="mt-2">
                 <ul className="divide-y divide-border rounded-md border border-border bg-secondary/20">
                   {recent.map((p) => (
-                    <WorkRow key={p.id} work={asWork(p)} brandId={brandId} brandName={brandName} links={links} />
+                    <WorkRow key={p.id} work={asWork(p)} brandId={brandId} brandName={brandName} links={links} fb={feedback} />
                   ))}
                 </ul>
               </div>
