@@ -2,8 +2,9 @@
 
 // Expanded gallery view for photo selection, like Finder's gallery: a big
 // preview, left/right to move through the shots, Select/Skip from the big view
-// (keyboard too), and a filmstrip at the bottom. Opens when a photo tile is
-// clicked in the grid.
+// or the keyboard (S select, X skip — each also jumps to the next shot so you
+// can cull in a run; re-press the same key to clear in place), and a filmstrip
+// at the bottom. Opens when a photo tile is clicked in the grid.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Layers, X } from "lucide-react";
@@ -130,7 +131,26 @@ export function PhotoLightbox({
     [picks, onPick]
   );
 
-  // Keyboard: arrows to move, s/x to select/skip, Escape to close.
+  // Tag from the keyboard: set the pick and jump to the next shot, so a run of
+  // photos can be culled without reaching for the mouse. Re-pressing the same
+  // key clears the pick in place (no jump), to fix a mistake. Clicking the
+  // on-screen Select/Skip buttons stays put (setPick), for deliberate edits.
+  const tagFromKey = useCallback(
+    (it: LightboxItem, p: FilePick) => {
+      const states = it.files.map((f) => picks[f.relativePath] ?? "none");
+      const cur: FilePick = states.every((s) => s === "select") ? "select" : states.every((s) => s === "skip") ? "skip" : "none";
+      if (cur === p) {
+        it.files.forEach((f) => onPick(f.relativePath, "none"));
+      } else {
+        it.files.forEach((f) => onPick(f.relativePath, p));
+        next();
+      }
+    },
+    [picks, onPick, next]
+  );
+
+  // Keyboard: arrows to move, S select / X skip (each jumps to the next shot),
+  // Escape to close.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Don't fire shortcuts while typing a note.
@@ -139,12 +159,12 @@ export function PhotoLightbox({
       if (e.key === "ArrowLeft") prev();
       else if (e.key === "ArrowRight") next();
       else if (e.key === "Escape") onClose();
-      else if ((e.key === "s" || e.key === "S") && item) setPick(item, "select");
-      else if ((e.key === "x" || e.key === "X") && item) setPick(item, "skip");
+      else if ((e.key === "s" || e.key === "S") && item) tagFromKey(item, "select");
+      else if ((e.key === "x" || e.key === "X") && item) tagFromKey(item, "skip");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prev, next, onClose, setPick, item]);
+  }, [prev, next, onClose, tagFromKey, item]);
 
   if (!item) return null;
   const rep = repOf(item);
@@ -193,11 +213,18 @@ export function PhotoLightbox({
             {item.isStack ? ` +${item.files.length - 1}` : ""}
           </span>
           <button type="button" onClick={() => setPick(item, "select")} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", pick === "select" ? "bg-emerald-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}>
-            <Check className="h-4 w-4" /> Select
+            <Check className="h-4 w-4" /> Select <Kbd>S</Kbd>
           </button>
           <button type="button" onClick={() => setPick(item, "skip")} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", pick === "skip" ? "bg-rose-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}>
-            <X className="h-4 w-4" /> Skip
+            <X className="h-4 w-4" /> Skip <Kbd>X</Kbd>
           </button>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-white/45">
+          <span><Kbd>S</Kbd> select</span>
+          <span><Kbd>X</Kbd> skip</span>
+          <span className="text-white/35">— each jumps to the next; re-press to clear</span>
+          <span><Kbd>←</Kbd> <Kbd>→</Kbd> move</span>
+          <span><Kbd>Esc</Kbd> close</span>
         </div>
       </div>
 
@@ -209,6 +236,15 @@ export function PhotoLightbox({
         })}
       </div>
     </div>
+  );
+}
+
+// A small keycap badge, so the viewer's shortcuts are visible instead of hidden.
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="inline-flex min-w-[1.25rem] items-center justify-center rounded border border-white/25 bg-white/10 px-1 py-0.5 font-sans text-[11px] font-semibold leading-none text-white/80">
+      {children}
+    </kbd>
   );
 }
 
