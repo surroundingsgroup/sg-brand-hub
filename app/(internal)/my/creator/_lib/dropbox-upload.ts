@@ -25,7 +25,7 @@ export type UploadTask = {
   relativePath: string; // source, within the card
   name: string;
   bytes: number;
-  destFolders: string[]; // 1, or 2 for a photo select (second is a server-side copy)
+  destFolders: string[]; // 1, or 2 for a starred keeper -> Favorites (second is a server-side copy)
   comment?: string | null; // creator note -> sidecar <name>.txt next to the file
 };
 
@@ -177,7 +177,7 @@ export class FootageUploader {
   }
 
   // Upload one file's bytes to destFolders[0], verify the hash, then copy to any
-  // extra destination folders (photo selects).
+  // extra destination folders (a starred keeper's Favorites copy).
   private async uploadOne(task: UploadTask) {
     const handle = this.handles.get(task.relativePath);
     if (!handle) throw new Error(`Missing file handle for ${task.relativePath}`);
@@ -240,7 +240,7 @@ export class FootageUploader {
       throw new Error(`Content hash mismatch for ${task.name} (upload may be corrupt)`);
     }
 
-    // Copy to any extra destination folders (photo selects).
+    // Copy to any extra destination folders (a starred keeper's Favorites copy).
     for (let i = 1; i < task.destFolders.length; i++) {
       const to = joinDropbox(this.projectPath, task.destFolders[i], task.name);
       const copy = await this.dbx(`${RPC}/files/copy_v2`, { "Content-Type": "application/json" }, JSON.stringify({ from_path: committed.path_display ?? dest0, to_path: to, autorename: true }));

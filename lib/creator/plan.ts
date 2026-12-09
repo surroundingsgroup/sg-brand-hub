@@ -350,7 +350,10 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
 
     if (f.kind === "photo") {
       const group = hdr.get(f.relativePath) ?? null;
-      // Raw photos file by source (camera vs drone); selects all land together.
+      // Unflagged "extra" photos file by source (camera vs drone) under Photos.
+      // A select does NOT also copy here: selects live only in the flat Photo
+      // Selects folder, so Photos and Photo Selects are a clean split (green =
+      // select, unflagged = extra raw, skip = not uploaded).
       const photosDest = f.isDrone ? dronePhotosFolder(initials) : cameraPhotosFolder(initials);
       if (pick === "skip") {
         items.push({ ...base, category: "Skipped", destFolders: [], upload: false, skipReason: "Marked skip", flag: "skip", hdrGroup: group });
@@ -358,7 +361,7 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
         items.push({
           ...base,
           category: "Photo Selects",
-          destFolders: [photosDest, photoSelectsFolder(initials)],
+          destFolders: [photoSelectsFolder(initials)],
           upload: true,
           flag: "select",
           hdrGroup: group,
@@ -390,8 +393,8 @@ function summarize(items: PlanItem[]): UploadPlan {
 
   for (const it of items) {
     if (it.upload) {
-      // A file copied to two folders (photo select) counts once in totals but
-      // shows in both folder summaries.
+      // A file copied to two folders (a starred keeper -> its folder + Favorites)
+      // counts once in totals but shows in both folder summaries.
       uploadFiles += 1;
       uploadBytes += it.bytes;
       for (const folder of it.destFolders) {
