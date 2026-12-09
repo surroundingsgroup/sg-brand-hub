@@ -3,7 +3,7 @@
   "regions": ["pdx1"],
   "schedules": {
     "footage-reindex": {
-      "schedule": "*/10 * * * *",
+      "schedule": "*/5 * * * *",
       "path": "/api/footage/reindex",
       "requestMethod": "GET"
     },
