@@ -20,6 +20,11 @@ const PUBLIC_PATHS = [
   // Contract-health feed for the Brief Tool (bearer secret at the route).
   "/api/contract-health",
   "/api/pto-sync", // Brief tool cron; bearer HUB_BRIEF_API_TOKEN
+  // Footage Finder reindex, run by the Vercel schedule every 10 minutes. The
+  // route itself requires Bearer CRON_SECRET (or a leadership session); without
+  // this entry the schedule's request was bounced to /login and the index
+  // never advanced (stuck since 2026-12-04).
+  "/api/footage/reindex",
   // Drafted-scope feed for the Brief Tool's morning run (same bearer secret).
   "/api/agreement-drafts",
   // Connector API for an outside assistant (its own bearer token at the route).
