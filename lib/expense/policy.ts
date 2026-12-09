@@ -71,9 +71,10 @@ export function todayEastern(now: Date = new Date()): string {
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** The note Accounting sees in the board's "Receipt check" column: what the
- *  upload says vs. what was claimed, then any policy flags. Plain text. */
-export function buildReceiptCheck(opts: {
+/** Labels of the board's "Receipt" status column (color_mm9wss5c). */
+export type ReceiptStatus = "Matches" | "Doesn't match" | "Lost receipt" | "Check by eye";
+
+type CheckOpts = {
   expenseType: string;
   amount: number;
   date: string;
@@ -82,12 +83,35 @@ export function buildReceiptCheck(opts: {
   mapsLink?: string | null;
   scan?: ReceiptScan | null;
   hasFile: boolean;
-}): string {
+  /** Why there's no receipt (only when submitted without one). */
+  lostReason?: string | null;
+};
+
+/** One-glance verdict for the "Receipt" status column. */
+export function receiptStatus(opts: CheckOpts): ReceiptStatus {
+  const { scan } = opts;
+  if (opts.expenseType === "Mileage") {
+    const implied = scan ? roundTripMiles(scan) : 0;
+    if (implied > 0) return Math.abs(implied - (opts.miles ?? 0)) <= 1 ? "Matches" : "Doesn't match";
+    return "Check by eye";
+  }
+  if (!opts.hasFile && opts.lostReason) return "Lost receipt";
+  if (scan && scan.kind === "receipt" && scan.readable && scan.total > 0) {
+    return Math.abs(opts.amount - scan.total) < 0.01 ? "Matches" : "Doesn't match";
+  }
+  return "Check by eye";
+}
+
+/** The note Accounting sees in the board's "Receipt check" column: what the
+ *  upload says vs. what was claimed, then any policy flags. Plain text. */
+export function buildReceiptCheck(opts: CheckOpts): string {
   const lines: string[] = [];
   const { scan } = opts;
   const mileage = opts.expenseType === "Mileage";
 
-  if (mileage) {
+  if (!mileage && !opts.hasFile && opts.lostReason) {
+    lines.push(`LOST RECEIPT, claimed ${usd(opts.amount)}. What happened: ${opts.lostReason}`);
+  } else if (mileage) {
     const miles = opts.miles ?? 0;
     lines.push(`Mileage: ${miles} mi round trip x ${usd(mileageRateFor(opts.date))}/mi (IRS rate on ${opts.date}) = ${usd(opts.amount)}.`);
     if (scan?.kind === "map_route" && scan.route_miles > 0) {

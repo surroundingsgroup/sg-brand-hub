@@ -72,6 +72,8 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
   const [description, setDescription] = useState("");
   const [miles, setMiles] = useState("");
   const [mapsLink, setMapsLink] = useState("");
+  const [lost, setLost] = useState(false);
+  const [lostReason, setLostReason] = useState("");
   const touched = useRef<Set<Field>>(new Set());
   const touch = (f: Field) => touched.current.add(f);
 
@@ -135,6 +137,7 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
       return;
     }
     setFile(prepared);
+    setLost(false);
     if (prepared.type.startsWith("image/")) setPreview(URL.createObjectURL(prepared));
 
     try {
@@ -169,7 +172,8 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
     e.preventDefault();
     setError(null);
     setWarning(null);
-    if (!mileage && !file) return setError("Add a photo or PDF of the receipt.");
+    if (!mileage && !file && !lost) return setError("Add a photo or PDF of the receipt.");
+    if (!mileage && !file && lost && !lostReason.trim()) return setError("Say what happened to the receipt.");
     if (mileage && !file && !mapsLink.trim()) return setError("Add a Google Maps screenshot or paste the route link.");
     if (scanState === "reading") return setError("Still reading the receipt. One moment.");
 
@@ -184,6 +188,7 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
     fd.set("mapsLink", mapsLink.trim());
     fd.set("personId", personId ?? "");
     if (file) fd.set("receipt", file);
+    if (!mileage && !file && lost) fd.set("lostReason", lostReason.trim());
     if (scan) {
       fd.set("scan", JSON.stringify(scan));
       fd.set("scanSig", scanSig);
@@ -215,6 +220,8 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
     setDescription("");
     setMiles("");
     setMapsLink("");
+    setLost(false);
+    setLostReason("");
     setFile(null);
     setPreview(null);
     setScan(null);
@@ -263,7 +270,7 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
         {/* Receipt first: reading it fills in everything below. */}
         <div>
           <label className={labelCls}>
-            Receipt or route screenshot {mileage && mapsLink.trim() ? <span className="font-normal text-muted-foreground">(optional with a link)</span> : req}
+            Receipt or route screenshot {mileage && mapsLink.trim() ? <span className="font-normal text-muted-foreground">(optional with a link)</span> : !mileage && lost ? <span className="font-normal text-muted-foreground">(lost)</span> : req}
           </label>
           <label
             htmlFor="exp-receipt"
@@ -347,6 +354,33 @@ export function ExpenseForm({ defaultName, personId }: { defaultName: string; pe
             </div>
           ) : null}
           {scanState === "failed" && scanError ? <p className="mt-2 text-[12.5px] text-muted-foreground">{scanError}</p> : null}
+
+          {!mileage && !file && scanState !== "reading" ? (
+            lost ? (
+              <div className="mt-3 rounded-lg border border-input bg-secondary/40 p-3">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="exp-lost" className="text-[13px] font-medium text-foreground">What happened to the receipt? {req}</label>
+                  <button type="button" onClick={() => { setLost(false); setLostReason(""); }} className="text-[12.5px] text-muted-foreground underline-offset-2 hover:underline">
+                    I have it
+                  </button>
+                </div>
+                <textarea
+                  id="exp-lost"
+                  value={lostReason}
+                  onChange={(e) => setLostReason(e.target.value)}
+                  rows={2}
+                  maxLength={500}
+                  className={cn(field, "h-auto py-2 leading-relaxed")}
+                  placeholder="e.g. paper receipt lost on the shoot, vendor never sent one"
+                />
+                <p className="mt-1.5 text-[12.5px] text-muted-foreground">It goes in marked Lost receipt. Accounting may follow up. A bank or card statement line works as a receipt if you have one.</p>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setLost(true)} className="mt-2 text-[12.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                Lost the receipt?
+              </button>
+            )
+          ) : null}
         </div>
 
         <div>

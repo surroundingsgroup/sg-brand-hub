@@ -39,6 +39,9 @@ const COLS = {
   // "Receipt check" (long text, added 2026-12-08): what the receipt or route
   // says vs. what was claimed, plus policy flags, for Accounting.
   check: "long_text_mm9wz74w",
+  // "Receipt" status (added 2026-12-09): Matches / Doesn't match / Lost
+  // receipt / Check by eye, so Accounting can filter and sort.
+  receipt: "color_mm9wss5c",
 } as const;
 
 function token() {
@@ -68,6 +71,7 @@ export async function createExpenseItem(opts: {
   expenseType: string;
   personId?: string | null;
   check?: string | null;
+  receiptStatus?: string | null;
 }): Promise<{ id: string }> {
   const cols: Record<string, unknown> = {
     [COLS.amount]: String(opts.amount),
@@ -77,6 +81,7 @@ export async function createExpenseItem(opts: {
     [COLS.approval]: { label: "New Request" },
   };
   if (opts.check) cols[COLS.check] = { text: opts.check.slice(0, 2000) };
+  if (opts.receiptStatus) cols[COLS.receipt] = { label: opts.receiptStatus };
   const pid = opts.personId ? Number(opts.personId) : NaN;
   if (Number.isFinite(pid)) cols[COLS.person] = { personsAndTeams: [{ id: pid, kind: "person" }] };
 

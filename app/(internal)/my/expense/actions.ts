@@ -3,7 +3,7 @@
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
 import { createExpenseItem, uploadReceipt, EXPENSE_TYPES } from "@/lib/monday/expense";
 import { scanReceipt, verifyScan, SCAN_IMAGE_TYPES } from "@/lib/expense/scan";
-import { buildReceiptCheck, mileageAmount, todayEastern, type ReceiptScan } from "@/lib/expense/policy";
+import { buildReceiptCheck, mileageAmount, receiptStatus, todayEastern, type ReceiptScan } from "@/lib/expense/policy";
 
 export type ExpenseResult = { ok: true; warning?: string } | { ok: false; error: string };
 
@@ -31,6 +31,7 @@ export async function submitExpense(formData: FormData): Promise<ExpenseResult> 
   const expenseType = String(formData.get("expenseType") ?? "").trim();
   const personId = String(formData.get("personId") ?? "").trim() || null;
   const mapsLink = String(formData.get("mapsLink") ?? "").trim();
+  const lostReason = String(formData.get("lostReason") ?? "").trim().slice(0, 500);
   const receiptEntry = formData.get("receipt");
   const receipt = receiptEntry instanceof File && receiptEntry.size > 0 ? receiptEntry : null;
   const mileage = expenseType === "Mileage";
@@ -54,7 +55,7 @@ export async function submitExpense(formData: FormData): Promise<ExpenseResult> 
   } else {
     amount = Number(String(formData.get("amount") ?? "").replace(/[^0-9.]/g, ""));
     if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Enter a valid dollar amount." };
-    if (!receipt) return { ok: false, error: "Add a photo or PDF of the receipt." };
+    if (!receipt && !lostReason) return { ok: false, error: "Add a photo or PDF of the receipt. If it's lost, say what happened to it." };
   }
 
   // What the receipt says, for Accounting. Trust the browser's copy of the
@@ -79,7 +80,7 @@ export async function submitExpense(formData: FormData): Promise<ExpenseResult> 
     }
   }
 
-  const check = buildReceiptCheck({
+  const checkOpts = {
     expenseType,
     amount,
     date,
@@ -88,7 +89,9 @@ export async function submitExpense(formData: FormData): Promise<ExpenseResult> 
     mapsLink: mapsLink || null,
     scan,
     hasFile: !!receipt,
-  });
+    lostReason: receipt ? null : lostReason || null,
+  };
+  const check = buildReceiptCheck(checkOpts);
 
   // Mileage: put the miles and rate in the description too, the way the team
   // already writes it, so it reads right on the board without the new column.
@@ -98,7 +101,7 @@ export async function submitExpense(formData: FormData): Promise<ExpenseResult> 
 
   let itemId: string;
   try {
-    const created = await createExpenseItem({ name, amount, description: fullDescription, date, expenseType, personId, check });
+    const created = await createExpenseItem({ name, amount, description: fullDescription, date, expenseType, personId, check, receiptStatus: receiptStatus(checkOpts) });
     itemId = created.id;
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Couldn't submit — try again." };
