@@ -36,7 +36,7 @@ import { ChatWidget } from "@/components/my/chat-widget";
 import { AccountsRunway } from "@/components/my/accounts-runway";
 import { loadAccountsRunway } from "@/lib/my/accounts-runway";
 import { MobileJumpBar } from "@/components/my/mobile-jump-bar";
-import { CompanyAskBar } from "@/components/my/company-ask-bar";
+import { IqLauncher } from "@/components/iq/iq-launcher";
 import { loadSalesPipeline, type SalesPipeline } from "@/lib/monday/sales-pipeline";
 import { fetchConversations } from "@/lib/chat/client";
 import { fetchMyDay, type DayEvent } from "@/lib/meetings/my-day";
@@ -132,7 +132,15 @@ export default async function MyHubPage() {
         ]}
       />
 
-      {leadership ? <CompanyAskBar /> : null}
+      <IqLauncher
+        chips={
+          leadership
+            ? ["How's the pipeline pacing this quarter?", "Which contracts renew in the next 60 days?", "Who's out this week?", "Which accounts are at risk?"]
+            : salesRole
+              ? ["Which of my deals should close this month?", "Prospects I haven't touched in 30 days", "Who's out this week?"]
+              : ["Which of my clients haven't had a shoot in 60 days?", "Who's out this week?", "What's coming up at the company?"]
+        }
+      />
 
       <RevealOnScroll />
 

@@ -2,15 +2,15 @@
 // Mobile app shell — phones only (hidden from md up, where the top nav tabs
 // take over). Gives Surroundings the shape of a native app:
 //
-//   • a bottom tab bar: Clients · Search · (+) · Me · Account
-//   • Search: a full-height sheet with instant client lookup
+//   • a bottom tab bar: Clients · IQ · (+) · Me · Account
+//   • IQ: opens Surroundings IQ full-screen (search + ask, components/iq)
 //   • (+): a quick-create action sheet
 //   • Me: your own page (My Surroundings); Account: profile, team, sign out
 //
 // Everything respects the iPhone safe areas so it sits correctly when the app
 // is added to the home screen and runs full-screen.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -26,7 +26,7 @@ import {
   LogOut,
   MoreHorizontal,
   Plus,
-  Search,
+  Sparkles,
   UserRound,
   Users,
   X,
@@ -35,8 +35,7 @@ import {
 import { toast } from "sonner";
 import { cn, initials } from "@/lib/utils";
 import { ThemeRow } from "@/components/shell/theme-toggle";
-import { ENGAGEMENT_LABELS, type EngagementType } from "@/types/brand";
-import { listClientIndex, type ClientIndexRow } from "@/app/(internal)/shell-actions";
+import { openIq } from "@/components/iq/surroundings-iq";
 
 
 // ── Bottom sheet ──────────────────────────────────────────────────────────────
@@ -197,98 +196,6 @@ function FabItem({
   );
 }
 
-// ── Search sheet ──────────────────────────────────────────────────────────────
-function SearchSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [rows, setRows] = useState<ClientIndexRow[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [q, setQ] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setQ("");
-    // Focus on the next frame so the keyboard comes up with the sheet.
-    const t = setTimeout(() => inputRef.current?.focus(), 50);
-    if (rows === null) {
-      listClientIndex()
-        .then((r) => setRows(r))
-        .catch(() => setFailed(true));
-    }
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  const results = useMemo(() => {
-    const all = rows ?? [];
-    const needle = q.trim().toLowerCase();
-    if (!needle) return all;
-    return all.filter((r) => r.name.toLowerCase().includes(needle) || (r.am ?? "").toLowerCase().includes(needle));
-  }, [rows, q]);
-
-  return (
-    <Sheet open={open} onClose={onClose} title="Find a client" full>
-      <div className="sticky top-0 z-10 bg-panel px-5 pb-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            ref={inputRef}
-            type="search"
-            inputMode="search"
-            enterKeyHint="search"
-            autoComplete="off"
-            autoCorrect="off"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Client or account manager"
-            className="h-12 w-full rounded-2xl border border-input bg-secondary/50 pl-10 pr-4 text-[16px] placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-          />
-        </div>
-      </div>
-      {failed ? (
-        <p className="px-5 py-8 text-center text-[13px] text-muted-foreground">Couldn&rsquo;t load clients. Close and try again.</p>
-      ) : rows === null ? (
-        <ul className="px-5" aria-label="Loading clients">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <li key={i} className="flex h-[60px] items-center border-b border-border/60">
-              <span className="h-3.5 w-2/3 animate-pulse rounded bg-secondary" />
-            </li>
-          ))}
-        </ul>
-      ) : results.length === 0 ? (
-        <p className="px-5 py-8 text-center text-[13px] text-muted-foreground">No clients match &ldquo;{q}&rdquo;.</p>
-      ) : (
-        <ul className="pb-4">
-          {results.map((r) => (
-            <li key={r.id}>
-              <Link
-                href={`/client/${r.id}`}
-                onClick={onClose}
-                className="flex min-h-[60px] items-center gap-3 border-b border-border/60 px-5 py-2.5 active:bg-secondary"
-              >
-                <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-secondary text-[12px] font-semibold text-secondary-foreground">
-                  {initials(r.name)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-medium text-foreground">{r.name}</span>
-                  <span className="block truncate text-[12px] text-muted-foreground">
-                    {[
-                      r.engagement ? ENGAGEMENT_LABELS[r.engagement as EngagementType] ?? r.engagement : null,
-                      r.am ? `AM ${r.am}` : "No AM",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </span>
-                <ChevronRight className="h-4 w-4 flex-shrink-0 text-muted-foreground/60" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Sheet>
-  );
-}
-
 // ── Tab bar ───────────────────────────────────────────────────────────────────
 function Tab({
   label,
@@ -326,7 +233,7 @@ function Tab({
 
 export function MobileTabBar({ email, admin = false }: { email: string; admin?: boolean }) {
   const pathname = usePathname();
-  const [sheet, setSheet] = useState<null | "search" | "create" | "me">(null);
+  const [sheet, setSheet] = useState<null | "create" | "me">(null);
   // Quick "add a to-do" from the Create (+) menu — files straight to the
   // signed-in person's My Surroundings to-do list without leaving the page.
   const [todoMode, setTodoMode] = useState(false);
@@ -383,7 +290,7 @@ export function MobileTabBar({ email, admin = false }: { email: string; admin?: 
       >
         <div className="mx-auto grid h-[60px] max-w-md grid-cols-5 items-stretch px-1">
           <Tab label="Clients" icon={<Briefcase className="h-[22px] w-[22px]" />} href="/dashboard" active={onClients && !sheet} />
-          <Tab label="Search" icon={<Search className="h-[22px] w-[22px]" />} onClick={() => setSheet("search")} active={sheet === "search"} />
+          <Tab label="IQ" icon={<Sparkles className="h-[22px] w-[22px]" />} onClick={() => { close(); openIq(); }} />
           <div className="flex items-center justify-center">
             <button
               type="button"
@@ -409,7 +316,6 @@ export function MobileTabBar({ email, admin = false }: { email: string; admin?: 
         </div>
       </nav>
 
-      <SearchSheet open={sheet === "search"} onClose={close} />
 
       {sheet === "create" ? (
         <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-label="Create">

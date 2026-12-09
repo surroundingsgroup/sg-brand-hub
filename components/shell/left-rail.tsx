@@ -4,10 +4,10 @@
 // the bottom tab bar (this whole component is hidden below md).
 //
 // Carries the real IA: My Surroundings, Clients, Account health, Team, plus
-// Search, the amber Create (+), theme, and the account menu. Each is wired to
+// Surroundings IQ (search + ask), the amber Create (+), theme, and the account menu. Each is wired to
 // the same destinations/actions as the classic nav and the mobile shell.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -19,7 +19,7 @@ import {
   CalendarDays,
   ListChecks,
   MessagesSquare,
-  Search as SearchIcon,
+  Sparkles,
   Plus,
   LogOut,
   UserRound,
@@ -29,12 +29,11 @@ import {
   Columns2,
   Sun,
   Moon,
-  X,
-  ChevronRight,
   Bell,
 } from "lucide-react";
 import { cn, initials } from "@/lib/utils";
 import { InboxCountBadge } from "@/components/shell/inbox-bell";
+import { openIq } from "@/components/iq/surroundings-iq";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,9 +41,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { listClientIndex, type ClientIndexRow } from "@/app/(internal)/shell-actions";
 import { toggleShellMode } from "@/app/(internal)/shell-mode-actions";
-import { ENGAGEMENT_LABELS, type EngagementType } from "@/types/brand";
 
 
 // ── Theme (same contract as the top-nav toggle: a class + localStorage) ──────
@@ -112,97 +109,8 @@ function RailItem({
   );
 }
 
-// ── Desktop client search (centered dialog) ──────────────────────────────────
-function RailSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [rows, setRows] = useState<ClientIndexRow[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [q, setQ] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setQ("");
-    const t = setTimeout(() => inputRef.current?.focus(), 40);
-    if (rows === null) {
-      listClientIndex()
-        .then(setRows)
-        .catch(() => setFailed(true));
-    }
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("keydown", onKey);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  const results = useMemo(() => {
-    const all = rows ?? [];
-    const needle = q.trim().toLowerCase();
-    if (!needle) return all.slice(0, 40);
-    return all.filter((r) => r.name.toLowerCase().includes(needle) || (r.am ?? "").toLowerCase().includes(needle)).slice(0, 40);
-  }, [rows, q]);
-
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-[60] hidden md:block" role="dialog" aria-modal="true" aria-label="Find a client">
-      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-black/40 animate-in fade-in duration-150" />
-      <div className="absolute left-1/2 top-[12vh] w-[min(560px,92vw)] -translate-x-1/2 overflow-hidden rounded-2xl border border-border bg-panel shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-center gap-2 border-b border-border px-4">
-          <SearchIcon className="h-4 w-4 flex-none text-muted-foreground" />
-          <input
-            ref={inputRef}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Find a client or account manager…"
-            className="h-12 w-full bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
-          />
-          <button type="button" onClick={onClose} aria-label="Close" className="flex h-7 w-7 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-secondary">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="max-h-[52vh] overflow-y-auto p-1.5">
-          {failed ? (
-            <p className="px-3 py-8 text-center text-sm text-muted-foreground">Couldn&rsquo;t load clients. Close and try again.</p>
-          ) : rows === null ? (
-            <div className="space-y-1 p-2" aria-label="Loading">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="h-10 animate-pulse rounded-lg bg-secondary" />
-              ))}
-            </div>
-          ) : results.length === 0 ? (
-            <p className="px-3 py-8 text-center text-sm text-muted-foreground">No clients match &ldquo;{q}&rdquo;.</p>
-          ) : (
-            results.map((r) => (
-              <Link
-                key={r.id}
-                href={`/client/${r.id}`}
-                onClick={onClose}
-                className="flex items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-secondary"
-              >
-                <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-secondary text-[11px] font-semibold text-secondary-foreground">
-                  {initials(r.name)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{r.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {[r.engagement ? ENGAGEMENT_LABELS[r.engagement as EngagementType] ?? r.engagement : null, r.am ? `AM ${r.am}` : "No AM"].filter(Boolean).join(" · ")}
-                  </span>
-                </span>
-                <ChevronRight className="h-4 w-4 flex-none text-muted-foreground/60" />
-              </Link>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function LeftRail({ email, admin = false }: { email: string; admin?: boolean }) {
   const pathname = usePathname();
-  const [search, setSearch] = useState(false);
   const [dark, flipTheme] = useDark();
   const name = email.split("@")[0] || "?";
 
@@ -260,8 +168,8 @@ export function LeftRail({ email, admin = false }: { email: string; admin?: bool
         <div className="my-2 h-px w-7 bg-border" aria-hidden />
 
         <div className="flex flex-col items-center gap-1">
-          <RailItem label="Search clients" onClick={() => setSearch(true)}>
-            <SearchIcon className="h-[21px] w-[21px]" strokeWidth={2} />
+          <RailItem label="Surroundings IQ  ⌘K" onClick={() => openIq()}>
+            <Sparkles className="h-[21px] w-[21px]" strokeWidth={2} />
           </RailItem>
 
           <DropdownMenu>
@@ -351,7 +259,6 @@ export function LeftRail({ email, admin = false }: { email: string; admin?: bool
         </div>
       </aside>
 
-      <RailSearch open={search} onClose={() => setSearch(false)} />
     </>
   );
 }

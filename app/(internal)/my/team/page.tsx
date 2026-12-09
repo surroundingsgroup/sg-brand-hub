@@ -18,7 +18,7 @@ import type { DirectoryRow } from "./person-row";
 
 export const dynamic = "force-dynamic";
 
-export default async function TeamDirectoryPage({ searchParams }: { searchParams?: { as_of?: string } }) {
+export default async function TeamDirectoryPage({ searchParams }: { searchParams?: { as_of?: string; q?: string } }) {
   const supabase = createSupabaseServerClient();
 
   // Optional date preview (e.g. ?as_of=2026-12-28) to see the strip on a day
@@ -179,7 +179,7 @@ export default async function TeamDirectoryPage({ searchParams }: { searchParams
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <TeamDirectoryList rows={rows} amIds={amIds} myEmail={signedInEmail} />
+        <TeamDirectoryList key={searchParams?.q ?? ""} rows={rows} amIds={amIds} myEmail={signedInEmail} initialQuery={typeof searchParams?.q === "string" ? searchParams.q.slice(0, 80) : ""} />
         <aside className="flex flex-col gap-4">
           <SideCard
             label="Birthdays"

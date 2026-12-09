@@ -13,12 +13,15 @@ export function TeamDirectoryList({
   rows,
   amIds,
   myEmail,
+  initialQuery = "",
 }: {
   rows: DirectoryRow[];
   amIds: string[];
   myEmail: string | null;
+  /** From ?q= — Surroundings IQ links a person here pre-filtered. */
+  initialQuery?: string;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const amSet = useMemo(() => new Set(amIds), [amIds]);
   const needle = q.trim().toLowerCase();
   const filtered = useMemo(() => {

@@ -5,6 +5,7 @@ import { TopNav } from "@/components/shell/top-nav";
 import { ProfileNudge } from "@/components/shell/profile-nudge";
 import { MobileTabBar } from "@/components/shell/mobile-shell";
 import { LeftRail } from "@/components/shell/left-rail";
+import { SurroundingsIQ } from "@/components/iq/surroundings-iq";
 import { getViewer } from "@/lib/access";
 import { shellMode } from "@/lib/shell/mode";
 
@@ -51,6 +52,7 @@ export default async function InternalLayout({ children }: { children: React.Rea
         {children}
       </main>
       <MobileTabBar email={email ?? ""} admin={admin} />
+      <SurroundingsIQ />
     </div>
   );
 }
