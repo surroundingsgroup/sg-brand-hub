@@ -16,9 +16,15 @@ export default async function ProposalsPage() {
 
   return (
     <PageContainer>
-      <Link href="/my/sales" className="mb-4 hidden items-center gap-1 text-[13px] text-muted-foreground hover:text-foreground md:inline-flex">
-        <ChevronLeft className="h-4 w-4" /> Sales
-      </Link>
+      <div className="mb-4 hidden items-center gap-2.5 text-[13px] md:flex">
+        <Link href="/my/pipeline" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
+          <ChevronLeft className="h-4 w-4" /> Pipeline board
+        </Link>
+        <span className="text-border">·</span>
+        <Link href="/my/sales" className="text-muted-foreground hover:text-foreground">
+          Sales
+        </Link>
+      </div>
       <div className="mb-6 flex items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground md:text-3xl">Proposals</h1>
