@@ -25,6 +25,10 @@ const PUBLIC_PATHS = [
   // this entry the schedule's request was bounced to /login and the index
   // never advanced (stuck since 2026-12-04).
   "/api/footage/reindex",
+  // Proposal nudges, run by the Vercel schedule daily (same rule: the route
+  // requires Bearer CRON_SECRET or a leadership session). Billy, 2026-12-08:
+  // switch it on.
+  "/api/proposals/nudges",
   // Drafted-scope feed for the Brief Tool's morning run (same bearer secret).
   "/api/agreement-drafts",
   // Connector API for an outside assistant (its own bearer token at the route).
