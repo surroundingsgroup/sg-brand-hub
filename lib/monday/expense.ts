@@ -36,6 +36,9 @@ const COLS = {
   approval: "status",
   person: "people",
   files: "files",
+  // "Receipt check" (long text, added 2026-12-08): what the receipt or route
+  // says vs. what was claimed, plus policy flags, for Accounting.
+  check: "long_text_mm9wz74w",
 } as const;
 
 function token() {
@@ -64,6 +67,7 @@ export async function createExpenseItem(opts: {
   date: string; // yyyy-mm-dd
   expenseType: string;
   personId?: string | null;
+  check?: string | null;
 }): Promise<{ id: string }> {
   const cols: Record<string, unknown> = {
     [COLS.amount]: String(opts.amount),
@@ -72,6 +76,7 @@ export async function createExpenseItem(opts: {
     [COLS.type]: { label: opts.expenseType },
     [COLS.approval]: { label: "New Request" },
   };
+  if (opts.check) cols[COLS.check] = { text: opts.check.slice(0, 2000) };
   const pid = opts.personId ? Number(opts.personId) : NaN;
   if (Number.isFinite(pid)) cols[COLS.person] = { personsAndTeams: [{ id: pid, kind: "person" }] };
 
