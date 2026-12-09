@@ -98,7 +98,7 @@ function termClause(v: RetainerVariant, startDate?: string | null): string {
   const commence = dated ? `${longDate(startDate!)} (the "Effective Date")` : "the Effective Date";
   const through = dated ? `, through ${longDate(termEndDate(startDate!, s.months))}` : "";
   return `SERVICE AGREEMENT TERM
-This Agreement shall commence on ${commence} and shall remain in effect for an Initial Term of ${m} months${through}, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive ${m} month Renewal Terms unless either Party provides written notice of non-renewal at least ${n} days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon at least one hundred twenty (120) days' written notice prior to the start of the Renewal Term.`;
+This Agreement shall commence on ${commence} and shall remain in effect for an Initial Term of ${m} months${through}, unless earlier terminated as provided herein. Upon expiration of the Initial Term, this Agreement will automatically renew for successive ${m} month Renewal Terms unless either Party provides written notice of non-renewal at least ${n} days prior to the end of the then-current term. The Service Provider may adjust fees for any Renewal Term upon at least thirty (30) days' written notice prior to the start of the Renewal Term.`;
 }
 
 function terminationClause(v: RetainerVariant): string {
