@@ -60,10 +60,10 @@ const KIND_META: Record<IqKind, { label: string; icon: typeof Building2; boost: 
   client: { label: "Clients", icon: Building2, boost: 8, limit: 6 },
   deal: { label: "Deals", icon: Handshake, boost: 6, limit: 5 },
   page: { label: "Pages", icon: LayoutGrid, boost: 6, limit: 5 },
-  person: { label: "People", icon: UserRound, boost: 5, limit: 4 },
+  person: { label: "People", icon: UserRound, boost: 12, limit: 4 },
   prospect: { label: "Prospects", icon: Target, boost: 3, limit: 4 },
   event: { label: "Company events", icon: CalendarDays, boost: 3, limit: 3 },
-  contact: { label: "Contacts", icon: Contact, boost: 0, limit: 5 },
+  contact: { label: "Contacts", icon: Contact, boost: -4, limit: 5 },
 };
 const DRAWER_KINDS = new Set<IqKind>(["deal", "prospect", "contact"]);
 
@@ -81,7 +81,7 @@ function scoreItem(item: IqItem, tokens: string[], full: string): number {
     if (!best) return 0;
     total += best;
   }
-  if (t === full) total += 40;
+  if (t === full) total += 25;
   else if (t.startsWith(full)) total += 18;
   return total + KIND_META[item.k].boost;
 }
@@ -529,7 +529,7 @@ export function SurroundingsIQ() {
               enterKeyHint={q && looksLikeQuestion(q) ? "send" : "search"}
               autoComplete="off"
               spellCheck={false}
-              placeholder={thread.length ? "Ask a follow-up, or search…" : "Search anything, or ask Surroundings IQ…"}
+              placeholder={thread.length ? "Ask a follow-up, or search…" : "Search or ask anything…"}
               className="h-14 w-full min-w-0 bg-transparent text-[16px] outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
             />
             {q ? (
