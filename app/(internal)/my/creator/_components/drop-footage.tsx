@@ -343,10 +343,10 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
   async function finish(uploadId: string, folderPath: string) {
     let summary: DoneSummary;
     if (plan) {
-      // Fresh upload: the plan knows the full routing, including the Photo
-      // Selects copies (a selected photo counts in both Photos and Photo
-      // Selects). The manifest only records each file's primary destination, so
-      // we use the plan here and fall back to the manifest only on resume.
+      // Fresh upload: the plan knows the full routing (a starred clip copies to
+      // both its folder and Favorites). The manifest only records each file's
+      // primary destination, so we use the plan here and fall back to the
+      // manifest only on resume.
       summary = {
         folders: plan.folders,
         uploadFiles: plan.totals.uploadFiles,

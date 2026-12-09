@@ -136,7 +136,7 @@ export function SelectionGrid({
 
       {photos.length > 0 && (
         <section>
-          <SectionHead icon={<ImageIcon className="h-4 w-4" />} title="Photos" count={photos.length} hint="Camera and drone photos. Each uploads to its Photos folder; mark selects to also copy them into Photo Selects. HDR bracket sets are grouped into one tile." />
+          <SectionHead icon={<ImageIcon className="h-4 w-4" />} title="Photos" count={photos.length} hint="Camera and drone photos. Selects go to Photo Selects; unflagged photos go to Photos; skip leaves them out. HDR bracket sets are grouped into one tile." />
           <div className="mb-3 flex flex-wrap gap-2">
             <BulkButton onClick={() => onBulkPhotos("select")}>Mark all as selects</BulkButton>
             <BulkButton onClick={() => onBulkPhotos("skip")}>Skip all</BulkButton>
