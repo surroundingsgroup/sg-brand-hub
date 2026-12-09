@@ -327,24 +327,10 @@ export function buildPlan(files: ScannedFile[], opts: PlanOptions): UploadPlan {
       // A starred keeper also copies into the Favorites folder.
       if (upload && f.starred) dest = [...dest, videoFavoritesFolder(initials)];
       items.push({ ...base, category, destFolders: dest, upload, flag, skipReason });
-
-      // Carry the Sony sidecar XML to the same folder as the clip (unless NG).
-      if (f.sidecarRelativePath) {
-        if (upload) {
-          items.push({
-            relativePath: f.sidecarRelativePath,
-            name: f.sidecarRelativePath.split("/").pop() ?? f.sidecarRelativePath,
-            bytes: f.sidecarBytes ?? 0,
-            kind: "other",
-            category: "Sidecar",
-            destFolders: dest,
-            upload: true,
-            flag: null,
-          });
-        }
-        // If the clip is NG we drop its sidecar silently (metadata of a take
-        // that is not being uploaded); it is not listed as a skipped select.
-      }
+      // The Sony sidecar .XML (camera / fps / gamma) is read at scan time to
+      // route and label the clip, but it is NOT uploaded — the team doesn't want
+      // loose .XML files cluttering the RAW folders. The metadata still rides on
+      // the clip's PlanItem and in the Supabase manifest.
       continue;
     }
 
