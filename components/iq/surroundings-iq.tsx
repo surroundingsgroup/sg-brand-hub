@@ -191,12 +191,19 @@ function AnswerBody({ text, onIqLink, onNavigate }: { text: string; onIqLink: (t
     if (prev && prev.list === isItem && prev.lines.length) prev.lines.push(body);
     else blocks.push({ list: isItem, lines: [body] });
   }
+  const shown = blocks.filter((b) => b.lines.length);
+  // A short lone line right before more content ("Contract", "Deals:") is a
+  // section label, so it reads as one rather than as a sentence.
+  const isLabel = (b: { list: boolean; lines: string[] }, i: number) =>
+    !b.list && b.lines.length === 1 && i < shown.length - 1 && b.lines[0].length <= 48 && !/[.!?,]$/.test(b.lines[0]) && !/\]\(/.test(b.lines[0]);
   return (
     <div className="space-y-2.5 text-[14.5px] leading-relaxed text-foreground/90">
-      {blocks
-        .filter((b) => b.lines.length)
-        .map((b, i) =>
-          b.list ? (
+      {shown.map((b, i) =>
+          isLabel(b, i) ? (
+            <p key={i} className="pt-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              {b.lines[0].replace(/:$/, "")}
+            </p>
+          ) : b.list ? (
             <ul key={i} className="space-y-1.5">
               {b.lines.map((l, j) => (
                 <li key={j} className="relative pl-4 before:absolute before:left-0 before:top-[0.7em] before:h-[5px] before:w-[5px] before:rounded-full before:bg-accent">
