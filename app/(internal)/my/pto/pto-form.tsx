@@ -3,7 +3,9 @@
 // The time-off request form. Posts to /api/my/pto/submit, which files the
 // request on the Monday "Time Off Request" board the way that board's own form
 // does. Hours fill in from the dates (8 a working day, 4 for a half day) and
-// can be changed, since they are what comes off the balance.
+// can be changed, since they are what comes off the balance. "Working remote"
+// (added 2026-12-09) is not time off: no hours, just the dates and where from,
+// so the manager and the team know.
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -22,9 +24,11 @@ function today(): string {
 
 
 const isHalf = (type: string) => /half/i.test(type);
+// Same rule as REMOTE in lib/monday/pto.ts (kept here so this client file does not import server code).
+const isRemote = (type: string) => /working (from home|remote)|\bremote\b/i.test(type);
 const label = (type: string) => (isHalf(type) ? "Half day" : type.replace(/\s*-\s*/, ": "));
 
-export type OtherTimeOff = { id: string; name: string; team: string | null; from: string; to: string; approved: boolean };
+export type OtherTimeOff = { id: string; name: string; team: string | null; from: string; to: string; approved: boolean; remote?: boolean };
 
 const shortDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -52,10 +56,12 @@ export function PtoForm({
   const [end, setEnd] = useState(today());
   const [typedHours, setTypedHours] = useState<string | null>(null); // null = follow the dates
   const [notes, setNotes] = useState("");
+  const [location, setLocation] = useState("");
   const [saving, setSaving] = useState(false);
   const [sent, setSent] = useState<null | { url: string; approver: string }>(null);
 
   const half = isHalf(type);
+  const remote = isRemote(type);
   const lastDay = half ? start : end;
   const span = useMemo(() => workingDays(start, lastDay), [start, lastDay]);
   const days = span.days;
@@ -65,28 +71,29 @@ export function PtoForm({
 
   // Who else is already off on these dates, same team first. This is what keeps time off from piling up on the same days.
   const overlap = useMemo(
-    () => others.filter((o) => o.from <= lastDay && o.to >= start).sort((a, b) => Number(b.team === myTeam) - Number(a.team === myTeam) || a.from.localeCompare(b.from)),
-    [others, start, lastDay, myTeam]
+    () => (remote ? [] : others.filter((o) => !o.remote && o.from <= lastDay && o.to >= start)).sort((a, b) => Number(b.team === myTeam) - Number(a.team === myTeam) || a.from.localeCompare(b.from)),
+    [others, start, lastDay, myTeam, remote]
   );
   const sameTeam = overlap.filter((o) => o.team === myTeam);
   // Time Off SOP: more than two working days off needs 30 days' notice.
   const noticeDays = Math.round((Date.parse(`${start}T12:00:00Z`) - Date.parse(`${today()}T12:00:00Z`)) / 86400000);
-  const shortNotice = !half && days > 2 && noticeDays < 30;
-  const tooEarly = !!eligibleFrom && start < eligibleFrom;
-  const overBalance = balance != null && Number(hours) > balance;
+  const shortNotice = !half && !remote && days > 2 && noticeDays < 30;
+  const tooEarly = !remote && !!eligibleFrom && start < eligibleFrom;
+  const overBalance = !remote && balance != null && Number(hours) > balance;
 
   async function submit() {
     if (!name) return void toast.error("Add your name to your profile first.");
     if (!start) return void toast.error("Pick a start date.");
     if (lastDay < start) return void toast.error("The end date can't be before the start date.");
     if (days === 0) return void toast.error("Those dates are a weekend or a company holiday. Pick working days.");
-    if (!(Number(hours) > 0)) return void toast.error("Enter the hours you are asking for.");
+    if (remote && !location.trim()) return void toast.error("Say where you will be working from.");
+    if (!remote && !(Number(hours) > 0)) return void toast.error("Enter the hours you are asking for.");
     setSaving(true);
     try {
       const res = await fetch("/api/my/pto/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, start_date: start, end_date: lastDay, hours: Number(hours), notes }),
+        body: JSON.stringify({ type, start_date: start, end_date: lastDay, hours: remote ? null : Number(hours), notes, location: remote ? location.trim() : undefined }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; monday_url?: string; approver?: string };
       if (!res.ok || !data.monday_url) {
@@ -95,6 +102,7 @@ export function PtoForm({
       }
       setSent({ url: data.monday_url, approver: data.approver ?? approver });
       setNotes("");
+      setLocation("");
       setTypedHours(null);
       toast.success("Request submitted.");
       startTransition(() => router.refresh());
@@ -131,12 +139,12 @@ export function PtoForm({
     <div className="rounded-2xl border border-border/70 bg-panel p-6 shadow-[0_1px_2px_rgba(16,10,0,0.04),0_10px_28px_-14px_rgba(16,10,0,0.14)]">
       <header className="mb-5 flex items-baseline justify-between gap-3 border-b border-border/60 pb-3">
         <div>
-          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Request time off</div>
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">{remote ? "Working remote" : "Request time off"}</div>
           <h2 className="mt-1 text-[15px] font-semibold tracking-tight">New request</h2>
         </div>
         <div className="text-right">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Hours requested</div>
-          <div className="text-[18px] font-semibold tabular-nums">{Number(hours) > 0 ? Number(hours) : 0}</div>
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{remote ? "Remote days" : "Hours requested"}</div>
+          <div className="text-[18px] font-semibold tabular-nums">{remote ? days : Number(hours) > 0 ? Number(hours) : 0}</div>
         </div>
       </header>
 
@@ -167,7 +175,7 @@ export function PtoForm({
             {name ?? "No name on your profile yet"}
           </div>
         </Field>
-        <Field label={half ? "Date" : "First day off"}>
+        <Field label={half ? "Date" : remote ? "First day remote" : "First day off"}>
           <Input
             type="date"
             value={start}
@@ -183,7 +191,7 @@ export function PtoForm({
             <Input type="number" min={0.5} max={4} step={0.5} value={hours} onChange={(e) => setTypedHours(e.target.value)} />
           </Field>
         ) : (
-          <Field label="Last day off">
+          <Field label={remote ? "Last day remote" : "Last day off"}>
             <Input
               type="date"
               value={end}
@@ -195,7 +203,11 @@ export function PtoForm({
             />
           </Field>
         )}
-        {half ? null : (
+        {remote ? (
+          <Field label="Working from" helper={`${days} working ${days === 1 ? "day" : "days"}.${holidayNote} Remote days are not time off and do not use PTO.`}>
+            <Input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={120} placeholder="City, state" />
+          </Field>
+        ) : half ? null : (
           <Field label="Hours" helper={`${days} working ${days === 1 ? "day" : "days"} at 8 hours.${holidayNote} Change it if you are taking less.`}>
             <Input type="number" min={0.5} max={Math.max(8, days * 8)} step={0.5} value={hours} onChange={(e) => setTypedHours(e.target.value)} />
           </Field>
@@ -243,7 +255,7 @@ export function PtoForm({
             ) : null}
           </div>
         ) : null}
-        <Field label="Note" span2 helper="Optional. Coverage, handoff, anything your manager should know.">
+        <Field label="Note" span2 helper={remote ? "Optional. Travel days, hours you will keep, the best way to reach you." : "Optional. Coverage, handoff, anything your manager should know."}>
           <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
         </Field>
       </div>
@@ -253,7 +265,11 @@ export function PtoForm({
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
           {saving ? "Sending, about 10 seconds" : "Submit request"}
         </Button>
-        <span className="text-[11px] text-muted-foreground">Goes onto the Monday Time Off Request board. Hours come off your balance once it is approved.</span>
+        <span className="text-[11px] text-muted-foreground">
+          {remote
+            ? "Goes to your manager on the Monday Time Off Request board and shows the team where you are. Nothing comes off your balance."
+            : "Goes onto the Monday Time Off Request board. Hours come off your balance once it is approved."}
+        </span>
       </footer>
     </div>
   );

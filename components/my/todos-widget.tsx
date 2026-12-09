@@ -343,6 +343,7 @@ export function TodosWidget({
                     {a.to && a.to !== a.from ? ` to ${fmt(a.to, true)}` : ""}
                     {a.hours != null ? ` · ${a.hours} hours` : ""}
                     {a.kind && /half/i.test(a.kind) ? " · half day" : ""}
+                    {a.kind && /working (from home|remote)|\bremote\b/i.test(a.kind) ? " · working remote" : ""}
                   </span>
                 </span>
                 <PtoDecide itemId={a.id} compact onDone={() => setDecided((cur) => ({ ...cur, [a.id]: true }))} />

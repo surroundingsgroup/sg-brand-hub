@@ -10,7 +10,7 @@ import { UserCheck, Users } from "lucide-react";
 import { PageContainer } from "@/components/shell/page-container";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getViewer } from "@/lib/access";
-import { fetchPtoRequests, fetchPtoTypes, fmtPtoDate, isApproved, isOutToday, isPending, isRejected, PTO_BOARD_URL, teamFor, type PtoRequest } from "@/lib/monday/pto";
+import { fetchPtoRequests, fetchPtoTypes, fmtPtoDate, isApproved, isOutToday, isPending, isRejected, isRemoteKind, PTO_BOARD_URL, teamFor, type PtoRequest } from "@/lib/monday/pto";
 import { PtoForm } from "./pto-form";
 import { PtoDecide } from "@/components/my/pto-decide";
 import { PtoBalances } from "@/components/pto/balances";
@@ -73,6 +73,7 @@ export default async function PTOPage({ searchParams }: { searchParams: { as?: s
       from: r.start_date as string,
       to: r.end_date ?? (r.start_date as string),
       approved: isApproved(r),
+      remote: isRemoteKind(r.kind),
       mine: !!myName && sameRequester(r.name, myName),
     }))
     .sort((a, b) => a.from.localeCompare(b.from));
@@ -104,7 +105,7 @@ export default async function PTOPage({ searchParams }: { searchParams: { as?: s
         <div className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">My Surroundings · Time off</div>
         <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-foreground md:text-[2.25rem]">Time off</h1>
         <p className="mt-2.5 max-w-prose text-[13px] leading-relaxed text-muted-foreground">
-          Ask for time off here. Your request goes to {approver} to approve, and the answer shows up below.
+          Ask for time off here, or say when you will be working remote. Your request goes to {approver} to approve, and the answer shows up below.
         </p>
         {viewer.everyone ? (
           <Link href="/accounts/pto" className="mt-3 inline-flex text-[12.5px] font-medium text-foreground underline underline-offset-4 hover:opacity-70">
@@ -185,12 +186,12 @@ export default async function PTOPage({ searchParams }: { searchParams: { as?: s
         <header className="mb-3 flex items-baseline justify-between border-b border-border/60 pb-2.5">
           <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
             <Users className="h-3.5 w-3.5" />
-            Who is out
+            Who is out or remote
           </div>
           <span className="text-[11px] text-muted-foreground">The next three months</span>
         </header>
         {whoIsOut.length === 0 ? (
-          <p className="text-[12.5px] text-muted-foreground">Nobody has time off booked in the next three months.</p>
+          <p className="text-[12.5px] text-muted-foreground">Nobody has time off or remote days booked in the next three months.</p>
         ) : (
           <ul className="divide-y divide-border/50">
             {whoIsOut.map((r) => (
@@ -204,6 +205,7 @@ export default async function PTOPage({ searchParams }: { searchParams: { as?: s
                     {fmtPtoDate(r.from)}
                     {r.to !== r.from ? ` to ${fmtPtoDate(r.to)}` : ""}
                   </span>
+                  {r.remote ? <span className="inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-medium text-sky-900">Remote</span> : null}
                   <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${r.approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{r.approved ? "Approved" : "Waiting"}</span>
                 </div>
               </li>
@@ -254,13 +256,14 @@ function RequestRow({ r, out, showName, decide }: { r: PtoRequest; out?: boolean
   const start = fmtPtoDate(r.start_date);
   const end = r.end_date && r.end_date !== r.start_date ? fmtPtoDate(r.end_date) : null;
   const dates = start ? `${start}${end ? ` to ${end}` : ""}` : "No dates on the request";
-  const detail = [/half/i.test(r.kind ?? "") ? "Half day" : null, r.hours != null ? `${r.hours} hours` : null].filter(Boolean).join(" · ");
+  const remote = isRemoteKind(r.kind);
+  const detail = remote ? "Working remote, no PTO" : [/half/i.test(r.kind ?? "") ? "Half day" : null, r.hours != null ? `${r.hours} hours` : null].filter(Boolean).join(" · ");
   return (
     <li className="flex items-start justify-between gap-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-[13px] font-medium text-foreground">{showName ? r.name : dates}</span>
-          {out ? <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-sky-900">Out now</span> : null}
+          {out ? <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-sky-900">{remote ? "Remote now" : "Out now"}</span> : null}
         </div>
         <div className="mt-0.5 text-[11.5px] text-muted-foreground">{[showName ? dates : null, detail].filter(Boolean).join(" · ")}</div>
       </div>

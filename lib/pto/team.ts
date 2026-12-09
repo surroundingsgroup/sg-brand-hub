@@ -199,7 +199,7 @@ export type OutToday = { name: string; from: string; to: string; multiDay: boole
 // light enough to run alongside the directory's other Monday fetches.
 const OUT_BOARD = "9612850479";
 
-type ActiveEntry = { name: string; from: string; to: string; id: string };
+type ActiveEntry = { name: string; from: string; to: string; id: string; remote: boolean };
 
 /** One read of the active board → approved, real time-off entries (working from
  *  home / remote and former team removed). Used by the directory strip and the
@@ -218,31 +218,37 @@ async function readActiveApproved(): Promise<ActiveEntry[]> {
   for (const it of page.items) {
     if (/test/i.test(it.name)) continue;
     if (!/^(approved|complete)$/i.test(v(it, cStatus))) continue;
-    if (/working (from home|remote)/i.test(v(it, cAway))) continue; // working, not off
+    // Working remote is working, not off: kept, but flagged, so only the "Remote today" line shows it.
+    const remote = /working (from home|remote)|\bremote\b/i.test(v(it, cAway));
     if (isFormerTeam(it.name)) continue;
     const tl = v(it, cTimeline).match(/(\d{4}-\d{2}-\d{2})\s*-\s*(\d{4}-\d{2}-\d{2})/);
     const from = tl?.[1] ?? v(it, cStart).slice(0, 10);
     if (!from) continue;
     const to = tl?.[2] ?? (v(it, cEnd).slice(0, 10) || from);
-    out.push({ name: it.name.trim(), from, to, id: it.id });
+    out.push({ name: it.name.trim(), from, to, id: it.id, remote });
   }
   return out;
 }
 
 /** Who's off today — approved time-off requests that span today. */
-export async function fetchOutToday(asOf?: string): Promise<{ ok: boolean; today: string; people: OutToday[] }> {
+export async function fetchOutToday(asOf?: string): Promise<{ ok: boolean; today: string; people: OutToday[]; remote: OutToday[] }> {
   const today = asOf ?? todayET();
   try {
     const byPerson = new Map<string, OutToday>();
+    const remoteByPerson = new Map<string, OutToday>();
     for (const e of await readActiveApproved()) {
       if (!(e.from <= today && today <= e.to)) continue;
       const row: OutToday = { name: e.name, from: e.from, to: e.to, multiDay: e.to > e.from, returns: nextWeekday(e.to), url: `https://nauticalnetwork.monday.com/boards/${OUT_BOARD}/pulses/${e.id}` };
-      const ex = byPerson.get(normName(e.name));
-      if (!ex || row.to > ex.to) byPerson.set(normName(e.name), row);
+      const map = e.remote ? remoteByPerson : byPerson;
+      const ex = map.get(normName(e.name));
+      if (!ex || row.to > ex.to) map.set(normName(e.name), row);
     }
-    return { ok: true, today, people: [...byPerson.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+    // Off beats remote when someone has both today.
+    for (const k of byPerson.keys()) remoteByPerson.delete(k);
+    const sorted = (m: Map<string, OutToday>) => [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return { ok: true, today, people: sorted(byPerson), remote: sorted(remoteByPerson) };
   } catch {
-    return { ok: false, today, people: [] };
+    return { ok: false, today, people: [], remote: [] };
   }
 }
 
@@ -253,7 +259,7 @@ export async function fetchTimeOffSoon(days = 45, asOf?: string): Promise<{ ok: 
   horizon.setUTCDate(horizon.getUTCDate() + days);
   const until = horizon.toISOString().slice(0, 10);
   try {
-    const entries = await readActiveApproved();
+    const entries = (await readActiveApproved()).filter((e) => !e.remote);
     const outMap = new Map<string, OutToday>();
     const upcoming: { name: string; from: string; to: string }[] = [];
     for (const e of entries) {

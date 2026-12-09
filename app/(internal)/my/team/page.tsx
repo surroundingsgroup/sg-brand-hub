@@ -30,7 +30,7 @@ export default async function TeamDirectoryPage({ searchParams }: { searchParams
     fetchAccountManagers().catch(() => []),
     supabase.from("team_profiles").select("*"),
     supabase.auth.getUser(),
-    fetchOutToday(asOf).catch(() => ({ ok: false as const, today: "", people: [] })),
+    fetchOutToday(asOf).catch(() => ({ ok: false as const, today: "", people: [], remote: [] })),
   ]);
 
   const amIds = amsRes.map((a) => a.id);
@@ -175,6 +175,24 @@ export default async function TeamDirectoryPage({ searchParams }: { searchParams
               </span>
             ))
           )}
+          {outToday.ok && outToday.remote.length > 0 ? (
+            <>
+              <span className="mx-2 text-muted-foreground">·</span>
+              <span className="font-medium">Remote today:</span>{" "}
+              {outToday.remote.map((p, i) => (
+                <span key={`r-${p.name}-${i}`}>
+                  {i > 0 ? <span className="text-muted-foreground">, </span> : null}
+                  <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-foreground hover:underline">{p.name}</a>
+                  {p.multiDay ? (
+                    <span className="text-muted-foreground">
+                      {" "}
+                      (through {new Date(`${p.to}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })})
+                    </span>
+                  ) : null}
+                </span>
+              ))}
+            </>
+          ) : null}
         </span>
       </div>
 

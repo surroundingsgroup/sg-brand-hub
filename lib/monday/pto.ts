@@ -126,7 +126,12 @@ export function fmtPtoDate(iso: string | null): string {
 // ---------------------------------------------------------------- the form
 
 export const HALF_DAY = /half/i;
-const FALLBACK_TYPES = ["Time off - Vacation", "Half Day"];
+/** Working remote (Billy, 2026-12-09: "can we make it so they can submit a remote option?"). Not time off: no hours,
+ *  nothing off the balance, but it goes to the manager like a request so everyone knows where the person is.
+ *  lib/pto/team.ts already leaves "working from home / remote" out of balances and the "Out today" strip. */
+export const REMOTE = /working (from home|remote)|\bremote\b/i;
+export const isRemoteKind = (kind: string | null | undefined) => REMOTE.test(kind ?? "");
+const FALLBACK_TYPES = ["Time off - Vacation", "Half Day", "Working remote"];
 
 /** The choices under "Status while away" on the board, so the form offers exactly what Monday accepts. */
 export async function fetchPtoTypes(): Promise<string[]> {
@@ -135,8 +140,9 @@ export async function fetchPtoTypes(): Promise<string[]> {
     const raw = data.boards?.[0]?.columns?.[0]?.settings_str;
     const labels = raw ? (JSON.parse(raw) as { labels?: Record<string, string> }).labels : null;
     const names = labels ? Object.values(labels).filter((n) => typeof n === "string" && n.trim()) : [];
-    // Full days first, half day second.
-    return names.length ? names.sort((a, b) => Number(HALF_DAY.test(a)) - Number(HALF_DAY.test(b))) : FALLBACK_TYPES;
+    // Full days first, then half day, then working remote.
+    const rank = (n: string) => (REMOTE.test(n) ? 2 : HALF_DAY.test(n) ? 1 : 0);
+    return names.length ? names.sort((a, b) => rank(a) - rank(b)) : FALLBACK_TYPES;
   } catch {
     return FALLBACK_TYPES;
   }
@@ -177,7 +183,7 @@ export async function submitPtoRequest(input: {
   type: string;
   startDate: string;
   endDate: string;
-  hours: number;
+  hours: number | null; // null for working remote: no hours come off the balance
   team: string;
   notes: string;
   approverMondayId?: string | null; // only when the board's own pick has to be replaced (see teamFor)
@@ -185,9 +191,9 @@ export async function submitPtoRequest(input: {
   const columnValues: Record<string, unknown> = {
     [COL.status]: { label: "New request" },
     [COL.type]: { label: input.type },
-    [COL.hours]: String(input.hours),
     [COL.dates]: { from: input.startDate, to: input.endDate },
   };
+  if (input.hours != null && input.hours > 0) columnValues[COL.hours] = String(input.hours);
   if (input.team) columnValues[COL.team] = { label: input.team };
   const person = (id: string) => ({ personsAndTeams: [{ id: Number(id), kind: "person" }] });
   if (input.requestorMondayId) columnValues[COL.requestor] = person(input.requestorMondayId);
