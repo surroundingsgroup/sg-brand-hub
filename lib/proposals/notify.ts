@@ -114,6 +114,20 @@ function chatSafe(s: string): string {
 }
 
 /** Email the rep and ping the team channel for an accepted proposal. */
+/** The title without its leading "Client | " part. Every proposal title starts
+ *  with the client name, and these emails already name the client, so the
+ *  full title read "Ikonic Yachts opened \"Ikonic Yachts | ...\"". */
+function shortTitle(p: Proposal): string {
+  const title = (p.title ?? "").trim();
+  const client = (p.client_name ?? "").trim().toLowerCase();
+  const i = title.indexOf(" | ");
+  if (i > 0 && client && title.slice(0, i).trim().toLowerCase() === client) {
+    const rest = title.slice(i + 3).trim();
+    if (rest) return rest;
+  }
+  return title;
+}
+
 export async function notifyProposalAccepted(p: Proposal, appUrl: string): Promise<void> {
   const theme = brandTheme(p.brand);
   const editorUrl = `${appUrl}/my/proposals/${p.id}`;
@@ -124,18 +138,18 @@ export async function notifyProposalAccepted(p: Proposal, appUrl: string): Promi
 
   const options = chosenOptions(p);
 
-  const subject = `Accepted: ${client} signed "${p.title}"`;
+  const subject = `Accepted: ${client} signed "${shortTitle(p)}"`;
   const optionsText = options.length
     ? `\nOptions:\n${options
         .map((o) => `${o.included ? "✓ Added" : "✗ Not added"} — ${o.label}${o.included ? ` (${money(o.amount, p.currency)}${o.recurring ? "/mo" : ""})` : ""}`)
         .join("\n")}`
     : "";
-  const text = `${who} accepted "${p.title}" for ${client}.
+  const text = `${who} accepted "${shortTitle(p)}" for ${client}.
 Investment: ${amount}${optionsText}
 Countersign: ${editorUrl}
 Client page: ${shareUrl}`;
 
-  const lines = [`<strong>${escapeHtml(who)}</strong> signed "${escapeHtml(p.title)}".`, `<strong>Investment:</strong> ${escapeHtml(amount)}`];
+  const lines = [`<strong>${escapeHtml(who)}</strong> signed "${escapeHtml(shortTitle(p))}".`, `<strong>Investment:</strong> ${escapeHtml(amount)}`];
   if (options.length) {
     const rows = options
       .map((o) =>
@@ -157,7 +171,7 @@ Client page: ${shareUrl}`;
   const chatOptions = options.length
     ? `\nOptions: ${options.map((o) => `${o.included ? "✓" : "✗"} ${chatSafe(o.label)}`).join(", ")}`
     : "";
-  const chat = `*Proposal accepted:* ${chatSafe(client)} (${theme.name})\n${chatSafe(who)} signed "${chatSafe(p.title)}" for ${amount}.${chatOptions}\n<${editorUrl}|Open to countersign>`;
+  const chat = `*Proposal accepted:* ${chatSafe(client)} (${theme.name})\n${chatSafe(who)} signed "${chatSafe(shortTitle(p))}" for ${amount}.${chatOptions}\n<${editorUrl}|Open to countersign>`;
 
   await Promise.allSettled([emailRep(p, subject, html, text, "accept notify"), postToChat(chat, "accept notify")]);
 }
@@ -177,14 +191,14 @@ export async function notifyCountersignReminder(p: Proposal, appUrl: string): Pr
   const client = p.client_name ?? "the client";
   const when = shortWhen(p.accepted_at);
 
-  const subject = `Countersign needed: ${client} signed "${p.title}"`;
-  const text = `${client} accepted "${p.title}" on ${when}, but it hasn't been countersigned yet.
+  const subject = `Countersign needed: ${client} signed "${shortTitle(p)}"`;
+  const text = `${client} accepted "${shortTitle(p)}" on ${when}, but it hasn't been countersigned yet.
 Countersign to finalize (this closes the deal): ${editorUrl}`;
   const html = emailHtml({
     themeName: theme.name,
     heading: `Countersign ${escapeHtml(client)}'s proposal`,
     lines: [
-      `<strong>${escapeHtml(client)}</strong> accepted "${escapeHtml(p.title)}" on ${escapeHtml(when)}.`,
+      `<strong>${escapeHtml(client)}</strong> accepted "${escapeHtml(shortTitle(p))}" on ${escapeHtml(when)}.`,
       `It's waiting on your countersignature to be fully executed. Countersigning also moves the deal to Won.`,
     ],
     ctaUrl: editorUrl,
@@ -203,14 +217,14 @@ export async function notifyProposalStalled(p: Proposal, appUrl: string): Promis
   const opened = shortWhen(p.first_viewed_at);
   const opens = `${p.view_count} ${p.view_count === 1 ? "open" : "opens"}`;
 
-  const subject = `Follow up: ${client} opened "${p.title}" but hasn't signed`;
-  const text = `${client} opened "${p.title}" on ${opened} (${opens}) and hasn't signed yet.
+  const subject = `Follow up: ${client} opened "${shortTitle(p)}" but hasn't signed`;
+  const text = `${client} opened "${shortTitle(p)}" on ${opened} (${opens}) and hasn't signed yet.
 A quick check-in might move it along: ${editorUrl}`;
   const html = emailHtml({
     themeName: theme.name,
     heading: `${escapeHtml(client)} hasn't signed yet`,
     lines: [
-      `<strong>${escapeHtml(client)}</strong> opened "${escapeHtml(p.title)}" on ${escapeHtml(opened)} (${escapeHtml(opens)}) but hasn't signed.`,
+      `<strong>${escapeHtml(client)}</strong> opened "${escapeHtml(shortTitle(p))}" on ${escapeHtml(opened)} (${escapeHtml(opens)}) but hasn't signed.`,
       `A quick, friendly check-in often does the trick.`,
     ],
     ctaUrl: editorUrl,
@@ -227,10 +241,10 @@ export async function notifyProposalDeclined(p: Proposal, appUrl: string): Promi
   const client = p.client_name ?? "the client";
   const reason = (p.decline_reason ?? "").trim();
 
-  const subject = `Declined: ${client} passed on "${p.title}"`;
-  const text = `${client} declined "${p.title}".${reason ? `\nReason: ${reason}` : ""}
+  const subject = `Declined: ${client} passed on "${shortTitle(p)}"`;
+  const text = `${client} declined "${shortTitle(p)}".${reason ? `\nReason: ${reason}` : ""}
 Proposal: ${editorUrl}`;
-  const lines = [`<strong>${escapeHtml(client)}</strong> declined "${escapeHtml(p.title)}".`];
+  const lines = [`<strong>${escapeHtml(client)}</strong> declined "${escapeHtml(shortTitle(p))}".`];
   if (reason) lines.push(`<strong>Reason:</strong> ${escapeHtml(reason)}`);
   const html = emailHtml({
     themeName: theme.name,
@@ -240,7 +254,7 @@ Proposal: ${editorUrl}`;
     ctaLabel: "Open the proposal",
     footer: `You can revise and resend it, or reach out to the client.`,
   });
-  const chat = `*Proposal declined:* ${chatSafe(client)} (${theme.name}) passed on "${chatSafe(p.title)}".${reason ? ` Reason: ${chatSafe(reason)}.` : ""}\n<${editorUrl}|Open the proposal>`;
+  const chat = `*Proposal declined:* ${chatSafe(client)} (${theme.name}) passed on "${chatSafe(shortTitle(p))}".${reason ? ` Reason: ${chatSafe(reason)}.` : ""}\n<${editorUrl}|Open the proposal>`;
 
   await Promise.allSettled([emailRep(p, subject, html, text, "decline notify"), postToChat(chat, "decline notify")]);
 }
