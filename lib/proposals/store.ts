@@ -16,6 +16,7 @@ import {
   isDeliverablesSection,
   normalizeContent,
   type Proposal,
+  type ProposalAgreement,
   type ProposalContent,
   type ProposalListItem,
   type ProposalSection,
@@ -255,6 +256,31 @@ export async function listProposalsForDeal(dealId: string): Promise<ProposalList
     .order("updated_at", { ascending: false });
   if (error) throw new Error(error.message);
   return (data ?? []).map(rowToListItem);
+}
+
+// Proposals for a deal, lean + with the share token, for the client profile's
+// Agreement tile. Newest first; the caller surfaces the signed one.
+export async function listDealAgreements(dealId: string): Promise<ProposalAgreement[]> {
+  const db = createSupabaseServerClient();
+  const { data, error } = await db
+    .from("proposals")
+    .select("id, title, status, share_token, total, recurring_total, currency, sent_at, accepted_at, countersigned_at, updated_at")
+    .eq("deal_id", dealId)
+    .order("updated_at", { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((r: any) => ({
+    id: r.id,
+    title: r.title,
+    status: r.status as ProposalStatus,
+    shareToken: r.share_token,
+    total: Number(r.total) || 0,
+    recurringTotal: Number(r.recurring_total) || 0,
+    currency: r.currency ?? "USD",
+    sentAt: r.sent_at ?? null,
+    acceptedAt: r.accepted_at ?? null,
+    countersignedAt: r.countersigned_at ?? null,
+    updatedAt: r.updated_at,
+  }));
 }
 
 export async function getProposal(id: string): Promise<Proposal | null> {

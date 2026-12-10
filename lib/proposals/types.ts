@@ -155,6 +155,22 @@ export type ProposalListItem = {
   updated_at: string;
 };
 
+// A proposal as surfaced on the client profile's Agreement tile: enough to show
+// its state and link straight to the client-facing share page (the agreement).
+export type ProposalAgreement = {
+  id: string;
+  title: string;
+  status: ProposalStatus;
+  shareToken: string;
+  total: number;
+  recurringTotal: number;
+  currency: string;
+  sentAt: string | null;
+  acceptedAt: string | null;
+  countersignedAt: string | null;
+  updatedAt: string;
+};
+
 // Aggregated per-section engagement for the internal tracking view.
 export type SectionEngagement = {
   sectionId: string;

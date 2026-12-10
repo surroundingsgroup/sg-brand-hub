@@ -37,6 +37,8 @@ import { ContactTile } from "@/components/client-profile/contact-tile";
 import { NeedsYouBar } from "@/components/client-profile/needs-you-bar";
 import { OnboardingTile } from "@/components/client-profile/onboarding-tile";
 import { loadOnboardingChecklist } from "@/lib/onboarding/checklist";
+import { AgreementTile } from "@/components/client-profile/agreement-tile";
+import { listDealAgreements } from "@/lib/proposals/store";
 import { fetchClientLifecycle } from "@/lib/meetings/calendar";
 import { AllocationTile } from "@/components/client-profile/allocation-tile";
 import { boardHoursFor, fetchBoardAllocations } from "@/lib/allocations/board-hours";
@@ -134,6 +136,13 @@ export default async function ClientProfilePage({
   if (!brand) notFound();
   const b = brand as Brand;
   const logoCount = (logos ?? []).length;
+
+  // Proposals/agreements for this client, from the deal that opened them. Lets
+  // the AM pull up the signed agreement straight from the client page. Keyed on
+  // the brand's source deal; best-effort so it never breaks the page.
+  const agreements = b.source_deal_id
+    ? await listDealAgreements(b.source_deal_id).catch(() => [])
+    : [];
 
   // A still-in-review intake that looks like a client we already have (e.g. the
   // client filled the public intake AFTER the deal closed and the Won build had
@@ -412,6 +421,9 @@ export default async function ClientProfilePage({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5">
         {/* Onboarding — is everything set up for this client? (full width) */}
         {showOnboarding ? <OnboardingTile brandId={b.id} checklist={onboarding} /> : null}
+
+        {/* Agreement — the signed proposal(s), one click to the contract (full width) */}
+        {agreements.length > 0 ? <AgreementTile agreements={agreements} /> : null}
 
         {/* Brand intake: "did this client get the brand form, and is it in?"
             New clients until it's in, and any client it was sent to. Sits
