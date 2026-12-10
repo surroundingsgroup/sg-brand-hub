@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2, Bold, Italic, Underline } from "lucide-react";
 import { polishSectionAction } from "@/app/(internal)/my/proposals/actions";
 import { computeTotals, money } from "@/lib/proposals/totals";
-import { parseBody } from "@/lib/proposals/richtext";
+import { parseBody, toggleInlineMarker } from "@/lib/proposals/richtext";
 import { renderInline } from "@/components/proposals/inline-text";
 import { statementOfWork, inferKindFromTerms, serviceTermLine, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
 import { brandTheme } from "@/lib/proposals/branding";
@@ -187,24 +187,38 @@ export function SectionsEditor({ sections, onChange }: { sections: ProposalSecti
 
   const update = (i: number, patch: Partial<ProposalSection>) => onChange(sections.map((s, j) => (j === i ? { ...s, ...patch } : s)));
 
-  // Wrap the textarea's current selection in a marker pair (e.g. ** ** for bold).
-  // With no selection it drops an empty pair and parks the caret inside, so the
-  // rep can type into it. Restores focus/selection after React re-renders.
+  // Apply a format marker (** bold, * italic, __ underline) to the textarea's
+  // selection. With no selection it drops an empty pair and parks the caret
+  // inside. With a selection it formats line by line (toggleInlineMarker) so the
+  // markers never cross a line break and bullets stay bullets, and re-pressing
+  // the same button toggles it off. Restores focus/selection after re-render.
   const wrapSelection = (i: number, s: ProposalSection, marker: string) => {
     const ta = bodyRefs.current[s.id];
     if (!ta) return;
     const start = ta.selectionStart ?? s.body.length;
     const end = ta.selectionEnd ?? start;
-    const inner = s.body.slice(start, end);
-    const next = s.body.slice(0, start) + marker + inner + marker + s.body.slice(end);
+
+    if (start === end) {
+      const next = s.body.slice(0, start) + marker + marker + s.body.slice(end);
+      update(i, { body: next });
+      const caret = start + marker.length;
+      requestAnimationFrame(() => {
+        const el = bodyRefs.current[s.id];
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(caret, caret);
+      });
+      return;
+    }
+
+    const formatted = toggleInlineMarker(s.body.slice(start, end), marker);
+    const next = s.body.slice(0, start) + formatted + s.body.slice(end);
     update(i, { body: next });
-    const selStart = start + marker.length;
-    const selEnd = selStart + inner.length;
     requestAnimationFrame(() => {
       const el = bodyRefs.current[s.id];
       if (!el) return;
       el.focus();
-      el.setSelectionRange(selStart, selEnd);
+      el.setSelectionRange(start, start + formatted.length);
     });
   };
   const remove = (i: number) => onChange(sections.filter((_, j) => j !== i));
