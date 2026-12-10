@@ -243,6 +243,7 @@ export const DEAL_COLS = {
   lostReason: "color_mm9j7p9z",
   primaryContact: "board_relation_mkv5f97s", // → Contacts board 9889822568 (the POC)
   verticalType: "dropdown_mm96v0nb", // granular company type within the vertical
+  proposalLink: "link_mm987yty", // "Proposal Link" — set to the native proposal's share URL
   handoff: "link_mm9873c1", // "➕ Handoff" — set by the Won pipeline (read-only here)
   approval: APPROVAL_COL, // Approval (In Review / Approved) — Approved moves it out of Deal Intake
   availability: "color_mm99y5n5", // 📅 Availability Request status (read-only here)
@@ -263,7 +264,7 @@ export const DEAL_OPTIONS = {
   lostReason: ["Price / Budget", "Timing / Not now", "Went with competitor", "No response / Ghosted", "Not a fit", "Lost to in-house", "Other"],
 } as const;
 
-export type DealField = "name" | "stage" | "value" | "prob" | "close" | "dealType" | "leadSource" | "vertical" | "verticalType" | "rank" | "brand" | "service" | "company" | "property" | "owner" | "nextStep" | "nextStepDate" | "lostReason" | "primaryContact";
+export type DealField = "name" | "stage" | "value" | "prob" | "close" | "dealType" | "leadSource" | "vertical" | "verticalType" | "rank" | "brand" | "service" | "company" | "property" | "owner" | "nextStep" | "nextStepDate" | "lostReason" | "primaryContact" | "proposalLink";
 
 export type DealDetail = {
   id: string;
@@ -489,6 +490,15 @@ function columnValueFor(field: DealField, value: unknown): Record<string, unknow
     case "primaryContact":
       // board_relation (connect boards) — link one Contacts-board item, or clear.
       return { [DEAL_COLS.primaryContact]: value ? { item_ids: [Number(value)] } : { item_ids: [] } };
+    case "proposalLink": {
+      // link column — expects { url, text }. Accepts a { url, text? } object or a
+      // bare URL string; an empty value clears it.
+      const v =
+        typeof value === "string"
+          ? { url: value, text: "Proposal" }
+          : (value as { url?: string; text?: string } | null | undefined);
+      return { [DEAL_COLS.proposalLink]: v?.url ? { url: v.url, text: v.text || "Proposal" } : {} };
+    }
   }
 }
 

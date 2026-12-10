@@ -61,6 +61,26 @@ function termsNote(p: Proposal): string {
   return "";
 }
 
+// The client-facing share URL for a proposal.
+function proposalShareUrl(p: Proposal): string {
+  return `${APP_URL.replace(/\/$/, "")}/share/proposal/${p.share_token}`;
+}
+
+// Write the proposal's share URL into the deal's "Proposal Link" column on the
+// Monday Deals board, so the agreement is one click away from the pipeline (and
+// available to anything downstream that reads the deal — the client board, the
+// Closed-Won handoff). Best-effort: a proposal is built from a deal so deal_id
+// is a Monday item id, but Monday being down must never fail the proposal op.
+// Awaited so the serverless function doesn't terminate before the write lands.
+async function syncProposalLinkToDeal(p: Proposal): Promise<void> {
+  if (!/^\d+$/.test(p.deal_id)) return;
+  try {
+    await setDealField(p.deal_id, "proposalLink", { url: proposalShareUrl(p), text: "Proposal" });
+  } catch (e) {
+    console.error(`[proposal] failed to write Proposal Link to deal ${p.deal_id}: ${(e as Error).message}`);
+  }
+}
+
 async function requireSales(): Promise<{ ok: true; email: string; name: string } | { ok: false; error: string }> {
   const supabase = createSupabaseServerClient();
   const user = await currentUser(supabase);
@@ -85,6 +105,8 @@ export async function createProposalFromDealAction(
   if (!/^\d+$/.test(dealId)) return { ok: false, error: "Invalid deal." };
   try {
     const proposal = await createProposalFromDeal(dealId, { templateId: templateId ?? null, brand: brand ?? null, brief: (brief ?? "").trim().slice(0, 2000) || null, createdBy: gate.email });
+    // Surface the new proposal on the Monday deal right away (best-effort).
+    await syncProposalLinkToDeal(proposal);
     revalidatePath("/my/proposals");
     return { ok: true, id: proposal.id };
   } catch (e) {
@@ -225,6 +247,10 @@ export async function markSentAction(
           greetingName: greetingFor(proposal, opts.recipient),
         })
       : { sent: false, reason: "not_requested" };
+
+    // Make sure the sent proposal's link is on the deal (best-effort; no-op if
+    // it was already written at create).
+    await syncProposalLinkToDeal(proposal);
 
     let stageAdvanced = false;
     try {
