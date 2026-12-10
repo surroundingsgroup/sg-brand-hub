@@ -90,6 +90,13 @@ export type Proposal = {
   client_contact_name: string | null;
   client_contact_email: string | null;
 
+  // An optional second contact — an additional person the proposal email is sent
+  // to alongside the primary contact (e.g. two decision-makers on the client
+  // side). Receives the email only; it does not sign. The signer (below) still
+  // drives the accept page.
+  secondary_contact_name: string | null;
+  secondary_contact_email: string | null;
+
   // Signer, when the point of contact is not the one who signs. Optional; the
   // accept page pre-fills with the signer (falling back to the contact), and the
   // actual typed signature is still recorded in accepted_by_name / signature_name.
