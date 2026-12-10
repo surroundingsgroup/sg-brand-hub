@@ -1,7 +1,7 @@
 import { Document, Page, View, Text, StyleSheet, Font } from "@react-pdf/renderer";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { computeTotals, isIncluded, money } from "@/lib/proposals/totals";
-import { parseBody, type BodyBlock } from "@/lib/proposals/richtext";
+import { parseBody, parseInline, type BodyBlock } from "@/lib/proposals/richtext";
 import type { Proposal, ProposalLineItem } from "@/lib/proposals/types";
 import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 
@@ -266,9 +266,35 @@ function fmtPdfDay(ymd: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
 }
 
+// Built-in PDF font variants — no registration needed (AFM-metric standard
+// fonts). Underline is a style, not a font.
+function helv(bold: boolean, italic: boolean): string {
+  if (bold && italic) return "Helvetica-BoldOblique";
+  if (bold) return "Helvetica-Bold";
+  if (italic) return "Helvetica-Oblique";
+  return "Helvetica";
+}
+
+// Render a block's text as inline <Text> runs honoring **bold** / *italic* /
+// __underline__. baseBold keeps an already-bold block (a heading label) bold
+// while still layering italic/underline on top.
+function inlinePdf(text: string, baseBold = false) {
+  return parseInline(text).map((t, i) => (
+    <Text
+      key={i}
+      style={{
+        fontFamily: helv(!!t.bold || baseBold, !!t.italic),
+        textDecoration: t.underline ? "underline" : "none",
+      }}
+    >
+      {t.text}
+    </Text>
+  ));
+}
+
 function pdfBlock(b: BodyBlock, key: string, accent: string) {
-  if (b.kind === "label") return <Text key={key} style={[styles.bodyLabel, { color: accent }]}>{b.text}</Text>;
-  if (b.kind === "para") return <Text key={key} style={styles.bodyPara}>{b.text}</Text>;
-  if (b.level === 1) return <Text key={key} style={styles.bullet1}>{`–  ${b.text}`}</Text>;
-  return <Text key={key} style={styles.bullet0}>{`•  ${b.text}`}</Text>;
+  if (b.kind === "label") return <Text key={key} style={[styles.bodyLabel, { color: accent }]}>{inlinePdf(b.text, true)}</Text>;
+  if (b.kind === "para") return <Text key={key} style={styles.bodyPara}>{inlinePdf(b.text)}</Text>;
+  if (b.level === 1) return <Text key={key} style={styles.bullet1}>{"–  "}{inlinePdf(b.text)}</Text>;
+  return <Text key={key} style={styles.bullet0}>{"•  "}{inlinePdf(b.text)}</Text>;
 }

@@ -5,6 +5,7 @@ import { getProposalByToken } from "@/lib/proposals/store";
 import { brandFormNeededForProposal } from "@/lib/intake/deal";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { parseBody } from "@/lib/proposals/richtext";
+import { renderInline } from "@/components/proposals/inline-text";
 import { ViewPing, InvestmentAndAccept, SectionDwellTracker } from "./proposal-actions";
 
 export const dynamic = "force-dynamic";
@@ -220,14 +221,14 @@ function SectionBody({ body, ink, muted, accent, headingColor }: { body: string;
         if (b.kind === "label") {
           return (
             <div key={i} className={i === 0 ? "text-[15px] font-bold" : "mt-7 text-[15px] font-bold"} style={{ color: headingColor }}>
-              <span className="inline-block border-b-2 pb-1" style={{ borderColor: accent }}>{b.text}</span>
+              <span className="inline-block border-b-2 pb-1" style={{ borderColor: accent }}>{renderInline(b.text)}</span>
             </div>
           );
         }
         if (b.kind === "para") {
           return (
             <p key={i} className={i === 0 ? "text-[16px] leading-[1.75] md:text-[17px]" : "mt-4 text-[16px] leading-[1.75] md:text-[17px]"} style={{ color: ink, opacity: 0.9 }}>
-              {b.text}
+              {renderInline(b.text)}
             </p>
           );
         }
@@ -235,7 +236,7 @@ function SectionBody({ body, ink, muted, accent, headingColor }: { body: string;
         return (
           <div key={i} className={`flex gap-3 ${i === 0 ? "" : "mt-2.5"} ${sub ? "ml-7" : "ml-1"}`}>
             <span className="mt-[9px] flex-none rounded-full" style={{ width: sub ? 5 : 6, height: sub ? 5 : 6, backgroundColor: sub ? muted : accent }} />
-            <span className={sub ? "text-[15px] leading-[1.6]" : "text-[16px] leading-[1.65]"} style={{ color: ink, opacity: sub ? 0.82 : 0.92 }}>{b.text}</span>
+            <span className={sub ? "text-[15px] leading-[1.6]" : "text-[16px] leading-[1.65]"} style={{ color: ink, opacity: sub ? 0.82 : 0.92 }}>{renderInline(b.text)}</span>
           </div>
         );
       })}
