@@ -146,11 +146,14 @@ export function availabilityNote(av: CreatorAvailability, dates: string[]): stri
   const lines: string[] = [];
   for (const date of dates) {
     if (!av.dates.includes(date)) continue;
-    const names = availableOn(av, date);
+    const s = summarizeDay(av, date);
     const label = dayLabel(date);
-    if (names.length) {
-      const who = joinNames(names);
-      lines.push(`${who} ${names.length === 1 ? "looks" : "look"} open on ${label}. Can we assign ${names.length === 1 ? "them" : "one of them"}?`);
+    const onCall = s.onCall.length ? `${joinNames(s.onCall)} ${s.onCall.length === 1 ? "is" : "are"} on call` : "";
+    if (s.open.length) {
+      const who = joinNames(s.open);
+      lines.push(`${who} ${s.open.length === 1 ? "looks" : "look"} open on ${label}${onCall ? ` (${onCall})` : ""}. Can we assign ${s.open.length + s.onCall.length === 1 ? "them" : "one of them"}?`);
+    } else if (onCall) {
+      lines.push(`${onCall} on ${label}. Can we assign ${s.onCall.length === 1 ? "them" : "one of them"}?`);
     } else {
       const next = nextOpenDay(av, date);
       lines.push(

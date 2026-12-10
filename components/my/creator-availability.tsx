@@ -95,7 +95,7 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
               className={cn(
                 "flex h-7 w-full min-w-[30px] items-center justify-center rounded-md border text-[10.5px] font-semibold transition-transform hover:scale-[1.06]",
                 CELL[st],
-                d === selected && "ring-2 ring-foreground/70 ring-offset-1 ring-offset-panel"
+                d === selected && (st === "weekend" ? "bg-foreground/[0.05]" : "ring-2 ring-foreground/70 ring-offset-1 ring-offset-panel")
               )}
             >
               {st === "shoot" && shoots > 1 ? shoots : st === "travel" ? <Plane className="h-3 w-3" /> : st === "off" && items.some((i) => i.pending) ? "?" : null}
