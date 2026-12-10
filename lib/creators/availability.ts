@@ -165,7 +165,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
 
     // The roster (CREATOR_ROSTER): in-house first, then contractors, in that order.
     const rows = new Map<string, CreatorRow>();
-    for (const c of CREATOR_ROSTER) rows.set(c.name.toLowerCase(), { name: c.name, group: c.group, region: c.region, days: {} });
+    for (const c of CREATOR_ROSTER) rows.set(c.name.toLowerCase(), { name: c.name, group: c.group, region: c.region, suggest: c.suggest !== false, days: {} });
     const inHouse = CREATOR_ROSTER.filter((c) => c.group === "in_house").map((c) => c.name);
     const inWindow = new Set(dates);
     // Anyone not on the roster (an occasional helper) is left off the grid.
@@ -263,7 +263,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
   }
 }
 
-const cached = unstable_cache(build, ["creator-availability-v3"], { revalidate: 300, tags: ["creator-availability"] });
+const cached = unstable_cache(build, ["creator-availability-v4"], { revalidate: 300, tags: ["creator-availability"] });
 
 /** `from` (YYYY-MM-DD, Eastern; default today) for `days` days (1–62). Cached five minutes. */
 export async function loadCreatorAvailability(from?: string | null, days = 14): Promise<CreatorAvailability> {

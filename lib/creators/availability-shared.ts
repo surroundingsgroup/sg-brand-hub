@@ -29,9 +29,11 @@ export type Region = "tampa" | "south_florida";
  * own section, and only their booked days say anything. Names match Monday's
  * Deliverable Owner names. Anyone else on a shoot is left off.
  */
-export const CREATOR_ROSTER: { name: string; group: CreatorGroup; region: Region }[] = [
+export const CREATOR_ROSTER: { name: string; group: CreatorGroup; region: Region; suggest?: false }[] = [
   { name: "Austin Tompkins", group: "in_house", region: "tampa" },
-  { name: "Billy Pavlock", group: "in_house", region: "tampa" },
+  // Last resort only (Billy, 2026-12-10): his shoots show, his free days don't,
+  // and he's never named as open or on call in a suggestion.
+  { name: "Billy Pavlock", group: "in_house", region: "tampa", suggest: false },
   { name: "Granger Smith", group: "in_house", region: "tampa" },
   { name: "Kyle Daniels", group: "in_house", region: "tampa" },
   { name: "Nick Nunez", group: "in_house", region: "south_florida" },
@@ -47,6 +49,8 @@ export type CreatorRow = {
   name: string;
   group: CreatorGroup;
   region: Region;
+  /** False: never suggested (blank free days, left out of "open" and the note). */
+  suggest: boolean;
   days: Record<string, DayItem[]>;
 };
 
@@ -138,7 +142,9 @@ export function summarizeDay(av: CreatorAvailability, date: string, region?: Reg
       s.holds.push({ name: c.name, items: items.filter((i) => i.kind === "hold") });
       continue;
     }
-    if (c.group === "contractor") continue; // a contractor's empty day says nothing about them
+    // A contractor's empty day says nothing about them, and a last-resort
+    // creator is never suggested.
+    if (c.group === "contractor" || !c.suggest) continue;
     if (st === "oncall") s.onCall.push(c.name);
     else if (st === "open") s.open.push(c.name);
   }

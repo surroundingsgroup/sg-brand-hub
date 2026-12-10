@@ -115,8 +115,9 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
           scope="row"
           className={cn(
             "py-[3px] pr-2 text-left font-semibold whitespace-nowrap md:pr-3",
-            contractor ? "text-[12px] text-muted-foreground" : "text-[13px] text-foreground"
+            contractor ? "text-[12px] text-muted-foreground" : c.suggest ? "text-[13px] text-foreground" : "text-[13px] text-muted-foreground"
           )}
+          title={c.suggest ? undefined : "Last resort: only booked days show"}
         >
           {first}
           {contractor ? <span className="ml-1 text-[10.5px] font-normal">{rest.join(" ").slice(0, 1)}.</span> : null}
@@ -129,8 +130,9 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
         {av.dates.map((d, i) => {
           const items = c.days[d] ?? [];
           let st = statusFor(items, d);
-          // A contractor's empty day says nothing about them: leave it blank.
-          if (contractor && st === "open") st = "weekend";
+          // A contractor's empty day says nothing about them, and a last-resort
+          // creator's free days aren't offered: leave them blank.
+          if ((contractor || !c.suggest) && st === "open") st = "weekend";
           const blank = st === "weekend";
           const shoots = items.filter((i) => i.kind === "shoot").length;
           const title = items.length ? items.map((i) => `${i.label}${i.time ? ` ${i.time}` : ""}${i.pending ? " (requested)" : ""}`).join(" · ") : st === "open" ? "Open" : "";
