@@ -288,9 +288,19 @@ export function buildIntakeColumnValues(brand: {
 // ---------- Subitem template ----------
 
 /**
- * The 7 standard sub-items every Video Assets project gets. These match
- * the pattern observed on working items on the All Projects board (Wylden,
- * Moore Yacht Sales, Nautical Studios, etc.).
+ * The 4 standard sub-items every Video Assets project gets. Per Billy
+ * 2026-12-09:
+ *  • One version per deliverable, not two — the `#1/#2` pairs for the
+ *    Reel End Card and Main Video End Card collapsed to a single item
+ *    each. Lower-third 16x9 + 9x16 stay separate because those are
+ *    aspect-ratio variants (not duplicates).
+ *  • "Project Setup" removed — requesting the project IS the setup, so
+ *    tracking a separate line for it was redundant.
+ *
+ * Each sub-item is tagged with Type = "Brand Guidelines" (Monday subitem
+ * column `dup__of_auto_schedule`). These aren't footage/shoot subitems,
+ * they're brand-guideline deliverables; the default "Footage" bucket on
+ * the My Surroundings creator view was misclassifying them.
  *
  * Historically, a Monday automation ("when Trigger Subitems changes to
  * Done → copy sub-items from a per-client Creative Assets Kit template")
@@ -302,19 +312,21 @@ export function buildIntakeColumnValues(brand: {
  * no per-client Monday setup required.
  */
 export const VIDEO_ASSETS_SUBITEMS = [
-  "Project Setup",
-  "Social Media Reel End Card #1",
-  "Social Media Reel End Card #2",
+  "Social Media Reel End Card",
   "Client Lower Third Title 16x9 Format",
   "Client Lower Third Title 9x16 Format",
-  "Main Video End Card #1",
-  "Main Video End Card #2",
+  "Main Video End Card",
 ] as const;
 
+// Subitem Type column (`dup__of_auto_schedule`) label for these items.
+// Shared by lib/creator/* under COL_TYPE.
+const VIDEO_ASSETS_SUBITEM_TYPE = "Brand Guidelines";
+
 /**
- * Create the 7 standard Video Assets sub-items under a parent item.
- * Fires them in parallel — Monday accepts concurrent create_subitem calls
- * against the same parent. Returns the created IDs in name order.
+ * Create the 4 standard Video Assets sub-items under a parent item,
+ * each tagged with Type = "Brand Guidelines". Fires them in parallel —
+ * Monday accepts concurrent create_subitem calls against the same
+ * parent. Returns the created IDs in name order.
  *
  * Best-effort: individual failures are logged but don't block the others.
  */
@@ -323,7 +335,13 @@ export async function createVideoAssetsSubitems(
 ): Promise<{ created: number; failed: number; ids: string[] }> {
   const results = await Promise.allSettled(
     VIDEO_ASSETS_SUBITEMS.map((name) =>
-      createSubitem({ parentItemId, itemName: name })
+      createSubitem({
+        parentItemId,
+        itemName: name,
+        columnValues: {
+          dup__of_auto_schedule: { label: VIDEO_ASSETS_SUBITEM_TYPE },
+        },
+      })
     )
   );
   const ids: string[] = [];
