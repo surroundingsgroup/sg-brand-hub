@@ -1,0 +1,165 @@
+// Creator availability: the pieces the server loader and the browser both use
+// (types, the status of a creator's day, the day summary, and the note an AM
+// drops into a request). No server imports here.
+//
+// Billy, 2026-12-10: AMs need to see which creators are open on which dates,
+// so a request can say "we noticed Granger and Kyle are open that day, can we
+// assign them?" The source is the All Projects board (the same sub-items its
+// Workload view reads) plus approved time off. See lib/creators/availability.ts.
+
+export type DayKind = "shoot" | "hold" | "travel" | "off" | "oncall";
+
+export type DayItem = {
+  kind: DayKind;
+  /** What it is, e.g. "Bayliner Boats", "Travel to St Barts", "PTO". */
+  label: string;
+  /** "9:00 AM" when the board has a start time. */
+  time: string | null;
+  url: string | null;
+  /** Time off that is requested but not approved yet. */
+  pending?: boolean;
+};
+
+export type CreatorRow = {
+  name: string;
+  /** On the production team (their days count toward "open"). Others shoot now
+   *  and then (freelancers, leadership); they only show when they're booked. */
+  core: boolean;
+  days: Record<string, DayItem[]>;
+};
+
+export type CreatorAvailability = {
+  ok: boolean;
+  error?: string;
+  /** YYYY-MM-DD, Eastern. */
+  dates: string[];
+  creators: CreatorRow[];
+  /** Shoots on the board with no creator on them yet, by date. */
+  unassigned: Record<string, DayItem[]>;
+  generatedAt: string;
+};
+
+export type DayStatus = "open" | "oncall" | "hold" | "shoot" | "travel" | "off" | "weekend";
+
+const PRECEDENCE: DayKind[] = ["off", "travel", "shoot", "hold", "oncall"];
+
+export function isWeekend(date: string): boolean {
+  const d = new Date(`${date}T12:00:00Z`).getUTCDay();
+  return d === 0 || d === 6;
+}
+
+export function statusFor(items: DayItem[] | undefined, date: string): DayStatus {
+  const list = items ?? [];
+  for (const k of PRECEDENCE) {
+    if (list.some((i) => i.kind === k && !i.pending)) return k;
+  }
+  if (list.some((i) => i.kind === "off" && i.pending)) return "off";
+  return isWeekend(date) ? "weekend" : "open";
+}
+
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Thu, Dec 18" — from the date string alone, so server and browser agree. */
+export function dayLabel(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  return `${DOW[d.getUTCDay()]}, ${MON[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+export function dowShort(date: string): string {
+  return DOW[new Date(`${date}T12:00:00Z`).getUTCDay()];
+}
+export function dayNum(date: string): number {
+  return new Date(`${date}T12:00:00Z`).getUTCDate();
+}
+
+export const firstName = (s: string) => s.trim().split(/\s+/)[0] ?? s;
+
+/** "Granger, Kyle and Nick" */
+export function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+export type DaySummary = {
+  date: string;
+  weekend: boolean;
+  open: string[];
+  onCall: string[];
+  booked: { name: string; core: boolean; items: DayItem[] }[];
+  holds: { name: string; items: DayItem[] }[];
+  travel: { name: string; items: DayItem[] }[];
+  off: { name: string; pending: boolean; label: string }[];
+  unassigned: DayItem[];
+};
+
+export function summarizeDay(av: CreatorAvailability, date: string): DaySummary {
+  const s: DaySummary = { date, weekend: isWeekend(date), open: [], onCall: [], booked: [], holds: [], travel: [], off: [], unassigned: av.unassigned[date] ?? [] };
+  for (const c of av.creators) {
+    const items = c.days[date] ?? [];
+    const st = statusFor(items, date);
+    if (st === "off") {
+      const o = items.find((i) => i.kind === "off")!;
+      s.off.push({ name: c.name, pending: !!o.pending, label: o.label });
+      continue;
+    }
+    if (st === "travel") {
+      s.travel.push({ name: c.name, items: items.filter((i) => i.kind === "travel") });
+      continue;
+    }
+    if (st === "shoot") {
+      s.booked.push({ name: c.name, core: c.core, items: items.filter((i) => i.kind === "shoot") });
+      continue;
+    }
+    if (st === "hold") {
+      s.holds.push({ name: c.name, items: items.filter((i) => i.kind === "hold") });
+      continue;
+    }
+    if (!c.core) continue; // freelancers and leadership: nothing booked says nothing about them
+    if (st === "oncall") s.onCall.push(c.name);
+    else if (st === "open") s.open.push(c.name);
+  }
+  return s;
+}
+
+/** Who is free that day for a request: open on a weekday, plus whoever is on call. */
+export function availableOn(av: CreatorAvailability, date: string): string[] {
+  const s = summarizeDay(av, date);
+  return [...s.open, ...s.onCall];
+}
+
+/** The next weekday after `date` (inside the loaded range) with someone open. */
+export function nextOpenDay(av: CreatorAvailability, date: string): { date: string; names: string[] } | null {
+  for (const d of av.dates) {
+    if (d <= date || isWeekend(d)) continue;
+    const names = availableOn(av, d);
+    if (names.length) return { date: d, names };
+  }
+  return null;
+}
+
+/**
+ * The line an AM drops into a request, e.g.
+ *   "Creator availability (from Surroundings): Granger Smith and Kyle Daniels
+ *    look open on Thu, Dec 18. Can we assign them?"
+ */
+export function availabilityNote(av: CreatorAvailability, dates: string[]): string {
+  const lines: string[] = [];
+  for (const date of dates) {
+    if (!av.dates.includes(date)) continue;
+    const names = availableOn(av, date);
+    const label = dayLabel(date);
+    if (names.length) {
+      const who = joinNames(names);
+      lines.push(`${who} ${names.length === 1 ? "looks" : "look"} open on ${label}. Can we assign ${names.length === 1 ? "them" : "one of them"}?`);
+    } else {
+      const next = nextOpenDay(av, date);
+      lines.push(
+        next
+          ? `Every creator looks booked or out on ${label}. Closest open day: ${dayLabel(next.date)} (${joinNames(next.names.map(firstName))}).`
+          : `Every creator looks booked or out on ${label}.`
+      );
+    }
+  }
+  if (!lines.length) return "";
+  return `Creator availability (from Surroundings): ${lines.join(" ")}`;
+}

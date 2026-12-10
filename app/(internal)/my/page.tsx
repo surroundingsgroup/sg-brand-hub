@@ -11,6 +11,7 @@ import {
   Briefcase,
   CalendarClock,
   CalendarDays,
+  Clapperboard,
   FolderSearch,
   Handshake,
   Heart,
@@ -49,6 +50,8 @@ import { fetchShoutouts } from "@/lib/monday/shoutouts";
 import { cn } from "@/lib/utils";
 import { CompanyPostButtons } from "@/components/my/company-post-dialog";
 import { eventWhenLabel, isOver } from "@/lib/team/events";
+import { loadCreatorAvailability, todayEt } from "@/lib/creators/availability";
+import { CreatorAvailabilityGrid } from "@/components/my/creator-availability";
 
 export const dynamic = "force-dynamic";
 
@@ -159,6 +162,14 @@ export default async function MyHubPage() {
         <Suspense fallback={<WidgetLoading label="Your clients" icon={<Briefcase />} sub="Reading your accounts" wide />}>
           <OnMyAccountsWidget amName={myName} />
         </Suspense>
+
+        {/* Creator availability: who on the production team is open on which
+            day, for anyone who books shoots (everyone but the social team). */}
+        {myProfile?.department !== "Social" ? (
+          <Suspense fallback={<WidgetLoading label="Creator availability" icon={<Clapperboard />} sub="Reading the shoot schedule" wide />}>
+            <CreatorAvailabilityTile />
+          </Suspense>
+        ) : null}
 
         {/* Google Chat, once the workspace has it connected (nothing shows until then) */}
         <Suspense fallback={null}>
@@ -503,6 +514,21 @@ async function TodosTile({ email }: { email: string | null }) {
   return (
     <Tile id="todos" label="To-dos" icon={<ListChecks />} sublabel={sub} className="scroll-mt-24 lg:col-span-3">
       <TodosWidget tasks={mine.tasks} other={mine.other} mondayOk={mine.ok} today={today} l10={l10.todos} l10Ok={l10.ok} approvals={approvals.items} viewerName={person?.name ?? ""} />
+    </Tile>
+  );
+}
+
+async function CreatorAvailabilityTile() {
+  const av = await loadCreatorAvailability(null, 14);
+  return (
+    <Tile
+      id="creators"
+      label="Creator availability"
+      icon={<Clapperboard />}
+      sublabel="Next two weeks, from All Projects and time off. Tap a day."
+      className="scroll-mt-24 md:col-span-2 lg:col-span-6"
+    >
+      <CreatorAvailabilityGrid av={av} today={todayEt()} />
     </Tile>
   );
 }

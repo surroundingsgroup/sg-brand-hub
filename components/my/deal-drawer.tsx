@@ -16,6 +16,7 @@ import { DEAL_OPTIONS, PIPELINE_STAGES, ACTIVITY_KINDS, type DealDetail, type De
 import type { DealReplyStatus } from "@/lib/deals/email-status";
 import { stageHsl } from "@/lib/monday/stage-colors";
 import { cn } from "@/lib/utils";
+import { CreatorAvailabilityCheck } from "@/components/creators/availability-check";
 
 const ACTIVITY_ICON: Record<ActivityKind, typeof Phone> = {
   Call: Phone,
@@ -994,6 +995,16 @@ export function DealDrawer({
                             required
                           />
                         </Field>
+                        <CreatorAvailabilityCheck
+                          onAdd={(note, label) => {
+                            setAvail((a) => ({
+                              ...a,
+                              when: a.when.trim() ? a.when : label,
+                              notes: a.notes.includes(note) ? a.notes : [a.notes.trim(), note].filter(Boolean).join("\n\n"),
+                            }));
+                            toast.success("Added to the request");
+                          }}
+                        />
                         <div className="grid grid-cols-1 gap-2.5 min-[460px]:grid-cols-3">
                           <Field label="Time of day">
                             <select className={inputCls} value={avail.preferredTime} onChange={(e) => setAvail((a) => ({ ...a, preferredTime: e.target.value }))}>

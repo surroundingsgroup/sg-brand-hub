@@ -31,6 +31,9 @@ const PUBLIC_PATHS = [
   "/api/proposals/nudges",
   // Drafted-scope feed for the Brief Tool's morning run (same bearer secret).
   "/api/agreement-drafts",
+  // Creator availability for the Brief tool's request form (bearer secret or
+  // team session, checked at the route).
+  "/api/creators/availability",
   // Connector API for an outside assistant (its own bearer token at the route).
   "/api/connect",
   // Home-screen app manifest + icons (not sensitive; fetched without cookies).
