@@ -525,7 +525,7 @@ async function CreatorAvailabilityTile() {
       id="creators"
       label="Creator availability"
       icon={<Clapperboard />}
-      sublabel="Next two weeks, from All Projects and time off. Tap a day."
+      sublabel="Who's free to shoot over the next two weeks. Tap a day."
       className="scroll-mt-24 md:col-span-2 lg:col-span-6"
     >
       <CreatorAvailabilityGrid av={av} today={todayEt()} />

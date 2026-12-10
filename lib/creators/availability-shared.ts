@@ -20,11 +20,33 @@ export type DayItem = {
   pending?: boolean;
 };
 
+export type CreatorGroup = "in_house" | "contractor";
+export type Region = "tampa" | "south_florida";
+
+/**
+ * Who shows on the grid (Billy, 2026-12-10). In-house creators are the focus:
+ * an empty day counts as open. Contractors are used less; they show in their
+ * own section, and only their booked days say anything. Names match Monday's
+ * Deliverable Owner names. Anyone else on a shoot is left off.
+ */
+export const CREATOR_ROSTER: { name: string; group: CreatorGroup; region: Region }[] = [
+  { name: "Austin Tompkins", group: "in_house", region: "tampa" },
+  { name: "Billy Pavlock", group: "in_house", region: "tampa" },
+  { name: "Granger Smith", group: "in_house", region: "tampa" },
+  { name: "Kyle Daniels", group: "in_house", region: "tampa" },
+  { name: "Nick Nunez", group: "in_house", region: "south_florida" },
+  { name: "Andre Gonzalez", group: "contractor", region: "south_florida" },
+  { name: "Evan Naquin", group: "contractor", region: "south_florida" },
+  { name: "Justin Roseman", group: "contractor", region: "tampa" },
+  { name: "Dmytro Baumann", group: "contractor", region: "tampa" },
+];
+
+export const REGION_LABEL: Record<Region, string> = { tampa: "Tampa", south_florida: "South Florida" };
+
 export type CreatorRow = {
   name: string;
-  /** On the production team (their days count toward "open"). Others shoot now
-   *  and then (freelancers, leadership); they only show when they're booked. */
-  core: boolean;
+  group: CreatorGroup;
+  region: Region;
   days: Record<string, DayItem[]>;
 };
 
@@ -85,16 +107,18 @@ export type DaySummary = {
   weekend: boolean;
   open: string[];
   onCall: string[];
-  booked: { name: string; core: boolean; items: DayItem[] }[];
+  booked: { name: string; contractor: boolean; items: DayItem[] }[];
   holds: { name: string; items: DayItem[] }[];
   travel: { name: string; items: DayItem[] }[];
   off: { name: string; pending: boolean; label: string }[];
   unassigned: DayItem[];
 };
 
-export function summarizeDay(av: CreatorAvailability, date: string): DaySummary {
+/** `region` narrows it to Tampa or South Florida creators; leave it out for everyone. */
+export function summarizeDay(av: CreatorAvailability, date: string, region?: Region | null): DaySummary {
   const s: DaySummary = { date, weekend: isWeekend(date), open: [], onCall: [], booked: [], holds: [], travel: [], off: [], unassigned: av.unassigned[date] ?? [] };
   for (const c of av.creators) {
+    if (region && c.region !== region) continue;
     const items = c.days[date] ?? [];
     const st = statusFor(items, date);
     if (st === "off") {
@@ -107,14 +131,14 @@ export function summarizeDay(av: CreatorAvailability, date: string): DaySummary 
       continue;
     }
     if (st === "shoot") {
-      s.booked.push({ name: c.name, core: c.core, items: items.filter((i) => i.kind === "shoot") });
+      s.booked.push({ name: c.name, contractor: c.group === "contractor", items: items.filter((i) => i.kind === "shoot") });
       continue;
     }
     if (st === "hold") {
       s.holds.push({ name: c.name, items: items.filter((i) => i.kind === "hold") });
       continue;
     }
-    if (!c.core) continue; // freelancers and leadership: nothing booked says nothing about them
+    if (c.group === "contractor") continue; // a contractor's empty day says nothing about them
     if (st === "oncall") s.onCall.push(c.name);
     else if (st === "open") s.open.push(c.name);
   }
@@ -122,16 +146,16 @@ export function summarizeDay(av: CreatorAvailability, date: string): DaySummary 
 }
 
 /** Who is free that day for a request: open on a weekday, plus whoever is on call. */
-export function availableOn(av: CreatorAvailability, date: string): string[] {
-  const s = summarizeDay(av, date);
+export function availableOn(av: CreatorAvailability, date: string, region?: Region | null): string[] {
+  const s = summarizeDay(av, date, region);
   return [...s.open, ...s.onCall];
 }
 
 /** The next weekday after `date` (inside the loaded range) with someone open. */
-export function nextOpenDay(av: CreatorAvailability, date: string): { date: string; names: string[] } | null {
+export function nextOpenDay(av: CreatorAvailability, date: string, region?: Region | null): { date: string; names: string[] } | null {
   for (const d of av.dates) {
     if (d <= date || isWeekend(d)) continue;
-    const names = availableOn(av, d);
+    const names = availableOn(av, d, region);
     if (names.length) return { date: d, names };
   }
   return null;
@@ -142,12 +166,13 @@ export function nextOpenDay(av: CreatorAvailability, date: string): { date: stri
  *   "Creator availability (from Surroundings): Granger Smith and Kyle Daniels
  *    look open on Thu, Dec 18. Can we assign them?"
  */
-export function availabilityNote(av: CreatorAvailability, dates: string[]): string {
+export function availabilityNote(av: CreatorAvailability, dates: string[], region?: Region | null): string {
   const lines: string[] = [];
   for (const date of dates) {
     if (!av.dates.includes(date)) continue;
-    const s = summarizeDay(av, date);
+    const s = summarizeDay(av, date, region);
     const label = dayLabel(date);
+    const where = region ? `${REGION_LABEL[region]} ` : "";
     const onCall = s.onCall.length ? `${joinNames(s.onCall)} ${s.onCall.length === 1 ? "is" : "are"} on call` : "";
     if (s.open.length) {
       const who = joinNames(s.open);
@@ -155,11 +180,11 @@ export function availabilityNote(av: CreatorAvailability, dates: string[]): stri
     } else if (onCall) {
       lines.push(`${onCall} on ${label}. Can we assign ${s.onCall.length === 1 ? "them" : "one of them"}?`);
     } else {
-      const next = nextOpenDay(av, date);
+      const next = nextOpenDay(av, date, region);
       lines.push(
         next
-          ? `Every creator looks booked or out on ${label}. Closest open day: ${dayLabel(next.date)} (${joinNames(next.names.map(firstName))}).`
-          : `Every creator looks booked or out on ${label}.`
+          ? `Every ${where}creator looks booked or out on ${label}. Closest open day: ${dayLabel(next.date)} (${joinNames(next.names.map(firstName))}).`
+          : `Every ${where}creator looks booked or out on ${label}.`
       );
     }
   }

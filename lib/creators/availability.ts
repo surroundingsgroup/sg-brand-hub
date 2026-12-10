@@ -22,15 +22,14 @@
 // real call time, and Monday's times are generic (its date picker adds 9:00 by
 // default). Billy, 2026-12-10.
 //
-// "Creators" are the production team in team_profiles (department
-// Production, plus the Head of Creative). Anyone else on a shoot (freelancers,
-// leadership) shows only on the days they're booked.
+// Who shows: CREATOR_ROSTER in availability-shared.ts (in-house creators, then
+// contractors, each tagged Tampa or South Florida). Anyone else is left off.
 
 import { unstable_cache } from "next/cache";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { fetchPtoEntries, sameRequester } from "@/lib/pto/team";
 import { etNowParts } from "@/lib/my/now";
-import type { CreatorAvailability, CreatorRow, DayItem, DayKind } from "@/lib/creators/availability-shared";
+import { CREATOR_ROSTER, type CreatorAvailability, type CreatorRow, type DayItem, type DayKind } from "@/lib/creators/availability-shared";
 
 const API = "https://api.monday.com/v2";
 const SUBITEMS_BOARD = "7006063086";
@@ -145,8 +144,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
   const generatedAt = new Date().toISOString();
   try {
     const admin = createSupabaseAdminClient();
-    const [{ data: profiles }, subs, pto] = await Promise.all([
-      admin.from("team_profiles").select("name, department, title"),
+    const [subs, pto] = await Promise.all([
       // A week back so a trip that started before the window still covers it.
       subitemsBetween(addDays(from, -10), addDays(to, 10)),
       fetchPtoEntries().catch(() => ({ ok: false, entries: [] })),
@@ -165,26 +163,16 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
       }
     }
 
-    const core = ((profiles ?? []) as { name: string | null; department: string | null; title: string | null }[])
-      .filter((p) => p.name && (p.department === "Production" || /head of creative/i.test(p.title ?? "")))
-      .map((p) => p.name!.trim())
-      .sort((a, b) => a.localeCompare(b));
-
+    // The roster (CREATOR_ROSTER): in-house first, then contractors, in that order.
     const rows = new Map<string, CreatorRow>();
-    const row = (name: string) => {
-      const key = name.toLowerCase();
-      let r = rows.get(key);
-      if (!r) {
-        r = { name, core: core.some((c) => c.toLowerCase() === key), days: {} };
-        rows.set(key, r);
-      }
-      return r;
-    };
-    core.forEach(row);
+    for (const c of CREATOR_ROSTER) rows.set(c.name.toLowerCase(), { name: c.name, group: c.group, region: c.region, days: {} });
+    const inHouse = CREATOR_ROSTER.filter((c) => c.group === "in_house").map((c) => c.name);
     const inWindow = new Set(dates);
+    // Anyone not on the roster (an occasional helper) is left off the grid.
     const put = (name: string, date: string, item: DayItem) => {
       if (!inWindow.has(date)) return;
-      const r = row(name);
+      const r = rows.get(name.trim().toLowerCase());
+      if (!r) return;
       (r.days[date] ??= []).push(item);
     };
     const unassigned: Record<string, DayItem[]> = {};
@@ -245,11 +233,11 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
       }
     });
 
-    // Time off requests for the production team.
+    // Time off requests for the in-house creators.
     for (const e of pto.entries) {
       if (e.notTimeOff || /deni|reject|cancel/i.test(e.status)) continue;
       if (e.to < from || e.from > to) continue;
-      const who = core.find((c) => sameRequester(e.rawName, c));
+      const who = inHouse.find((c) => sameRequester(e.rawName, c));
       if (!who) continue;
       const pending = !/approv|complete/i.test(e.status);
       for (let d = e.from; d <= e.to; d = addDays(d, 1)) {
@@ -261,10 +249,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
       }
     }
 
-    const creators = Array.from(rows.values())
-      // Others only when they have something in the window.
-      .filter((r) => r.core || Object.keys(r.days).length > 0)
-      .sort((a, b) => (a.core === b.core ? a.name.localeCompare(b.name) : a.core ? -1 : 1));
+    const creators = Array.from(rows.values());
     // Earliest call first; words ("Morning", "Evening") after clock times.
     const minutes = (t: string | null) => {
       const m = (t ?? "").match(/^(\d{1,2}):(\d{2}) (AM|PM)$/);
@@ -278,7 +263,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
   }
 }
 
-const cached = unstable_cache(build, ["creator-availability-v2"], { revalidate: 300, tags: ["creator-availability"] });
+const cached = unstable_cache(build, ["creator-availability-v3"], { revalidate: 300, tags: ["creator-availability"] });
 
 /** `from` (YYYY-MM-DD, Eastern; default today) for `days` days (1–62). Cached five minutes. */
 export async function loadCreatorAvailability(from?: string | null, days = 14): Promise<CreatorAvailability> {

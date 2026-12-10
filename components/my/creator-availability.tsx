@@ -6,7 +6,7 @@
 // and copy a note for a request ("Granger and Kyle look open on Thu, Dec 18.
 // Can we assign one of them?"). Data: lib/creators/availability.ts.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Copy, ExternalLink, Plane } from "lucide-react";
 import {
@@ -20,6 +20,8 @@ import {
   summarizeDay,
   type CreatorAvailability,
   type DayStatus,
+  type Region,
+  REGION_LABEL,
 } from "@/lib/creators/availability-shared";
 import { cn } from "@/lib/utils";
 
@@ -44,18 +46,46 @@ const LEGEND: { s: DayStatus; label: string }[] = [
   { s: "oncall", label: "On call" },
 ];
 
+const REGION_KEY = "sg.creatorAvailability.region";
+const FILTERS: { value: Region | "all"; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "tampa", label: "Tampa" },
+  { value: "south_florida", label: "South Florida" },
+];
+
 export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability; today: string }) {
   const firstWeekday = av.dates.find((d) => !isWeekend(d)) ?? av.dates[0];
   const [selected, setSelected] = useState<string>(av.dates.includes(today) && !isWeekend(today) ? today : firstWeekday);
+  const [filter, setFilter] = useState<Region | "all">("all");
+  // Phones show one week at a time (two don't fit without scrolling sideways).
+  const [week, setWeek] = useState<0 | 1>(av.dates.indexOf(selected) >= 7 ? 1 : 0);
+
+  // Remember the region each person last picked (after hydration, so the
+  // server render and the first browser render match).
+  useEffect(() => {
+    const saved = window.localStorage.getItem(REGION_KEY);
+    if (saved === "tampa" || saved === "south_florida") setFilter(saved);
+  }, []);
+  function pick(next: Region | "all") {
+    setFilter(next);
+    try {
+      if (next === "all") window.localStorage.removeItem(REGION_KEY);
+      else window.localStorage.setItem(REGION_KEY, next);
+    } catch {
+      /* private mode: fine, it just won't be remembered */
+    }
+  }
 
   if (!av.ok) {
     return <p className="text-[13px] text-muted-foreground">Couldn&apos;t read the schedule from Monday right now. {av.error ? `(${av.error})` : ""}</p>;
   }
 
-  const summary = summarizeDay(av, selected);
-  const note = availabilityNote(av, [selected]);
-  const core = av.creators.filter((c) => c.core);
-  const others = av.creators.filter((c) => !c.core);
+  const region = filter === "all" ? null : filter;
+  const summary = summarizeDay(av, selected, region);
+  const note = availabilityNote(av, [selected], region);
+  const shown = av.creators.filter((c) => !region || c.region === region);
+  const inHouse = shown.filter((c) => c.group === "in_house");
+  const contractors = shown.filter((c) => c.group === "contractor");
 
   async function copyNote() {
     try {
@@ -66,55 +96,126 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
     }
   }
 
-  const rowFor = (c: (typeof av.creators)[number], muted = false) => (
-    <tr key={c.name}>
-      <th
-        scope="row"
-        className={cn(
-          "sticky left-0 z-10 bg-panel py-1 pr-3 text-left text-[12.5px] font-semibold whitespace-nowrap",
-          muted ? "text-muted-foreground" : "text-foreground"
-        )}
+  // Columns outside the week a phone is showing.
+  const offWeek = (i: number) => (Math.floor(i / 7) !== week ? "max-md:hidden" : "");
+  const weeks = [av.dates.slice(0, 7), av.dates.slice(7, 14)].filter((w) => w.length);
+  const rangeLabel = (w: string[]) => `${dayLabel(w[0]).split(", ")[1]} – ${dayNum(w[w.length - 1])}`;
+  function showWeek(i: 0 | 1) {
+    setWeek(i);
+    const w = weeks[i] ?? [];
+    if (!w.includes(selected)) setSelected(w.find((d) => !isWeekend(d)) ?? w[0] ?? selected);
+  }
+
+  const rowFor = (c: (typeof av.creators)[number]) => {
+    const contractor = c.group === "contractor";
+    const [first, ...rest] = c.name.split(" ");
+    return (
+      <tr key={c.name}>
+        <th
+          scope="row"
+          className={cn(
+            "py-[3px] pr-2 text-left font-semibold whitespace-nowrap md:pr-3",
+            contractor ? "text-[12px] text-muted-foreground" : "text-[13px] text-foreground"
+          )}
+        >
+          {first}
+          {contractor ? <span className="ml-1 text-[10.5px] font-normal">{rest.join(" ").slice(0, 1)}.</span> : null}
+          {!region && c.region === "south_florida" ? (
+            <span className="ml-1.5 align-[1px] text-[9px] font-semibold uppercase tracking-[0.06em] text-muted-foreground/80" title="South Florida">
+              S. FL
+            </span>
+          ) : null}
+        </th>
+        {av.dates.map((d, i) => {
+          const items = c.days[d] ?? [];
+          let st = statusFor(items, d);
+          // A contractor's empty day says nothing about them: leave it blank.
+          if (contractor && st === "open") st = "weekend";
+          const blank = st === "weekend";
+          const shoots = items.filter((i) => i.kind === "shoot").length;
+          const title = items.length ? items.map((i) => `${i.label}${i.time ? ` ${i.time}` : ""}${i.pending ? " (requested)" : ""}`).join(" · ") : st === "open" ? "Open" : "";
+          return (
+            <td key={d} className={cn("p-[3px]", offWeek(i))}>
+              <button
+                type="button"
+                onClick={() => setSelected(d)}
+                title={`${first} · ${dayLabel(d)}${title ? `: ${title}` : ""}`}
+                aria-label={`${c.name}, ${dayLabel(d)}: ${title || "nothing scheduled"}`}
+                className={cn(
+                  "flex w-full min-w-[26px] items-center justify-center rounded-md border text-[10.5px] font-semibold transition-transform",
+                  contractor ? "h-6" : "h-7",
+                  !blank && "hover:scale-[1.06]",
+                  CELL[st],
+                  d === selected && !blank && "ring-2 ring-foreground/70 ring-offset-1 ring-offset-panel"
+                )}
+              >
+                {st === "shoot" && shoots > 1 ? shoots : st === "travel" ? <Plane className="h-3 w-3" /> : st === "off" && items.some((i) => i.pending) ? "?" : null}
+              </button>
+            </td>
+          );
+        })}
+      </tr>
+    );
+  };
+
+  const sectionRow = (label: string, first = false) => (
+    <tr>
+      <td
+        colSpan={av.dates.length + 1}
+        className={cn("pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground", first ? "pt-0.5" : "pt-3.5")}
       >
-        {firstName(c.name)}
-        {muted ? <span className="ml-1 text-[10.5px] font-normal">{c.name.split(" ").slice(1).join(" ").slice(0, 1)}.</span> : null}
-      </th>
-      {av.dates.map((d) => {
-        const items = c.days[d] ?? [];
-        let st = statusFor(items, d);
-        // Freelancers and leadership: an empty day says nothing about them.
-        if (!c.core && (st === "open" || st === "weekend")) st = "weekend";
-        const shoots = items.filter((i) => i.kind === "shoot").length;
-        const title = items.length ? items.map((i) => `${i.label}${i.time ? ` ${i.time}` : ""}${i.pending ? " (requested)" : ""}`).join(" · ") : st === "open" ? "Open" : "";
-        return (
-          <td key={d} className="p-[3px]">
-            <button
-              type="button"
-              onClick={() => setSelected(d)}
-              title={`${firstName(c.name)} · ${dayLabel(d)}${title ? `: ${title}` : ""}`}
-              aria-label={`${c.name}, ${dayLabel(d)}: ${title || "nothing scheduled"}`}
-              className={cn(
-                "flex h-7 w-full min-w-[30px] items-center justify-center rounded-md border text-[10.5px] font-semibold transition-transform hover:scale-[1.06]",
-                CELL[st],
-                d === selected && (st === "weekend" ? "bg-foreground/[0.05]" : "ring-2 ring-foreground/70 ring-offset-1 ring-offset-panel")
-              )}
-            >
-              {st === "shoot" && shoots > 1 ? shoots : st === "travel" ? <Plane className="h-3 w-3" /> : st === "off" && items.some((i) => i.pending) ? "?" : null}
-            </button>
-          </td>
-        );
-      })}
+        {label}
+      </td>
     </tr>
   );
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Filter creators by region" className="inline-flex rounded-lg border border-border bg-background/60 p-0.5">
+          {FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              onClick={() => pick(f.value)}
+              aria-pressed={filter === f.value}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors",
+                filter === f.value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {weeks.length > 1 ? (
+          <div role="group" aria-label="Week" className="inline-flex rounded-lg border border-border bg-background/60 p-0.5 md:hidden">
+            {weeks.map((w, i) => (
+              <button
+                key={w[0]}
+                type="button"
+                onClick={() => showWeek(i as 0 | 1)}
+                aria-pressed={week === i}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors",
+                  week === i ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {rangeLabel(w)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <span className="hidden text-[11px] text-muted-foreground md:inline">Times from the creative brief</span>
+      </div>
+
+      <div className="-mx-1 overflow-x-auto px-1 pb-1 max-md:overflow-x-visible">
         <table className="w-full border-separate border-spacing-0">
           <thead>
             <tr>
-              <th className="sticky left-0 z-10 bg-panel" />
-              {av.dates.map((d) => (
-                <th key={d} className="px-[3px] pb-1.5 text-center align-bottom">
+              <th />
+              {av.dates.map((d, i) => (
+                <th key={d} className={cn("px-[3px] pb-1.5 text-center align-bottom", offWeek(i))}>
                   <button
                     type="button"
                     onClick={() => setSelected(d)}
@@ -133,15 +234,16 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
             </tr>
           </thead>
           <tbody>
-            {core.map((c) => rowFor(c))}
-            {others.length ? (
+            {inHouse.length ? (
               <>
-                <tr>
-                  <td colSpan={av.dates.length + 1} className="pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                    Also on shoots
-                  </td>
-                </tr>
-                {others.map((c) => rowFor(c, true))}
+                {sectionRow("In-house", true)}
+                {inHouse.map((c) => rowFor(c))}
+              </>
+            ) : null}
+            {contractors.length ? (
+              <>
+                {sectionRow("Contractors", !inHouse.length)}
+                {contractors.map((c) => rowFor(c))}
               </>
             ) : null}
           </tbody>
@@ -180,7 +282,9 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
                 ))}
               </span>
             ) : (
-              <span className="text-muted-foreground">{summary.weekend ? "Nobody's on call." : "Nobody on the production team is open."}</span>
+              <span className="text-muted-foreground">
+                {summary.weekend ? "Nobody's on call." : `No in-house creator${region ? ` in ${REGION_LABEL[region]}` : ""} is open.`}
+              </span>
             )}
           </Line>
           {summary.booked.length ? (
@@ -189,6 +293,7 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
                 {summary.booked.map((b) => (
                   <li key={b.name}>
                     <span className="font-semibold text-foreground">{b.name}</span>
+                    {b.contractor ? <span className="ml-1 text-[10.5px] uppercase tracking-[0.06em] text-muted-foreground">contractor</span> : null}
                     <span className="text-muted-foreground">
                       {" "}
                       · {b.items.map((i) => `${i.label}${i.time ? ` ${i.time}` : ""}`).join("; ")}
