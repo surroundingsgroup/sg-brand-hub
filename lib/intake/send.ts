@@ -31,7 +31,7 @@ function senderAddress(): string | null {
   return (m ? m[1] : raw).trim() || null;
 }
 
-export async function sendBrandIntakeEmail(o: {
+export type BrandIntakeEmailInput = {
   to: string;
   greetingName: string;
   brandName: string;
@@ -41,11 +41,17 @@ export async function sendBrandIntakeEmail(o: {
   senderName: string;
   senderEmail: string | null;
   cc?: string[];
-}): Promise<IntakeEmailResult> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const addr = senderAddress();
-  if (!apiKey || !addr) return { sent: false, reason: "email_not_configured" };
+};
 
+/** The email exactly as it goes out (also used to preview it). */
+export function buildBrandIntakeEmail(o: BrandIntakeEmailInput): {
+  fromName: string;
+  to: string;
+  cc: string[];
+  subject: string;
+  html: string;
+  text: string;
+} {
   const fromName = (o.senderName ? `${o.senderName} at Surroundings Group` : "Surroundings Group").replace(/[<>"]/g, "");
   const to = o.to.trim();
   const cc = Array.from(
@@ -74,6 +80,15 @@ export async function sendBrandIntakeEmail(o: {
 </body></html>`;
 
   const text = `Hi ${o.greetingName || "there"},\n\n${o.note.trim()}\n\nOpen the brand form: ${o.link}\n\nThank you,\n${o.senderName || "The Surroundings Group team"}`;
+
+  return { fromName, to, cc, subject, html, text };
+}
+
+export async function sendBrandIntakeEmail(o: BrandIntakeEmailInput): Promise<IntakeEmailResult> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const addr = senderAddress();
+  if (!apiKey || !addr) return { sent: false, reason: "email_not_configured" };
+  const { fromName, to, cc, subject, html, text } = buildBrandIntakeEmail(o);
 
   try {
     const res = await fetch("https://api.resend.com/emails", {

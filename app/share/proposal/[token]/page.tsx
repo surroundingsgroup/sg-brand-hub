@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { unstable_noStore as noStore } from "next/cache";
 import { CheckCircle2, FileText } from "lucide-react";
 import { getProposalByToken } from "@/lib/proposals/store";
+import { brandFormNeededForProposal } from "@/lib/intake/deal";
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { parseBody } from "@/lib/proposals/richtext";
 import { ViewPing, InvestmentAndAccept, SectionDwellTracker } from "./proposal-actions";
@@ -45,6 +46,9 @@ export default async function ProposalSharePage({ params }: { params: { token: s
 
   const content = p.content;
   const isLive = p.status === "sent" || p.status === "viewed";
+  // Accepted and their brand intake isn't in yet: offer the brand form right
+  // here, the moment they've said yes. Never blocks the page.
+  const offerBrandForm = await brandFormNeededForProposal(p).catch(() => false);
   // Offer expiry — compared in the agency's timezone so "today" matches the
   // server-side accept guard. Only gates acceptance while the proposal is live.
   const validUntil = content.validUntil || null;
@@ -120,7 +124,32 @@ export default async function ProposalSharePage({ params }: { params: { token: s
             </span>
           </div>
         </div>
-      ) : p.status === "declined" ? (
+      ) : null}
+
+      {/* Next step after accepting: the brand form (only until it's in). */}
+      {offerBrandForm ? (
+        <div style={{ backgroundColor: canvas, borderColor: line }} className="border-b">
+          <div className="mx-auto flex max-w-[860px] flex-col gap-4 px-6 py-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="text-[16px] font-semibold" style={{ color: ink }}>
+                One more step: tell us about your brand
+              </div>
+              <p className="mt-1 max-w-[560px] text-[14px] leading-relaxed" style={{ color: muted }}>
+                About 10 minutes for your logos, colors, fonts, voice and audience, so our creative team has everything from day one. Have a brand guide? Upload it and it fills in most of the form.
+              </p>
+            </div>
+            <a
+              href={`/share/proposal/${encodeURIComponent(params.token)}/brand-form`}
+              style={{ backgroundColor: accent, color: readableOn(accent) }}
+              className="inline-flex flex-none items-center justify-center rounded-full px-6 py-3 text-[14px] font-semibold transition-opacity hover:opacity-90"
+            >
+              Open the brand form
+            </a>
+          </div>
+        </div>
+      ) : null}
+
+      {p.status === "accepted" ? null : p.status === "declined" ? (
         <div style={{ backgroundColor: canvas, borderColor: line }} className="border-b">
           <div className="mx-auto max-w-[860px] px-6 py-4 text-[14px]" style={{ color: muted }}>This proposal is no longer active. Please reach out if you would like us to revisit it.</div>
         </div>

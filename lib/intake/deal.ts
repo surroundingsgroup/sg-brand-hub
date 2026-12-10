@@ -230,3 +230,24 @@ export async function intakeForCards(
   }
   return out;
 }
+
+/** After a client accepts a proposal: should the share page offer them the
+ *  brand form? Yes unless their intake is already in (or they're an
+ *  established client with their brand on file). Read-only. */
+export async function brandFormNeededForProposal(p: {
+  status: string;
+  deal_id: string | null;
+  client_brand_id: string | null;
+  client_name: string | null;
+}): Promise<boolean> {
+  if (p.status !== "accepted" || !p.deal_id) return false;
+  const admin = createSupabaseAdminClient();
+  let found = await findBrandForDeal(admin, p.deal_id, p.client_name ?? "");
+  if (!found && p.client_brand_id) {
+    const { data } = await admin.from("brands").select(COLS).eq("id", p.client_brand_id).maybeSingle();
+    if (data) found = { brand: data as IntakeBrandRow, linked: false };
+  }
+  if (!found) return true;
+  const received = (await intakeReceivedAt(admin, [found.brand.id])).get(found.brand.id) ?? null;
+  return !intakeStateFor(p.client_name ?? "", null, found, received).onFile;
+}
