@@ -547,6 +547,27 @@ export async function getProposalByToken(token: string): Promise<Proposal | null
   return data ? rowToProposal(data) : null;
 }
 
+// The agreement share token for a deal — the executed/accepted proposal if there
+// is one, else the most recent. Uses the admin client so it's safe in no-session
+// contexts (the Closed-Won webhook). Returns null (never throws) when there's no
+// proposal or the lookup fails, so a handoff email still sends without the link.
+export async function agreementShareTokenForDeal(dealId: string): Promise<string | null> {
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data, error } = await admin
+      .from("proposals")
+      .select("share_token, status, countersigned_at, accepted_at, updated_at")
+      .eq("deal_id", dealId)
+      .order("updated_at", { ascending: false });
+    if (error || !data?.length) return null;
+    const rows = data as Array<{ share_token: string; status: string; countersigned_at: string | null; accepted_at: string | null }>;
+    const signed = rows.find((r) => r.countersigned_at || r.status === "accepted");
+    return (signed ?? rows[0])?.share_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Record a client open. Increments view_count, stamps first/last view, and on
  *  the first view bumps status sent -> viewed. Best-effort: never throws. */
 export async function recordProposalView(token: string, meta: { userAgent?: string | null; referrer?: string | null }): Promise<void> {
