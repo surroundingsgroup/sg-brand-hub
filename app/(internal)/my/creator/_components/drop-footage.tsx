@@ -8,8 +8,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink, Send } from "lucide-react";
+import { ArrowLeft, FolderOpen, Pause, Play, FileText, CheckCircle2, AlertTriangle, ExternalLink, Send, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { buildPlan, formatBytes, joinDropbox, captureDateKey, cleanFolderName, type ScannedFile, type FilePick, type UploadPlan } from "@/lib/creator/plan";
 import { buildDeliverableNotes, type HandoffDeliverable } from "@/lib/creator/handoff";
@@ -473,6 +474,8 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
         </div>
       </header>
 
+      {phase !== "intro" && phase !== "unsupported" && <FlowSteps phase={phase} />}
+
       {phase === "unsupported" && <Unsupported />}
 
       {phase === "intro" && supported && (
@@ -540,6 +543,32 @@ export function DropFootage({ project, initials, creatorEmail }: { project: Crea
 }
 
 // ---- Steps ----
+
+// A quiet progress trail so the creator always knows where they are in the
+// flow. Shown once a card is being read (not on the intro/unsupported screens).
+// Scanning and review share the first step; uploading and done follow.
+function FlowSteps({ phase }: { phase: Phase }) {
+  const steps = ["Review", "Upload", "Done"];
+  const current = phase === "done" ? 2 : phase === "uploading" ? 1 : 0;
+  return (
+    <ol className="mb-6 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]">
+      {steps.map((s, i) => (
+        <li key={s} className="flex items-center gap-1.5">
+          <span
+            className={cn(
+              "flex h-5 w-5 items-center justify-center rounded-full text-[10px] tabular-nums",
+              i < current ? "bg-emerald-600 text-white" : i === current ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
+            )}
+          >
+            {i < current ? <Check className="h-3 w-3" /> : i + 1}
+          </span>
+          <span className={i === current ? "text-foreground" : "text-muted-foreground"}>{s}</span>
+          {i < steps.length - 1 && <span className="mx-1 h-px w-4 bg-border sm:w-6" aria-hidden />}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 function IntroStep({ onChoose, resumeAvailable, onResume, error }: { onChoose: () => void; resumeAvailable: boolean; onResume: () => void; error: string | null }) {
   return (
@@ -679,7 +708,9 @@ function ReviewStep({
       <SelectionGrid files={includedFiles} handles={scan.handles} picks={picks} onPick={onPick} stars={stars} onStar={onStar} comments={comments} onComment={onComment} customFolders={customFolders} onAddFolder={onAddFolder} onRemoveFolder={onRemoveFolder} destinations={destinations} onDestination={onDestination} onBulkPhotos={onBulkPhotos} />
 
       <div className="sticky bottom-4 flex items-center justify-between gap-3 rounded-xl bg-panel/95 p-3 shadow-panel backdrop-blur">
-        <span className="text-[12px] text-muted-foreground">Keep this tab open during upload.</span>
+        <span className="text-[12px] text-muted-foreground">
+          {plan.totals.uploadFiles === 0 ? "Nothing to upload yet — include or select footage above." : "Keep this tab open during upload."}
+        </span>
         <Button onClick={onStart} disabled={!folder || !!busy || plan.totals.uploadFiles === 0}>
           {busy ?? `Upload ${plan.totals.uploadFiles} files`}
         </Button>

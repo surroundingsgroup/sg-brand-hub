@@ -10,6 +10,7 @@ import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { formatBytes } from "@/lib/creator/plan";
 import type { FsFileHandle } from "../_lib/scan";
 import { CommentField } from "./comment-field";
+import { Kbd, ShortcutLegend } from "./kbd";
 import { cn } from "@/lib/utils";
 
 async function proxyObjectUrl(handles: Map<string, FsFileHandle>, file: ScannedFile): Promise<string | null> {
@@ -151,22 +152,28 @@ export function DroneVideoLightbox({
           <CommentField value={comments[clip.relativePath] ?? ""} onChange={(t) => onComment(clip.relativePath, t)} dark placeholder="Add a note for the editor (saved beside this clip in Dropbox)" />
         </div>
         <div className="flex items-center justify-center gap-3 text-white">
-          <span className="hidden text-[12px] text-white/50 lg:inline">Proxy preview; the 4K clip uploads. ← → move · s star · x exclude</span>
           <button
             type="button"
             onClick={toggleStar}
             className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", starred ? "bg-amber-500 text-black" : "bg-white/15 text-white hover:bg-white/25")}
           >
-            <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"}
+            <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"} <Kbd>S</Kbd>
           </button>
           <button
             type="button"
             onClick={toggle}
             className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", excluded ? "bg-rose-600 text-white" : "bg-white/15 text-white hover:bg-white/25")}
           >
-            <X className="h-4 w-4" /> {excluded ? "Excluded (click to keep)" : "Exclude"}
+            <X className="h-4 w-4" /> {excluded ? "Excluded (click to keep)" : "Exclude"} <Kbd>X</Kbd>
           </button>
         </div>
+        <ShortcutLegend>
+          <span><Kbd>←</Kbd> <Kbd>→</Kbd> move</span>
+          <span><Kbd>S</Kbd> star</span>
+          <span><Kbd>X</Kbd> exclude</span>
+          <span><Kbd>Esc</Kbd> close</span>
+          <span className="text-white/35">— proxy preview; the 4K clip uploads</span>
+        </ShortcutLegend>
       </div>
     </div>
   );
