@@ -123,6 +123,27 @@ export async function fetchContacts(): Promise<ContactRow[] | null> {
   return rows;
 }
 
+/** Deals linked to the contacts whose email is at this company domain (the
+ *  exact domain or a subdomain, never a lookalike). Used to match a brand form
+ *  to its deal by the client's email. */
+export async function findDealIdsByEmailDomain(domain: string): Promise<string[]> {
+  const d = domain.trim().toLowerCase();
+  if (!process.env.MONDAY_API_TOKEN || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)) return [];
+  const data = await mf<{
+    boards: Array<{ items_page: { items: Array<{ id: string; column_values: Array<{ id: string; text: string | null; linked_item_ids?: string[] }> }> } }>;
+  }>(
+    `query { boards(ids: ${BOARD}) { items_page(limit: 50, query_params: { rules: [{ column_id: "${COLS.email}", compare_value: ${JSON.stringify([d])}, operator: contains_text }] }) { items { id column_values(ids: ${JSON.stringify([COLS.email, COLS.deals])}) { id text ... on BoardRelationValue { linked_item_ids } } } } } }`
+  );
+  const out = new Set<string>();
+  for (const it of data.boards[0]?.items_page.items ?? []) {
+    const email = (it.column_values.find((c) => c.id === COLS.email)?.text ?? "").trim().toLowerCase();
+    const host = email.split("@")[1] ?? "";
+    if (host !== d && !host.endsWith(`.${d}`)) continue;
+    for (const id of it.column_values.find((c) => c.id === COLS.deals)?.linked_item_ids ?? []) out.add(String(id));
+  }
+  return Array.from(out);
+}
+
 export async function fetchContactDetail(id: string): Promise<ContactDetail | null> {
   if (!process.env.MONDAY_API_TOKEN) return null;
   const data = await mf<{ items: Array<RawItem & { column_values: Array<{ id: string; text: string | null; value: string | null }> }> }>(

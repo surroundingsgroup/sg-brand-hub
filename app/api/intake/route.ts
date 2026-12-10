@@ -9,8 +9,9 @@ import type { BrandLite } from "@/lib/brands/create-from-deal";
 import { alertError } from "@/lib/notifications/alert";
 import { isEnumRejection, verticalFallback } from "@/types/brand";
 import { isEmailAllowed } from "@/lib/auth/domain";
-import { verifyIntakeToken } from "@/lib/intake/link";
+import { uploadTokenFor, verifyIntakeToken } from "@/lib/intake/link";
 import { notifyIntakeReceived } from "@/lib/intake/notify-sender";
+import { matchIntake, matchLabel, type IntakeMatch } from "@/lib/intake/match";
 
 export async function POST(request: Request) {
   let raw: unknown;
@@ -50,27 +51,27 @@ export async function POST(request: Request) {
     use_case: f.use_case?.trim() || (f.role === "primary" ? "Headlines, titles" : "Body copy"),
   }));
 
-  // If the intake came from a BD's pre-stamped Closed Won link
-  // (/intake?deal_id=…), wire it back to the Monday deal so the brand record
-  // links to the deal in the UI and downstream tooling can reconcile.
-  const sourceDealId = v.source_deal_id?.trim() || null;
-  const sourceDealUrl = sourceDealId
-    ? `https://nauticalnetwork.monday.com/pulses/${sourceDealId}`
-    : null;
+  // A deal's own pre-stamped link (/intake?deal_id=…).
+  const linkDealId = v.source_deal_id?.trim() || null;
+  const dealUrl = (id: string) => `https://nauticalnetwork.monday.com/pulses/${id}`;
 
   const supabase = createSupabaseAdminClient();
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
 
-  // Tied intake — a per-client link (/intake?t=…) carries a signed token for an
-  // existing brand. Fill that record's empty fields and return its id so the
-  // client's logos attach to it, instead of creating a second record for a
-  // client we already have (the post-sale duplicate). Never overwrites anything
-  // already filled in.
-  const tiedBrandId = verifyIntakeToken(v.brand_token);
-  if (tiedBrandId) {
-    const { data: target } = await supabase.from("brands").select("*").eq("id", tiedBrandId).single();
+  // Fill an EXISTING client record with this submission: its empty fields
+  // only (never overwrites), and return its id plus an upload pass so the
+  // client's logos attach to it (the public upload rule only covers records
+  // made in the last 15 minutes). Used by the tied link (/intake?t=…) and by
+  // a general submission matched to a record still waiting on its brand info.
+  async function fillRecord(
+    targetId: string,
+    meta: { source: string; matched?: IntakeMatch | null }
+  ): Promise<NextResponse> {
+    const { data: target } = await supabase.from("brands").select("*").eq("id", targetId).single();
     if (!target) {
       return NextResponse.json({ error: "This intake link points to a client record that no longer exists." }, { status: 404 });
     }
+    const tiedBrandId = targetId;
     const t = target as Record<string, unknown>;
     const isEmpty = (x: unknown) => x === null || x === undefined || x === "" || (Array.isArray(x) && x.length === 0);
     const patch: Record<string, unknown> = {};
@@ -107,6 +108,13 @@ export async function POST(request: Request) {
     // the client submits; now it's in, ready for review. Never touches a
     // record that's further along (approved stays approved).
     if (t.status === "draft") patch.status = "submitted";
+    // Matched to a deal the record isn't linked to yet: link it, so the deal
+    // and the Won build find it by deal id.
+    const matchedDealId = meta.matched?.dealId ?? null;
+    if (matchedDealId && /^\d+$/.test(matchedDealId) && isEmpty(t.source_deal_id)) {
+      patch.source_deal_id = matchedDealId;
+      patch.source_deal_url = dealUrl(matchedDealId);
+    }
     if (Object.keys(patch).length) {
       let { error: upErr } = await supabase.from("brands").update(patch).eq("id", tiedBrandId);
       // A vertical the enum doesn't know yet: store Other + label, like insert.
@@ -125,7 +133,13 @@ export async function POST(request: Request) {
     await supabase.from("brand_activity_log").insert({
       brand_id: tiedBrandId,
       event_type: "submitted",
-      metadata: { source: "tied_intake_link", submitter: v.submitter_email, filled: Object.keys(patch) },
+      metadata: {
+        source: meta.source,
+        submitter: v.submitter_email,
+        filled: Object.keys(patch),
+        ...(meta.matched?.by ? { matched_by: meta.matched.by, typed_name: v.business_name } : {}),
+        ...(meta.matched?.dealId ? { monday_deal_id: meta.matched.dealId } : {}),
+      },
     });
     const tiedName = String(t.business_name ?? v.business_name);
     // A record made from a deal (before the sale) has no Dropbox folder yet:
@@ -145,7 +159,7 @@ export async function POST(request: Request) {
     }
     // Tell the team (same as a fresh submission), and whoever sent the form
     // plus the deal it came from.
-    const tiedAppUrl = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
+    const tiedAppUrl = appUrl;
     notifyIntakeSubmission({
       brandId: tiedBrandId,
       businessName: tiedName,
@@ -161,13 +175,47 @@ export async function POST(request: Request) {
       brandName: tiedName,
       submitterName: v.submitter_name,
       sentBy: (t.intake_sent_by as string | null) ?? null,
-      dealId: (t.source_deal_id as string | null) ?? null,
+      dealId: (t.source_deal_id as string | null) ?? matchedDealId ?? null,
       appUrl: tiedAppUrl,
+      ownerIds: meta.matched?.deal?.ownerIds,
+      matchedBy: meta.matched?.by && meta.matched.by !== "deal_link" ? matchLabel(meta.matched.by) : null,
     }).catch(() => {});
-    // Logos upload client-side to this same id; the record already exists, so
-    // there's no new row to make and no dupe to flag.
-    return NextResponse.json({ id: tiedBrandId, updated: true }, { status: 200 });
+    // Logos upload to this same id with the upload pass; the record already
+    // exists, so there's no new row to make and no dupe to flag.
+    return NextResponse.json({ id: tiedBrandId, updated: true, uploadToken: uploadTokenFor(tiedBrandId) }, { status: 200 });
   }
+
+  // Tied intake: a per-client link (/intake?t=…) carries a signed token for an
+  // existing record. Fill it instead of making a second record for a client we
+  // already have (the post-sale duplicate).
+  const tiedBrandId = verifyIntakeToken(v.brand_token);
+  if (tiedBrandId) return fillRecord(tiedBrandId, { source: "tied_intake_link" });
+
+  // The general form: find the client before saving (lib/intake/match.ts).
+  // Best-effort and time-boxed: a submission is never lost over a lookup.
+  let match: IntakeMatch | null = null;
+  try {
+    match = await Promise.race([
+      matchIntake(supabase, {
+        businessName: v.business_name,
+        submitterEmail: v.submitter_email,
+        website: v.website || null,
+        dealId: linkDealId,
+      }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 12_000)),
+    ]);
+  } catch (e) {
+    alertError({ flow: "intake.match", brandName: v.business_name, error: e, extras: { submitter: v.submitter_email } });
+  }
+  // Their record is waiting on exactly this: fill it, no second record.
+  if (match?.brand && match.waiting) {
+    return fillRecord(match.brand.id, { source: linkDealId ? "closed_won_intake_link" : "public_intake", matched: match });
+  }
+  // A new record. Linked to the deal when we found one and it has no record
+  // yet; a client whose record already has their brand on file gets this one
+  // flagged for the AM to merge instead (nothing approved changes unseen).
+  const sourceDealId = match?.brand ? null : match?.dealId ?? linkDealId;
+  const sourceDealUrl = sourceDealId ? dealUrl(sourceDealId) : null;
 
   // Duplicate detection — a client submitting the public form can't be asked,
   // so the submission always goes through, but if the business name looks like
@@ -176,13 +224,18 @@ export async function POST(request: Request) {
   // "FIM Yachts - Fabbrica Italiana Motoscafi"), flag it in internal_notes so
   // the AM sees it during review and merges instead of approving a second row.
   let dupeNote: string | null = null;
-  try {
+  if (match?.brand) {
+    dupeNote = `POSSIBLE DUPLICATE: this looks like ${match.brand.business_name} (matched by ${matchLabel(match.by)}), which already has its brand on file. Review and merge into that record instead of approving a second one.`;
+  } else if (match?.possible) {
+    dupeNote = `POSSIBLE DUPLICATE: this may be ${match.possible.name}, which already exists. Review and merge instead of approving a second record if it's the same client.`;
+  }
+  if (!dupeNote) try {
     const tokens = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const norm = (s: string) => tokens(s).join("");
     const { data: existingBrands } = await supabase
       .from("brands")
       .select("business_name");
-    const match = (existingBrands ?? []).find((b) => {
+    const similar = (existingBrands ?? []).find((b) => {
       const a = b.business_name as string;
       if (!a) return false;
       if (norm(a) === norm(v.business_name)) return true;
@@ -191,8 +244,8 @@ export async function POST(request: Request) {
       const [small, big] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
       return small.every((t) => big.includes(t));
     });
-    if (match) {
-      dupeNote = `⚠️ POSSIBLE DUPLICATE: a brand named "${match.business_name}" already exists. Review and merge instead of approving a second record.`;
+    if (similar) {
+      dupeNote = `POSSIBLE DUPLICATE: a brand named "${similar.business_name}" already exists. Review and merge instead of approving a second record.`;
     }
   } catch {
     // best-effort — never block an intake submission on the dupe check
@@ -251,10 +304,11 @@ export async function POST(request: Request) {
 
   // Lifecycle: a submission with no won deal behind it is a PROSPECT (e.g. BD
   // sent the intake link mid-sales-cycle to collect branding for the pitch).
-  // Deal-sourced submissions (Closed Won intake link) keep the column default.
-  // If the enum value isn't available for any reason, fall back to a plain
-  // insert — a public intake submission must never be lost over a label.
-  const firstTry: Record<string, unknown> = sourceDealId
+  // A won deal behind it (a Closed Won link, or matched to a Won deal) keeps
+  // the column default. If the enum value isn't available for any reason,
+  // fall back to a plain insert — a submission must never be lost over a label.
+  const wonDeal = !!sourceDealId && (sourceDealId === linkDealId || match?.deal?.stage === "Won");
+  const firstTry: Record<string, unknown> = wonDeal
     ? intakeRow
     : { ...intakeRow, engagement_type: "prospect" };
   let { data, error } = await supabase.from("brands").insert(firstTry).select("id").single();
@@ -268,7 +322,7 @@ export async function POST(request: Request) {
       ({ data, error } = await supabase.from("brands").insert(firstTry).select("id").single());
     }
   }
-  if (error && !sourceDealId && /enum|engagement_type/i.test(error.message)) {
+  if (error && !wonDeal && /enum|engagement_type/i.test(error.message)) {
     ({ data, error } = await supabase.from("brands").insert(intakeRow).select("id").single());
   }
 
@@ -286,9 +340,10 @@ export async function POST(request: Request) {
     brand_id: data.id,
     event_type: "submitted",
     metadata: {
-      source: sourceDealId ? "closed_won_intake_link" : "public_intake",
+      source: linkDealId ? "closed_won_intake_link" : "public_intake",
       submitter: v.submitter_email,
       ...(sourceDealId ? { monday_deal_id: sourceDealId } : {}),
+      ...(match?.by ? { matched_by: match.by } : {}),
     },
   });
 
@@ -326,7 +381,6 @@ export async function POST(request: Request) {
   // Notify the team. We DON'T await this — the user's form submit shouldn't
   // wait on the webhook latency, and the helper swallows errors anyway.
   // The brand row is already safely persisted at this point.
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
   notifyIntakeSubmission({
     brandId: data.id,
     businessName: v.business_name,
@@ -337,11 +391,27 @@ export async function POST(request: Request) {
     appUrl,
   });
 
+  // Linked to a deal: a note on the deal, and an email to whoever owns it
+  // (nobody sent this form from Surroundings, so tell the deal's owners).
+  if (sourceDealId) {
+    await notifyIntakeReceived({
+      admin: supabase,
+      brandId: data.id as string,
+      brandName: v.business_name,
+      submitterName: v.submitter_name,
+      sentBy: null,
+      dealId: sourceDealId,
+      appUrl,
+      ownerIds: match?.deal?.ownerIds,
+      matchedBy: match?.by && match.by !== "deal_link" ? matchLabel(match.by) : null,
+    }).catch(() => {});
+  }
+
   // If the intake came from a Closed Won deal-stamped link, fire a DM to
   // Justin (AM Head) so he can assign an AM. Fetch the deal snapshot fresh
   // — we need it to include deal context in the card. We DO await this so
   // Vercel doesn't kill the fetch on serverless shutdown.
-  if (sourceDealId) {
+  if (linkDealId && sourceDealId === linkDealId) {
     try {
       const deal = await fetchDealSnapshot(sourceDealId);
       const brandLite: BrandLite = {

@@ -247,6 +247,10 @@ export function IntakeForm({
   // creating duplicate brand rows (Maritimo got 3× in a row from Simon
   // Stewart hitting Retry Submission after his MP4 was rejected).
   const [createdBrandId, setCreatedBrandId] = useState<string | null>(null);
+  // Upload pass from the server when the answers landed on an existing client
+  // record (their own link, or matched to their client): logos for an older
+  // record go through /api/intake/upload instead of the public upload rule.
+  const [uploadPass, setUploadPass] = useState<string | null>(null);
   // Keys of files that have already uploaded successfully. On retry we
   // skip these so successful files don't double-insert / re-charge
   // bandwidth, and we only re-attempt the ones that failed.
@@ -444,11 +448,33 @@ export function IntakeForm({
     brandId: string,
     file: File,
     index: number,
-    kind: "logo" | "reference"
+    kind: "logo" | "reference",
+    pass: string | null
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     const subPath = kind === "reference" ? "reference" : "logo";
     const safeName = file.name.replace(/\s+/g, "-");
+    // An existing record: a signed upload URL, then the server saves the row.
+    async function attemptWithPass(token: string): Promise<{ ok: true } | { ok: false; error: string }> {
+      const post = (body: Record<string, unknown>) =>
+        fetch("/api/intake/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token, fileName: file.name, kind, index, ...body }),
+        });
+      const r1 = await post({ step: "url" });
+      const j1 = (await r1.json().catch(() => ({}))) as { path?: string; signedToken?: string; error?: string };
+      if (!r1.ok || !j1.path || !j1.signedToken) return { ok: false, error: j1.error || `Upload couldn't start (${r1.status})` };
+      const { error: upErr } = await supabase.storage.from("brand-logos").uploadToSignedUrl(j1.path, j1.signedToken, file);
+      if (upErr) return { ok: false, error: `Storage upload failed: ${upErr.message}` };
+      const r2 = await post({ step: "row", path: j1.path });
+      if (!r2.ok) {
+        const j2 = (await r2.json().catch(() => ({}))) as { error?: string };
+        return { ok: false, error: `Save failed: ${j2.error || r2.status}` };
+      }
+      return { ok: true };
+    }
     async function attempt(): Promise<{ ok: true } | { ok: false; error: string }> {
+      if (pass) return attemptWithPass(pass);
       // Fresh path per attempt so a retry doesn't collide with a Storage
       // record from the first attempt.
       const path = `${brandId}/${subPath}/${Date.now()}-${index}-${safeName}`;
@@ -518,6 +544,7 @@ export function IntakeForm({
     // the bug that gave Maritimo 3 rows after Simon Stewart retried
     // following a video-size rejection on Oct 14 2026).
     let id = createdBrandId;
+    let pass = uploadPass;
     if (!id) {
       const res = await fetch("/api/intake", {
         method: "POST",
@@ -529,9 +556,11 @@ export function IntakeForm({
         toast.error("Couldn't submit — please try again or email your AM.");
         return;
       }
-      const data = (await res.json()) as { id: string };
+      const data = (await res.json()) as { id: string; uploadToken?: string };
       id = data.id;
+      pass = data.uploadToken ?? null;
       setCreatedBrandId(id);
+      setUploadPass(pass);
     }
 
     // Upload every staged file sequentially, surfacing progress and
@@ -552,7 +581,7 @@ export function IntakeForm({
       for (let i = 0; i < files.length; i++) {
         const { file } = files[i];
         setUploadProgress({ current: completed + 1, total: totalFiles, label: file.name });
-        const result = await uploadOne(supabase, id!, file, i, kind);
+        const result = await uploadOne(supabase, id!, file, i, kind, pass);
         if (!result.ok) {
           failures.push({ name: file.name, kind });
           toast.error(`Couldn't upload "${file.name}" — ${result.error}`, { duration: 10000 });

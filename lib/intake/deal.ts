@@ -19,6 +19,7 @@
 
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { DealDetail } from "@/lib/monday/pipeline-board";
+import { nameKey, nameTokens, sameName } from "@/lib/intake/names";
 
 type Admin = ReturnType<typeof createSupabaseAdminClient>;
 
@@ -81,7 +82,19 @@ export async function findBrandForDeal(
     .order("created_at", { ascending: true })
     .limit(1);
   const named = ((byName as IntakeBrandRow[] | null) ?? [])[0];
-  return named ? { brand: named, linked: false } : null;
+  if (named) return { brand: named, linked: false };
+  // The same name written differently ("S.I. Yachts" for "SI Yachts"): look
+  // among records sharing the name's longest word.
+  const word = nameTokens(clientName).sort((a, b) => b.length - a.length)[0];
+  if (!word || word.length < 3) return null;
+  const { data: near } = await admin
+    .from("brands")
+    .select(COLS)
+    .ilike("business_name", `%${escapeLike(word)}%`)
+    .order("created_at", { ascending: true })
+    .limit(100);
+  const same = ((near as IntakeBrandRow[] | null) ?? []).find((b) => sameName(b.business_name, clientName));
+  return same ? { brand: same, linked: false } : null;
 }
 
 /** How a record's brand info came in: the client's own form ("form": their
@@ -227,13 +240,13 @@ export async function intakeForCards(
   const byName = new Map<string, IntakeBrandRow>();
   for (const b of brands) {
     if (b.source_deal_id && !byDeal.has(b.source_deal_id)) byDeal.set(b.source_deal_id, b);
-    const k = (b.business_name || "").trim().toLowerCase();
+    const k = nameKey(b.business_name);
     if (k && !byName.has(k)) byName.set(k, b);
   }
   const found = new Map<string, { brand: IntakeBrandRow; linked: boolean } | null>();
   for (const c of late) {
     const linked = byDeal.get(c.id);
-    const named = byName.get(dealClientName(c).toLowerCase());
+    const named = byName.get(nameKey(dealClientName(c)));
     found.set(c.id, linked ? { brand: linked, linked: true } : named ? { brand: named, linked: false } : null);
   }
   const received = await intakeReceivedAt(
