@@ -177,14 +177,16 @@ export function DealBrandIntake({
         {header(
           view.receivedAt ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Received {shortDate(view.receivedAt)}
+              <CheckCircle2 className="h-3.5 w-3.5" /> {view.receivedVia === "team" ? "On file" : "Received"} {shortDate(view.receivedAt)}
             </span>
           ) : null
         )}
         <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-panel px-3 py-2.5">
           <p className="min-w-0 text-[12px] text-muted-foreground">
             {view.receivedAt
-              ? `${view.brandName ?? "The client"} filled in their brand form.`
+              ? view.receivedVia === "team"
+                ? `${view.brandName ?? "This client"}'s brand was filled in and approved in Surroundings.`
+                : `${view.brandName ?? "The client"} filled in their brand form.`
               : `${view.brandName ?? "This client"} is already a client. Their brand is on file.`}
           </p>
           {clientHref ? (

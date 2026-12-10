@@ -89,7 +89,7 @@ export async function loadOnboardingChecklist(opts: {
       .from("brand_activity_log")
       .select("event_type, metadata, created_at")
       .eq("brand_id", b.id)
-      .in("event_type", ["video_assets_requested", "onboarding_check", "submitted", "merged_intake"])
+      .in("event_type", ["video_assets_requested", "onboarding_check", "submitted", "merged_intake", "approved"])
       .order("created_at", { ascending: false })
       .limit(200),
   ]);
@@ -115,8 +115,10 @@ export async function loadOnboardingChecklist(opts: {
   // sent from the deal) only counts once the client actually submitted: the
   // build sets the contact's email and the team's website pass writes the
   // overview, so those fields say nothing there (SI Yachts read as done with
-  // no form ever sent). Older records keep the field check.
-  const intakeIn = log.some((x) => x.event_type === "submitted" || x.event_type === "merged_intake");
+  // no form ever sent). The team filling the brand in and approving it in the
+  // hub counts too (only the hub's approve action logs "approved", and it
+  // needs the brand kit complete). Older records keep the field check.
+  const intakeIn = log.some((x) => x.event_type === "submitted" || x.event_type === "merged_intake" || x.event_type === "approved");
   const fromDeal = intakeText("source_deal_id");
   const intakeFilled =
     intakeIn ||

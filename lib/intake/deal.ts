@@ -84,23 +84,39 @@ export async function findBrandForDeal(
   return named ? { brand: named, linked: false } : null;
 }
 
-/** When each record's client last submitted the intake (their own submission,
- *  or one merged into the record). Fields alone can't tell: the Won build and
- *  the team's website pass fill the same columns. */
-export async function intakeReceivedAt(admin: Admin, brandIds: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+/** How a record's brand info came in: the client's own form ("form": their
+ *  submission, or one merged into the record) or the team filling it in and
+ *  approving it in the hub ("team": the approve action, which needs the brand
+ *  kit complete). */
+export type IntakeIn = { at: string; via: "form" | "team" };
+
+/** Whether each record's brand info is in, and how. Fields alone can't tell:
+ *  the Won build and the team's website pass fill the same columns. Only the
+ *  hub's approve action logs "approved" (the Brief tool's Won build doesn't
+ *  log), so that event means a person reviewed the brand and approved it. */
+export async function intakeReceivedAt(admin: Admin, brandIds: string[]): Promise<Map<string, IntakeIn>> {
+  const out = new Map<string, IntakeIn>();
   const ids = Array.from(new Set(brandIds.filter(Boolean)));
   if (!ids.length) return out;
   const { data } = await admin
     .from("brand_activity_log")
-    .select("brand_id, created_at")
+    .select("brand_id, event_type, created_at")
     .in("brand_id", ids)
-    .in("event_type", ["submitted", "merged_intake"])
+    .in("event_type", ["submitted", "merged_intake", "approved"])
     .order("created_at", { ascending: false })
-    .limit(1000);
-  for (const r of (data ?? []) as { brand_id: string; created_at: string }[]) {
-    if (!out.has(r.brand_id)) out.set(r.brand_id, r.created_at);
+    .limit(2000);
+  const team = new Map<string, string>();
+  for (const r of (data ?? []) as { brand_id: string; event_type: string; created_at: string }[]) {
+    if (r.event_type === "approved") {
+      if (!team.has(r.brand_id)) team.set(r.brand_id, r.created_at);
+    } else if (!out.has(r.brand_id)) {
+      out.set(r.brand_id, { at: r.created_at, via: "form" });
+    }
   }
+  // The client's own form wins; otherwise the team's approval counts.
+  team.forEach((at, id) => {
+    if (!out.has(id)) out.set(id, { at, via: "team" });
+  });
   return out;
 }
 
@@ -116,6 +132,8 @@ export type DealIntake = {
   /** Who it was emailed to; null with sentAt set = the link was copied. */
   sentTo: string | null;
   receivedAt: string | null;
+  /** "form" = the client filled it in; "team" = filled in and approved in the hub. */
+  receivedVia: "form" | "team" | null;
 };
 
 const DAY = 86_400_000;
@@ -125,8 +143,9 @@ export function intakeStateFor(
   clientName: string,
   blocker: string | null,
   found: { brand: IntakeBrandRow; linked: boolean } | null,
-  receivedAt: string | null
+  received: IntakeIn | null
 ): DealIntake {
+  const receivedAt = received?.at ?? null;
   const b = found?.brand ?? null;
   const ageDays = b?.created_at ? (Date.now() - new Date(b.created_at).getTime()) / DAY : 0;
   // A client we already had (matched by name, approved, older than a new
@@ -142,6 +161,7 @@ export function intakeStateFor(
     sentAt: b?.intake_sent_at ?? null,
     sentTo: b?.intake_sent_to ?? null,
     receivedAt,
+    receivedVia: received?.via ?? null,
   };
 }
 
