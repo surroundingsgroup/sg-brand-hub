@@ -111,7 +111,7 @@ export function BrandFormPickerDialog({ open, onOpenChange }: { open: boolean; o
 
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogContent className="max-h-[88vh] w-[calc(100%-1.5rem)] gap-3 overflow-y-auto rounded-xl p-5 sm:p-6">
+      <DialogContent className="max-h-[88vh] w-[calc(100%-1.5rem)] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto rounded-xl p-5 sm:p-6">
         {picked ? (
           <>
             <DialogHeader>

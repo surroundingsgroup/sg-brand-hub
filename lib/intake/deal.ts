@@ -119,13 +119,21 @@ export async function intakeReceivedAt(admin: Admin, brandIds: string[]): Promis
     .order("created_at", { ascending: false })
     .limit(2000);
   const team = new Map<string, string>();
+  // A merge moves the duplicate's "submitted" event over, so when there is
+  // one, its date (the day the client sent it) wins over the merge's.
+  const merged = new Map<string, string>();
   for (const r of (data ?? []) as { brand_id: string; event_type: string; created_at: string }[]) {
     if (r.event_type === "approved") {
       if (!team.has(r.brand_id)) team.set(r.brand_id, r.created_at);
+    } else if (r.event_type === "merged_intake") {
+      if (!merged.has(r.brand_id)) merged.set(r.brand_id, r.created_at);
     } else if (!out.has(r.brand_id)) {
       out.set(r.brand_id, { at: r.created_at, via: "form" });
     }
   }
+  merged.forEach((at, id) => {
+    if (!out.has(id)) out.set(id, { at, via: "form" });
+  });
   // The client's own form wins; otherwise the team's approval counts.
   team.forEach((at, id) => {
     if (!out.has(id)) out.set(id, { at, via: "team" });
