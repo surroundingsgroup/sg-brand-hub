@@ -20,6 +20,7 @@ import { videoPosterUrl } from "../_lib/video-preview";
 import { DroneVideoLightbox } from "./drone-video-lightbox";
 import { PhotoLightbox, type LightboxItem } from "./photo-lightbox";
 import { CommentField } from "./comment-field";
+import { Kbd, ShortcutLegend } from "./kbd";
 import { cn } from "@/lib/utils";
 
 // A small badge shown on a tile that carries a creator note. Bottom-left so it
@@ -531,10 +532,15 @@ function ClipPlayerLightbox({ clips, startIndex, handles, destinations, onDestin
             </select>
           </label>
           <button type="button" onClick={toggleStar} className={cn("inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium", starred ? "bg-amber-500 text-black" : "bg-white/15 text-white hover:bg-white/25")}>
-            <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"}
+            <Star className={cn("h-4 w-4", starred && "fill-current")} /> {starred ? "Starred" : "Star"} <Kbd>S</Kbd>
           </button>
         </div>
-        <span className="hidden text-[12px] text-white/50 lg:inline">Proxy preview; the full clip uploads. ← → move · s star</span>
+        <ShortcutLegend>
+          <span><Kbd>←</Kbd> <Kbd>→</Kbd> move</span>
+          <span><Kbd>S</Kbd> star</span>
+          <span><Kbd>Esc</Kbd> close</span>
+          <span className="text-white/35">— proxy preview; the full clip uploads</span>
+        </ShortcutLegend>
       </div>
     </div>
   );
@@ -639,13 +645,20 @@ function PhotoList({ photos, handles, picks, onPick, comments, onComment }: { ph
   const stacks = units.filter((u) => u.kind === "stack").length;
   return (
     <div className="rounded-lg border border-border bg-panel/50">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between px-4 py-2.5 text-[13px] font-medium text-foreground">
-        <span>
+      <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
+        <button type="button" onClick={() => setOpen((o) => !o)} className="min-w-0 flex-1 text-left font-medium text-foreground">
           {selects} selects, {skips} skipped, {photos.length - selects - skips} unflagged
           {stacks > 0 ? ` · ${stacks} HDR ${stacks === 1 ? "stack" : "stacks"}` : ""}
-        </span>
-        <span className="text-muted-foreground">{open ? "Hide" : "Pick individually"}</span>
-      </button>
+        </button>
+        <div className="flex flex-shrink-0 items-center gap-3">
+          <button type="button" onClick={() => setLightbox(0)} className="font-medium text-accent hover:underline">
+            Review in gallery
+          </button>
+          <button type="button" onClick={() => setOpen((o) => !o)} className="text-muted-foreground hover:text-foreground">
+            {open ? "Hide" : "Pick individually"}
+          </button>
+        </div>
+      </div>
       {open && (
         <div className="border-t border-border p-3">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">

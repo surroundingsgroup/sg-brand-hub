@@ -12,6 +12,7 @@ import type { ScannedFile, FilePick } from "@/lib/creator/plan";
 import { photoPreviewUrl, orientationTransform } from "../_lib/raw-preview";
 import type { FsFileHandle } from "../_lib/scan";
 import { CommentField } from "./comment-field";
+import { Kbd, ShortcutLegend } from "./kbd";
 import { cn } from "@/lib/utils";
 
 // One selectable item: a single photo, or an HDR stack (files = its frames).
@@ -219,13 +220,13 @@ export function PhotoLightbox({
             <X className="h-4 w-4" /> Skip <Kbd>X</Kbd>
           </button>
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-white/45">
+        <ShortcutLegend>
           <span><Kbd>S</Kbd> select</span>
           <span><Kbd>X</Kbd> skip</span>
           <span className="text-white/35">— each jumps to the next; re-press to clear</span>
           <span><Kbd>←</Kbd> <Kbd>→</Kbd> move</span>
           <span><Kbd>Esc</Kbd> close</span>
-        </div>
+        </ShortcutLegend>
       </div>
 
       {/* Filmstrip */}
@@ -236,15 +237,6 @@ export function PhotoLightbox({
         })}
       </div>
     </div>
-  );
-}
-
-// A small keycap badge, so the viewer's shortcuts are visible instead of hidden.
-function Kbd({ children }: { children: React.ReactNode }) {
-  return (
-    <kbd className="inline-flex min-w-[1.25rem] items-center justify-center rounded border border-white/25 bg-white/10 px-1 py-0.5 font-sans text-[11px] font-semibold leading-none text-white/80">
-      {children}
-    </kbd>
   );
 }
 
