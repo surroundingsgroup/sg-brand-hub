@@ -119,6 +119,37 @@ export function hasInlineMarks(input: string | null | undefined): boolean {
   return parseInline(input).some((t) => t.bold || t.italic || t.underline);
 }
 
+/** Apply — or toggle off — an inline marker across a selection for the editor
+ *  toolbar. Formats line by line so a marker never crosses a line break (the
+ *  renderer parses per line), and leaves a leading bullet marker / indent
+ *  outside the emphasis so a bulleted line stays a bullet. Re-applying the same
+ *  marker to already-wrapped text removes it. */
+export function toggleInlineMarker(selection: string, marker: string): string {
+  return selection
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) return line;
+      const lead = line.match(/^\s*(?:[-*•◦▪·]\s+)?/)?.[0] ?? "";
+      const rest = line.slice(lead.length);
+      const trail = rest.match(/\s*$/)?.[0] ?? "";
+      const content = rest.slice(0, rest.length - trail.length);
+      if (!content) return line;
+      const next = isExactlyWrapped(content, marker)
+        ? content.slice(marker.length, content.length - marker.length)
+        : marker + content + marker;
+      return lead + next + trail;
+    })
+    .join("\n");
+}
+
+function isExactlyWrapped(content: string, marker: string): boolean {
+  if (content.length < marker.length * 2) return false;
+  if (!content.startsWith(marker) || !content.endsWith(marker)) return false;
+  // Don't mistake the edge of a **bold** / __underline__ run for an italic wrap.
+  if (marker === "*" && (content[1] === "*" || content[content.length - 2] === "*")) return false;
+  return true;
+}
+
 function parseInlineRuns(input: string, mark: InlineMark): InlineToken[] {
   const tokens: InlineToken[] = [];
   let buf = "";
@@ -129,7 +160,19 @@ function parseInlineRuns(input: string, mark: InlineMark): InlineToken[] {
 
   let i = 0;
   while (i < input.length) {
+    const three = input.slice(i, i + 3);
     const two = input.slice(i, i + 2);
+
+    // ***bold + italic*** — matched before ** so the triple isn't read as **+*.
+    if (three === "***" && !(mark.bold && mark.italic)) {
+      const close = input.indexOf("***", i + 3);
+      if (close > i + 2) {
+        flush();
+        tokens.push(...parseInlineRuns(input.slice(i + 3, close), { ...mark, bold: true, italic: true }));
+        i = close + 3;
+        continue;
+      }
+    }
 
     // **bold** / __underline__ — skip if we're already inside that same mark.
     if ((two === "**" && !mark.bold) || (two === "__" && !mark.underline)) {
