@@ -75,13 +75,13 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
 
   const signerEmail = (p.signer_email ?? "").trim();
   const contactEmail = (p.client_contact_email ?? "").trim();
-  const canEmail = !!(signerEmail || contactEmail);
+  const secondaryEmail = (p.secondary_contact_email ?? "").trim();
+  const canEmail = !!(signerEmail || contactEmail || secondaryEmail);
   const showRecipientPick = !!(signerEmail && contactEmail);
-  const recipientList = Array.from(
-    new Set(
-      (recipient === "contact" ? [contactEmail] : recipient === "both" ? [signerEmail, contactEmail] : [signerEmail || contactEmail]).filter(Boolean)
-    )
-  );
+  // Mirror the server's recipientsFor: the picker drives the primary recipient,
+  // and the secondary contact is always added when set.
+  const primaryRecipients = recipient === "contact" ? [contactEmail] : recipient === "both" ? [signerEmail, contactEmail] : [signerEmail || contactEmail];
+  const recipientList = Array.from(new Set([...primaryRecipients, secondaryEmail].filter(Boolean)));
   const recipientLabel = recipientList.join(", ");
 
   function patch<K extends keyof Proposal>(key: K, value: Proposal[K]) {
@@ -102,6 +102,8 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
       client_name: p.client_name,
       client_contact_name: p.client_contact_name,
       client_contact_email: p.client_contact_email,
+      secondary_contact_name: p.secondary_contact_name,
+      secondary_contact_email: p.secondary_contact_email,
       signer_name: p.signer_name,
       signer_email: p.signer_email,
       content,
@@ -500,6 +502,12 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
           <Labeled label="Contact email">
             <input className={inputCls} type="email" value={p.client_contact_email ?? ""} onChange={(e) => patch("client_contact_email", e.target.value)} placeholder="name@company.com" />
           </Labeled>
+          <Labeled label="Second contact name (optional)">
+            <input className={inputCls} value={p.secondary_contact_name ?? ""} onChange={(e) => patch("secondary_contact_name", e.target.value)} placeholder="Also emailed this proposal" />
+          </Labeled>
+          <Labeled label="Second contact email (optional)">
+            <input className={inputCls} type="email" value={p.secondary_contact_email ?? ""} onChange={(e) => patch("secondary_contact_email", e.target.value)} placeholder="second@company.com" />
+          </Labeled>
           <Labeled label="Signer name (if different)">
             <input className={inputCls} value={p.signer_name ?? ""} onChange={(e) => patch("signer_name", e.target.value)} placeholder="Who signs, if not the contact" />
           </Labeled>
@@ -515,7 +523,7 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
             />
           </Labeled>
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value. Set a signer when the point of contact is not the one who signs; the sign page is pre-filled with them, and you can email the signer, the contact, or both.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value. Add a second contact to email the proposal to two people at once — they receive it but don't sign. Set a signer when the point of contact is not the one who signs; the sign page is pre-filled with them, and you can email the signer, the contact, or both.</p>
       </Block>
 
       {/* Sections */}

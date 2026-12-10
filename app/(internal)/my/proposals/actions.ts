@@ -35,10 +35,18 @@ export type RecipientChoice = "signer" | "contact" | "both";
 function recipientsFor(p: Proposal, choice: RecipientChoice | undefined): string[] {
   const signer = (p.signer_email ?? "").trim();
   const contact = (p.client_contact_email ?? "").trim();
-  if (choice === "contact") return [contact].filter(Boolean);
-  if (choice === "both") return [signer, contact].filter(Boolean);
-  // default "signer": the signer if set, else the contact
-  return [signer || contact].filter(Boolean);
+  // A secondary contact, when set, is always added alongside whoever the picker
+  // targets — the whole point is to email two people at once. Deduped in
+  // sendProposalEmail, so it's harmless if it equals the primary recipient.
+  const secondary = (p.secondary_contact_email ?? "").trim();
+  const primary =
+    choice === "contact"
+      ? [contact]
+      : choice === "both"
+        ? [signer, contact]
+        : // default "signer": the signer if set, else the contact
+          [signer || contact];
+  return [...primary, secondary].filter(Boolean);
 }
 
 function greetingFor(p: Proposal, choice: RecipientChoice | undefined): string | null {

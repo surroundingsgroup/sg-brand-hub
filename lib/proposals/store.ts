@@ -101,7 +101,7 @@ function deliverablesSection(services: string[], existing: ProposalSection[]): P
 }
 
 const PROPOSAL_COLS =
-  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, signer_name, signer_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, sent_by, created_at, updated_at";
+  "id, deal_id, template_id, client_brand_id, title, brand, accent_color, client_name, client_contact_name, client_contact_email, secondary_contact_name, secondary_contact_email, signer_name, signer_email, status, content, currency, subtotal, discount, total, recurring_total, share_token, content_hash, sent_at, first_viewed_at, last_viewed_at, view_count, accepted_at, accepted_by_name, accepted_by_email, signature_name, declined_at, decline_reason, countersigned_at, countersigned_by_name, countersign_signature, created_by, sent_by, created_at, updated_at";
 
 const LIST_COLS =
   "id, deal_id, title, brand, client_name, status, total, recurring_total, currency, view_count, sent_at, last_viewed_at, accepted_at, updated_at";
@@ -118,6 +118,8 @@ function rowToProposal(r: any): Proposal {
     client_name: r.client_name ?? null,
     client_contact_name: r.client_contact_name ?? null,
     client_contact_email: r.client_contact_email ?? null,
+    secondary_contact_name: r.secondary_contact_name ?? null,
+    secondary_contact_email: r.secondary_contact_email ?? null,
     signer_name: r.signer_name ?? null,
     signer_email: r.signer_email ?? null,
     status: r.status as ProposalStatus,
@@ -429,6 +431,8 @@ export type ProposalPatch = Partial<{
   client_name: string | null;
   client_contact_name: string | null;
   client_contact_email: string | null;
+  secondary_contact_name: string | null;
+  secondary_contact_email: string | null;
   signer_name: string | null;
   signer_email: string | null;
   content: ProposalContent;
@@ -443,7 +447,7 @@ export async function updateProposal(id: string, patch: ProposalPatch): Promise<
   const db = createSupabaseServerClient();
 
   const row: Record<string, any> = {};
-  for (const k of ["title", "brand", "accent_color", "client_name", "client_contact_name", "client_contact_email", "signer_name", "signer_email", "status", "template_id"] as const) {
+  for (const k of ["title", "brand", "accent_color", "client_name", "client_contact_name", "client_contact_email", "secondary_contact_name", "secondary_contact_email", "signer_name", "signer_email", "status", "template_id"] as const) {
     if (patch[k] !== undefined) row[k] = patch[k];
   }
 
