@@ -74,10 +74,10 @@ export function ShootDateRequest({
           setOpen((v) => !v);
         }}
         title="Request a date change or cancellation (the coordinator makes it on Monday)"
-        className="group/date inline-flex items-center gap-1 border-b border-dashed border-transparent transition-colors hover:border-foreground/30 hover:text-foreground"
+        className="group/date inline-flex items-center gap-1 whitespace-nowrap border-b border-dashed border-transparent transition-colors hover:border-foreground/30 hover:text-foreground"
       >
         {iso ? formatShoot(iso) : "No date set"}
-        <CalendarClock className="h-3 w-3 opacity-0 transition-opacity group-hover/date:opacity-60" />
+        <CalendarClock className="hidden h-3 w-3 opacity-0 transition-opacity group-hover/date:opacity-60 [@media(hover:hover)]:block" />
       </button>
 
       {open ? (

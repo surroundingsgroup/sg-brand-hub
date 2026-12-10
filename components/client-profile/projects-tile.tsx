@@ -80,6 +80,27 @@ const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 // "Amara Bay | November Professional Content Shoot" -> the part after the client.
 const afterClient = (name: string) => (name.includes("|") ? name.slice(name.indexOf("|") + 1) : name);
 
+// The name as a phone shows it. "Ryan Hughes | Edit Request" on Ryan Hughes's
+// own page: the client part says nothing there, and a phone has no room for
+// it. A prefix that is not this client (another brand of theirs) stays.
+function phoneName(name: string, brandName: string): string {
+  const i = name.indexOf("|");
+  if (i < 0) return name;
+  const head = plain(name.slice(0, i));
+  const brand = plain(brandName);
+  const rest = name.slice(i + 1).trim();
+  if (!head || !rest || !brand) return name;
+  return brand.includes(head) || head.includes(brand) ? rest : name;
+}
+
+// Row layout. Below lg (1024px) the row stacks: the name with Edit brief
+// beside it, the status leading the details, then Feedback and Comment on a
+// row of their own. From lg up the details sit on the left and the buttons
+// on the right, as before; any narrower and the buttons crowd the name out
+// (Billy, 2026-12-09: names showed as "Ryan H…" on his phone).
+const ROW = "flex flex-col gap-2 px-3 py-3 transition-colors hover:bg-secondary/60 lg:flex-row lg:items-start lg:justify-between lg:gap-3 lg:py-2.5";
+const META = "mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground lg:mt-0.5";
+
 // A brief belongs to a Monday project when the brief carries the project's
 // id; failing that, when the project's own Brief link points at it; failing
 // that, when the two have the same name.
@@ -306,11 +327,11 @@ function Deliverables({
                       title="Open the deliverable"
                       className="group/deliv inline-flex min-w-0 flex-1 items-center gap-1 font-medium text-foreground underline decoration-accent/70 underline-offset-2 transition-colors hover:text-accent-foreground hover:decoration-accent"
                     >
-                      <span className="truncate">{sub.name}</span>
+                      <span className="min-w-0 break-words sm:truncate">{sub.name}</span>
                       <ExternalLink className="h-3 w-3 flex-shrink-0 text-accent" />
                     </a>
                   ) : (
-                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">{sub.name}</span>
+                    <span className="min-w-0 flex-1 break-words font-medium text-foreground sm:truncate">{sub.name}</span>
                   )}
                   {revise ? (
                     <span className="flex-shrink-0">
@@ -347,7 +368,7 @@ function Deliverables({
                 <span className="w-12 flex-shrink-0 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   {KIND_LABEL[d.kind]}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{d.title}</span>
+                <span className="min-w-0 flex-1 break-words font-medium text-foreground sm:truncate">{d.title}</span>
                 <span className="flex flex-shrink-0 items-center gap-x-3 text-[11px] text-muted-foreground">
                   {d.revisions > 0 && shortDate(d.last_revision_at) ? <span>Last revision {shortDate(d.last_revision_at)}</span> : null}
                   <RevisionLink url={d.revise_url} revisions={d.revisions} />
@@ -401,7 +422,7 @@ function WorkRow({
   const line = work.p ? (
     <ProjectLine p={work.p} brief={work.brief} brandId={brandId} brandName={brandName} count={count} fb={fb} />
   ) : (
-    <BriefLine brief={work.brief} count={count} />
+    <BriefLine brief={work.brief} brandName={brandName} count={count} />
   );
   if (count > 0) {
     return (
@@ -419,7 +440,7 @@ function WorkRow({
 function CountChevron({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="inline-flex items-center gap-0.5 font-medium text-foreground/80">
+    <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-foreground/80">
       · {plural(count, "deliverable")}
       <ChevronDown className="h-3 w-3 transition-transform group-open/project:rotate-180" />
     </span>
@@ -485,33 +506,54 @@ function ProjectLine({
   // the invite no longer matches (creators or date changed since it was sent).
   const showInvite = Boolean(brief?.has_invite && brief && shootAhead(brief, today));
   const inviteStale = Boolean(brief && inviteNeedsUpdate(brief));
+  // On a phone the name loses its client part; when what is left is just the
+  // project type ("Edit Request"), the type is not said twice.
+  const short = phoneName(p.name, brandName);
+  const typeRepeats = !!p.projectType && plain(p.projectType) === plain(short);
+  const typeCls = typeRepeats ? "hidden lg:inline" : "";
   return (
-    <div className={`flex items-start justify-between gap-3 px-3 py-2.5 transition-colors hover:bg-secondary/60${count ? " cursor-pointer" : ""}`}>
-      <div className="min-w-0 flex-1">
-        <a
-          href={p.mondayUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block truncate text-sm font-medium text-foreground hover:text-accent-foreground"
-        >
-          {p.name}
-        </a>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {p.projectType ? <span>{p.projectType}</span> : null}
+    <div className={`${ROW}${count ? " cursor-pointer" : ""}`}>
+      <div className="min-w-0 lg:flex-1">
+        <div className="flex items-start justify-between gap-2">
+          <a
+            href={p.mondayUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={p.name}
+            className="block min-w-0 flex-1 text-sm font-medium text-foreground hover:text-accent-foreground"
+          >
+            <span className="line-clamp-2 leading-snug lg:hidden">{short}</span>
+            <span className="hidden truncate lg:block">{p.name}</span>
+          </a>
+          {briefHref ? (
+            <span className="flex-shrink-0 lg:hidden">
+              <BriefButton href={briefHref} />
+            </span>
+          ) : null}
+        </div>
+        <div className={META}>
+          <span className="lg:hidden">
+            <StatusChip status={p.status} />
+          </span>
+          {p.projectType ? <span className={typeCls}>{p.projectType}</span> : null}
           <span className="inline-flex items-center gap-1">
-            <span aria-hidden>·</span>
+            {p.projectType ? (
+              <span aria-hidden className={typeCls}>
+                ·
+              </span>
+            ) : null}
             <ShootDateRequest brandId={brandId} projectId={p.id} projectName={p.name} iso={p.shootDateIso} />
           </span>
-          {p.am ? <span>· {p.am}</span> : null}
+          {p.am ? <span className="whitespace-nowrap">· {p.am}</span> : null}
           {creators && p.shootDateIso ? (
-            <span className="inline-flex items-center gap-1" title="Creators on the shoot">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap" title="Creators on the shoot">
               <span aria-hidden>·</span>
               <Camera className="h-3 w-3" />
               {creators}
             </span>
           ) : null}
           {review ? <BriefReviewChip review={review} /> : null}
-          {revisions > 0 ? <span>· {plural(revisions, "revision")}</span> : null}
+          {revisions > 0 ? <span className="whitespace-nowrap">· {plural(revisions, "revision")}</span> : null}
           {p.dropboxUrl ? (
             <a
               href={p.dropboxUrl}
@@ -526,9 +568,20 @@ function ProjectLine({
           <CountChevron count={count} />
         </div>
       </div>
-      <div className="flex flex-shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-        <span className="order-1 flex items-center gap-1.5 sm:order-2">
-          <StatusChip status={p.status} />
+      {/* Phone: Feedback, Comment, then Update invite (Edit brief sits by the
+          name and the status leads the details), wrapping as needed; an open
+          comment box takes the whole row. From lg up: Update invite, Edit
+          brief, then status, Feedback and Comment, as before. */}
+      <div className="flex flex-wrap items-center gap-1.5 lg:flex-shrink-0 lg:flex-nowrap lg:gap-2">
+        {briefHref ? (
+          <span className="hidden lg:order-2 lg:inline-flex">
+            <BriefButton href={briefHref} />
+          </span>
+        ) : null}
+        <span className="contents lg:order-3 lg:flex lg:items-center lg:gap-1.5">
+          <span className="hidden lg:inline-flex">
+            <StatusChip status={p.status} />
+          </span>
           <FeedbackRequest
             brandId={brandId}
             brandName={brandName}
@@ -543,13 +596,8 @@ function ProjectLine({
           />
           <ProjectComment brandId={brandId} projectId={p.id} projectName={p.name} />
         </span>
-        {briefHref ? (
-          <span className="order-2 sm:order-1">
-            <BriefButton href={briefHref} />
-          </span>
-        ) : null}
         {showInvite && brief ? (
-          <span className="order-3 sm:order-first">
+          <span className="lg:order-1">
             <UpdateInviteButton briefId={brief.id} emphasize={inviteStale} />
           </span>
         ) : null}
@@ -560,36 +608,46 @@ function ProjectLine({
 
 // A brief with no Monday project yet. Its status comes from the Brief Tool,
 // since Monday has none for it.
-function BriefLine({ brief, count }: { brief: HubBrief; count: number }) {
+function BriefLine({ brief, brandName, count }: { brief: HubBrief; brandName: string; count: number }) {
   const revisions = brief.revision_count ?? 0;
+  const status = (
+    <span className="rounded-full border border-border bg-panel px-2 py-0.5 text-[11px] font-medium capitalize text-foreground">
+      {brief.status}
+    </span>
+  );
   return (
-    <div className={`flex items-start justify-between gap-3 px-3 py-2.5 transition-colors hover:bg-secondary/60${count ? " cursor-pointer" : ""}`}>
-      <div className="min-w-0 flex-1">
-        <a
-          href={brief.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block truncate text-sm font-medium text-foreground hover:text-accent-foreground"
-        >
-          {brief.project}
-        </a>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span>{brief.project_type ?? "Brief"}</span>
-          {shortDate(brief.date) ? <span>· {shortDate(brief.date)}</span> : null}
-          {revisions > 0 ? <span>· {plural(revisions, "revision")}</span> : null}
+    <div className={`${ROW}${count ? " cursor-pointer" : ""}`}>
+      <div className="min-w-0 lg:flex-1">
+        <div className="flex items-start justify-between gap-2">
+          <a
+            href={brief.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={brief.project}
+            className="block min-w-0 flex-1 text-sm font-medium text-foreground hover:text-accent-foreground"
+          >
+            <span className="line-clamp-2 leading-snug lg:hidden">{phoneName(brief.project, brandName)}</span>
+            <span className="hidden truncate lg:block">{brief.project}</span>
+          </a>
+          <span className="flex-shrink-0 lg:hidden">
+            <BriefButton href={brief.url} />
+          </span>
+        </div>
+        <div className={META}>
+          <span className="lg:hidden">{status}</span>
+          <span className="whitespace-nowrap">{brief.project_type ?? "Brief"}</span>
+          {shortDate(brief.date) ? <span className="whitespace-nowrap">· {shortDate(brief.date)}</span> : null}
+          {revisions > 0 ? <span className="whitespace-nowrap">· {plural(revisions, "revision")}</span> : null}
+          <span className="whitespace-nowrap lg:hidden">· Not on Monday yet</span>
           <CountChevron count={count} />
         </div>
       </div>
-      <div className="flex flex-shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-        <div className="order-1 flex flex-col items-end gap-1 sm:order-2">
-          <span className="rounded-full border border-border bg-panel px-2 py-0.5 text-[11px] font-medium capitalize text-foreground">
-            {brief.status}
-          </span>
+      <div className="hidden lg:flex lg:flex-shrink-0 lg:items-center lg:gap-2">
+        <BriefButton href={brief.url} />
+        <div className="flex flex-col items-end gap-1">
+          {status}
           <span className="text-[10px] text-muted-foreground">Not on Monday yet</span>
         </div>
-        <span className="order-2 sm:order-1">
-          <BriefButton href={brief.url} />
-        </span>
       </div>
     </div>
   );

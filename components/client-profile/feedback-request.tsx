@@ -79,14 +79,22 @@ export function FeedbackRequest({
     });
   }
 
-  const askedText = asked
-    ? `${asked.via === "email" ? "Asked" : "Link copied"} ${shortDate(asked.at)}${asked.by ? ` by ${firstName(asked.by)}` : ""}`
-    : null;
+  const askedShort = asked ? `${asked.via === "email" ? "Asked" : "Link copied"} ${shortDate(asked.at)}` : null;
+  const askedText = asked ? `${askedShort}${asked.by ? ` by ${firstName(asked.by)}` : ""}` : null;
 
+  // On a phone the button leaves off who asked, so it fits beside Edit brief
+  // and Comment; the dialog still says it.
   const trigger = asked ? (
     <span className="inline-flex items-center gap-1">
       <MessageSquareHeart className="h-3 w-3" />
-      {compact ? "Feedback" : askedText}
+      {compact ? (
+        "Feedback"
+      ) : (
+        <>
+          <span className="sm:hidden">{askedShort}</span>
+          <span className="hidden sm:inline">{askedText}</span>
+        </>
+      )}
     </span>
   ) : (
     <span className="inline-flex items-center gap-1">
@@ -118,7 +126,7 @@ export function FeedbackRequest({
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg" onClick={(e) => e.stopPropagation()}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-xl p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
           <DialogHeader>
             <DialogTitle>Ask {brandName} for feedback</DialogTitle>
             <DialogDescription>

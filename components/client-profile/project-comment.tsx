@@ -184,7 +184,7 @@ export function ProjectComment({
           <AtSign className="h-3 w-3" />
           Tag
         </button>
-        <span className="text-[10px] text-muted-foreground/70">⌘↵ to post</span>
+        <span className="hidden text-[10px] text-muted-foreground/70 sm:inline">⌘↵ to post</span>
         <button
           type="button"
           disabled={pending || !text.trim()}
