@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Flame, ArrowUpRight, GripVertical, CalendarClock, Search, Bookmark, X, Plus, Footprints, Trophy, Inbox, Hand, Check, Loader2, Globe } from "lucide-react";
+import { Flame, ArrowUpRight, GripVertical, CalendarClock, Search, Bookmark, X, Plus, Footprints, Trophy, Inbox, Hand, Check, Loader2, Globe, Palette } from "lucide-react";
 import { moveDeal, createDealRecord, claimDeal } from "@/app/(internal)/my/pipeline/actions";
 import { PIPELINE_STAGES, CREATE_STAGES, DEAL_OPTIONS, type PipelineCard } from "@/lib/monday/pipeline-board";
 import { stageHsl } from "@/lib/monday/stage-colors";
+import type { CardIntake } from "@/lib/intake/deal";
 import { cn, initials } from "@/lib/utils";
 import { DealDrawer } from "@/components/my/deal-drawer";
 import { ReplyRadar } from "@/components/my/reply-radar";
@@ -93,10 +94,13 @@ export function PipelineBoard({
   recentWon = [],
   viewerName = "",
   canApprove = false,
+  intakeById: initialIntake = {},
 }: {
   initialCards: PipelineCard[];
   reps: string[];
   recentWon?: PipelineCard[];
+  /** Brand intake state for late-stage cards (Proposal Sent, Negotiation, Won). */
+  intakeById?: Record<string, CardIntake>;
   viewerName?: string;
   /** Leadership: may approve an owned deal out of Deal Intake. */
   canApprove?: boolean;
@@ -111,6 +115,7 @@ export function PipelineBoard({
   const [dealType, setDealType] = useState<string | null>(null);
   const [quick, setQuick] = useState<Set<string>>(new Set());
   const [views, setViews] = useState<SavedView[]>([]);
+  const [intakeById, setIntakeById] = useState<Record<string, CardIntake>>(initialIntake);
   useEffect(() => {
     try {
       const raw = localStorage.getItem(VIEWS_KEY);
@@ -160,6 +165,7 @@ export function PipelineBoard({
     if (quick.has("overdue") && !(c.closeDate && days(c.closeDate) < 0)) return false;
     if (quick.has("nostep") && c.nextStep.trim()) return false;
     if (quick.has("followup") && !(c.nextStepDate && days(c.nextStepDate) < 0)) return false;
+    if (quick.has("nointake") && intakeById[c.id] !== "none") return false;
     return true;
   });
 
@@ -332,6 +338,9 @@ export function PipelineBoard({
           </QuickChip>
           <QuickChip active={quick.has("followup")} onClick={() => toggleQuick("followup")}>
             Follow-up due
+          </QuickChip>
+          <QuickChip active={quick.has("nointake")} onClick={() => toggleQuick("nointake")}>
+            <Palette className="h-3 w-3" /> No brand intake
           </QuickChip>
           {anyFilter ? (
             <button type="button" onClick={clearFilters} className="text-[12px] text-muted-foreground transition-colors hover:text-foreground">
@@ -525,6 +534,7 @@ export function PipelineBoard({
                               <Footprints className="h-3 w-3 flex-none" /> No next step
                             </div>
                           )}
+                          <IntakeLine state={intakeById[c.id]} />
                         </div>
                         <a
                           href={c.url}
@@ -586,6 +596,7 @@ export function PipelineBoard({
                           <Trophy className="h-3 w-3" /> {shortDate(c.closeDate)}
                         </span>
                       </div>
+                      <IntakeLine state={intakeById[c.id]} />
                     </button>
                     {c.handoffUrl ? (
                       <a
@@ -618,6 +629,7 @@ export function PipelineBoard({
           dealId={drawer.id}
           initialName={drawer.name}
           onClose={() => setDrawer(null)}
+          onBrandIntake={(st) => setIntakeById((m) => ({ ...m, [drawer.id]: st }))}
           onSaved={(patch) =>
             setCards((cs) =>
               cs.map((c) =>
@@ -680,6 +692,27 @@ export function PipelineBoard({
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+// The deal's brand intake, on late-stage cards: not sent (act on it), sent
+// (waiting on the client), or in.
+function IntakeLine({ state }: { state?: CardIntake }) {
+  if (!state) return null;
+  return (
+    <div
+      className={cn(
+        "mt-1 flex items-center gap-1 text-[11px]",
+        state === "none"
+          ? "font-medium text-amber-700 dark:text-amber-400"
+          : state === "in"
+            ? "text-emerald-700 dark:text-emerald-400"
+            : "text-muted-foreground"
+      )}
+    >
+      <Palette className="h-3 w-3 flex-none" />
+      {state === "none" ? "Brand intake not sent" : state === "sent" ? "Brand intake sent" : "Brand intake in"}
     </div>
   );
 }

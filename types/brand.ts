@@ -185,6 +185,13 @@ export type Brand = {
   ai_enriched_at: string | null;
   ai_enrichment_version: string | null;
 
+  /** When the brand intake link was emailed to the client, and to whom.
+   *  Stamped by /api/brand/:id/send-intake. Null = never sent from the
+   *  hub (even if the AM pasted the link into their own email). */
+  intake_sent_at: string | null;
+  intake_sent_to: string | null;
+  intake_sent_by: string | null;
+
   share_token: string;
 };
 

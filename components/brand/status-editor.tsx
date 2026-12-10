@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusPill } from "@/components/dashboard/status-pill";
 import { STATUS_LABELS, type BrandStatus } from "@/types/brand";
-import { updateBrand } from "@/app/(internal)/brand/[id]/actions";
+import { approveBrand, updateBrand } from "@/app/(internal)/brand/[id]/actions";
 
 const ORDER: BrandStatus[] = ["draft", "submitted", "in_review", "approved", "archived"];
 
@@ -26,6 +26,32 @@ export function StatusEditor({
   function change(next: BrandStatus) {
     if (next === status || isPending) return;
     startTransition(async () => {
+      // Picking "approved" from the dropdown must run the FULL approve
+      // pipeline (PDF, Dropbox folder creation, Monday Intake sync,
+      // approved_at timestamp). A bare status update skips all of
+      // that — which is how SI Yachts ended up approved with no
+      // Dropbox folder on 2026-12-09.
+      if (next === "approved" && status !== "approved") {
+        const res = await approveBrand(brandId);
+        if (!res.ok) {
+          toast.error(`Couldn't approve: ${res.error}`);
+          return;
+        }
+        if (res.warnings && res.warnings.length > 0) {
+          toast.warning(
+            `Approved with ${res.warnings.length} sync issue${
+              res.warnings.length === 1 ? "" : "s"
+            }`,
+            {
+              description: res.warnings.map((w) => `• ${w}`).join("\n"),
+              duration: 15000,
+            }
+          );
+        } else {
+          toast.success("Approved — PDF, Dropbox folder, and Monday Intake all synced.");
+        }
+        return;
+      }
       const res = await updateBrand(brandId, { status: next });
       if (!res.ok) {
         toast.error(`Couldn't change status: ${res.error}`);

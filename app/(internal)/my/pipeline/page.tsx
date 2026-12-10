@@ -9,6 +9,7 @@ import { isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
 import { PipelineBoard } from "@/components/my/pipeline-board";
 import { loadPipelineDeals } from "@/lib/monday/pipeline-board";
+import { intakeForCards } from "@/lib/intake/deal";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,7 @@ export default async function PipelinePage() {
   if (!allowed) redirect("/my");
 
   const data = await loadPipelineDeals().catch(() => null);
+  const intakeById = data ? await intakeForCards([...data.cards, ...data.recentWon]).catch(() => ({})) : {};
 
   return (
     <PageContainer>
@@ -89,7 +91,7 @@ export default async function PipelinePage() {
       ) : data.cards.length === 0 ? (
         <div className="panel p-8 text-center text-[14px] text-muted-foreground">No active deals in the pipeline right now.</div>
       ) : (
-        <PipelineBoard initialCards={data.cards} reps={data.reps} recentWon={data.recentWon} viewerName={viewerName.trim()} canApprove={allowed} />
+        <PipelineBoard initialCards={data.cards} reps={data.reps} recentWon={data.recentWon} intakeById={intakeById} viewerName={viewerName.trim()} canApprove={allowed} />
       )}
     </PageContainer>
   );

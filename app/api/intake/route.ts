@@ -10,6 +10,7 @@ import { alertError } from "@/lib/notifications/alert";
 import { isEnumRejection, verticalFallback } from "@/types/brand";
 import { isEmailAllowed } from "@/lib/auth/domain";
 import { verifyIntakeToken } from "@/lib/intake/link";
+import { notifyIntakeReceived } from "@/lib/intake/notify-sender";
 
 export async function POST(request: Request) {
   let raw: unknown;
@@ -102,6 +103,10 @@ export async function POST(request: Request) {
       patch.submitter_email = v.submitter_email;
       patch.submitter_phone = v.submitter_phone || null;
     }
+    // A record made when the form was sent from a deal waits in "draft" until
+    // the client submits; now it's in, ready for review. Never touches a
+    // record that's further along (approved stays approved).
+    if (t.status === "draft") patch.status = "submitted";
     if (Object.keys(patch).length) {
       let { error: upErr } = await supabase.from("brands").update(patch).eq("id", tiedBrandId);
       // A vertical the enum doesn't know yet: store Other + label, like insert.
@@ -122,8 +127,45 @@ export async function POST(request: Request) {
       event_type: "submitted",
       metadata: { source: "tied_intake_link", submitter: v.submitter_email, filled: Object.keys(patch) },
     });
+    const tiedName = String(t.business_name ?? v.business_name);
+    // A record made from a deal (before the sale) has no Dropbox folder yet:
+    // make it now, like a fresh submission does, so the logos have a home.
+    if (
+      isEmpty(t.dropbox_folder_url) &&
+      process.env.DROPBOX_REFRESH_TOKEN &&
+      process.env.DROPBOX_APP_KEY &&
+      process.env.DROPBOX_APP_SECRET
+    ) {
+      try {
+        const tree = await ensureBrandFolderTree(tiedName);
+        await supabase.from("brands").update({ dropbox_folder_url: tree.shareUrl }).eq("id", tiedBrandId);
+      } catch (e) {
+        alertError({ flow: "intake.tied-dropbox", brandName: tiedName, error: e, extras: { brand: tiedBrandId } });
+      }
+    }
+    // Tell the team (same as a fresh submission), and whoever sent the form
+    // plus the deal it came from.
+    const tiedAppUrl = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
+    notifyIntakeSubmission({
+      brandId: tiedBrandId,
+      businessName: tiedName,
+      submitterName: v.submitter_name,
+      submitterEmail: v.submitter_email,
+      vertical: v.vertical || null,
+      hasColors: colors.length > 0,
+      appUrl: tiedAppUrl,
+    });
+    await notifyIntakeReceived({
+      admin: supabase,
+      brandId: tiedBrandId,
+      brandName: tiedName,
+      submitterName: v.submitter_name,
+      sentBy: (t.intake_sent_by as string | null) ?? null,
+      dealId: (t.source_deal_id as string | null) ?? null,
+      appUrl: tiedAppUrl,
+    }).catch(() => {});
     // Logos upload client-side to this same id; the record already exists, so
-    // there's no new row, no Dropbox folder to make, and no dupe to flag.
+    // there's no new row to make and no dupe to flag.
     return NextResponse.json({ id: tiedBrandId, updated: true }, { status: 200 });
   }
 

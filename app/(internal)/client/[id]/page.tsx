@@ -47,6 +47,9 @@ import { TodosTile } from "@/components/client-profile/todos-tile";
 import { InvoicingTile, overdueInvoiceCount } from "@/components/client-profile/invoicing-tile";
 import { IndustryUpdateTile } from "@/components/client-profile/industry-update-tile";
 import { ClientHero } from "@/components/client-profile/client-hero";
+import { BrandIntakeTile } from "@/components/client-profile/brand-intake-tile";
+import { intakeUrl } from "@/lib/intake/link";
+import { defaultIntakeNote, defaultIntakeSubject } from "@/lib/intake/send";
 import { fetchClientBoardData, fetchAllocationSetup } from "@/lib/monday/client-board";
 import { RequestVideoAssetsButton } from "@/components/brand/request-video-assets-button";
 import { fetchBoardRecordsFrom, fetchProjectsForClient, fetchProjectClientLabels, matchProjectClientName } from "@/lib/monday/projects";
@@ -264,6 +267,13 @@ export default async function ClientProfilePage({
   // bottom of the page, so it is there to check without taking over the page.
   const newClient = brandAgeDays <= 120;
   const showOnboarding = newClient && (onboarding.done < onboarding.total || brandAgeDays <= 30);
+  // Brand intake tile: until the client's intake is in (new clients, or any
+  // client it was sent to), plus a submitted one waiting for review.
+  const intakeDone = onboarding.items.find((i) => i.key === "intake")?.done ?? false;
+  const showIntakeTile =
+    b.status !== "archived" &&
+    ((intakeDone && (b.status === "submitted" || b.status === "in_review")) ||
+      (!intakeDone && (newClient || Boolean(b.intake_sent_at))));
 
   // Scope tile inputs, straight from the Monday 🚦 All Projects board:
   // Client + Project Type + Shoot Date. Each dated project is classified by
@@ -402,6 +412,24 @@ export default async function ClientProfilePage({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-5">
         {/* Onboarding — is everything set up for this client? (full width) */}
         {showOnboarding ? <OnboardingTile brandId={b.id} checklist={onboarding} /> : null}
+
+        {/* Brand intake: "did this client get the brand form, and is it in?"
+            New clients until it's in, and any client it was sent to. Sits
+            before Contact so a new client lands on it. */}
+        {showIntakeTile ? (
+          <BrandIntakeTile
+            brandId={b.id}
+            brandName={b.business_name}
+            submitted={intakeDone && (b.status === "submitted" || b.status === "in_review")}
+            pocName={b.submitter_name}
+            pocEmail={b.submitter_email}
+            intakeSentAt={b.intake_sent_at}
+            intakeSentTo={b.intake_sent_to}
+            intakeUrl={intakeUrl(b.id)}
+            subject={defaultIntakeSubject(b.business_name)}
+            defaultNote={defaultIntakeNote(b.status === "approved" ? "won" : "pitch")}
+          />
+        ) : null}
 
         {/* Row 1 — who, and when we talk */}
         <ContactTile brand={b} />

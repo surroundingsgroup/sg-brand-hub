@@ -9,6 +9,7 @@ import { X, ArrowUpRight, Loader2, Users, ChevronDown, Check, Phone, Mail, Calen
 import { loadDealDetail, saveDealField, saveDealClientParent, loadTeamMembers, loadDealActivity, logActivity, loadDealEmails, requestTravelQuote, claimDeal, requestAvailability, loadAvailabilityPrefill, type TravelQuoteRequest } from "@/app/(internal)/my/pipeline/actions";
 import { AVAIL_PROJECT_TYPES, AVAIL_DURATIONS, AVAIL_TIMES, AVAIL_CREATORS, type AvailabilityRequest } from "@/lib/deals/availability";
 import { DealProposals } from "@/components/my/deal-proposals";
+import { DealBrandIntake } from "@/components/my/deal-brand-intake";
 import { ClientCombo } from "@/components/my/client-combo";
 import { ContactCombo } from "@/components/my/contact-combo";
 import { DEAL_OPTIONS, PIPELINE_STAGES, ACTIVITY_KINDS, type DealDetail, type DealField, type DealActivity, type ActivityKind } from "@/lib/monday/pipeline-board";
@@ -220,11 +221,14 @@ export function DealDrawer({
   initialName,
   onClose,
   onSaved,
+  onBrandIntake,
 }: {
   dealId: string;
   initialName?: string;
   onClose: () => void;
   onSaved?: (patch: { stage?: string; value?: number; intake?: boolean; owners?: string[] }) => void;
+  /** The deal's brand intake changed (sent / link copied), for the board's card. */
+  onBrandIntake?: (state: "none" | "sent" | "in") => void;
 }) {
   const [deal, setDeal] = useState<DealDetail | null>(null);
   const [canApprove, setCanApprove] = useState(false);
@@ -693,6 +697,8 @@ export function DealDrawer({
             {ActivitySection()}
 
             <DealProposals dealId={dealId} />
+
+            <DealBrandIntake dealId={dealId} stage={deal.stage} onChange={onBrandIntake} />
 
             {/* Stage — one-tap pipeline + Won/Lost/Nurture, so a deal moves (and
                 closes) without leaving the CRM. Won/Lost confirm once first. */}

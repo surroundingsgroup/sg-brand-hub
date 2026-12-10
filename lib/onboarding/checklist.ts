@@ -89,7 +89,7 @@ export async function loadOnboardingChecklist(opts: {
       .from("brand_activity_log")
       .select("event_type, metadata, created_at")
       .eq("brand_id", b.id)
-      .in("event_type", ["video_assets_requested", "onboarding_check"])
+      .in("event_type", ["video_assets_requested", "onboarding_check", "submitted", "merged_intake"])
       .order("created_at", { ascending: false })
       .limit(200),
   ]);
@@ -111,14 +111,23 @@ export async function loadOnboardingChecklist(opts: {
   // through intake reads as not done, with a link to send the form.
   const bx = b as unknown as Record<string, unknown>;
   const intakeText = (f: string) => String(bx[f] ?? "").trim().length > 0;
+  // A record built from a deal (the Won build, or one made when the form was
+  // sent from the deal) only counts once the client actually submitted: the
+  // build sets the contact's email and the team's website pass writes the
+  // overview, so those fields say nothing there (SI Yachts read as done with
+  // no form ever sent). Older records keep the field check.
+  const intakeIn = log.some((x) => x.event_type === "submitted" || x.event_type === "merged_intake");
+  const fromDeal = intakeText("source_deal_id");
   const intakeFilled =
-    intakeText("submitter_email") ||
-    intakeText("overview_client_raw") ||
-    intakeText("look_and_feel") ||
-    intakeText("what_to_avoid") ||
-    intakeText("inspiration_references") ||
-    intakeText("audience_type") ||
-    manual("intake");
+    intakeIn ||
+    manual("intake") ||
+    (!fromDeal &&
+      (intakeText("submitter_email") ||
+        intakeText("overview_client_raw") ||
+        intakeText("look_and_feel") ||
+        intakeText("what_to_avoid") ||
+        intakeText("inspiration_references") ||
+        intakeText("audience_type")));
 
   const items: OnboardingItem[] = [
     {
@@ -150,17 +159,46 @@ export async function loadOnboardingChecklist(opts: {
       hrefLabel: "Open board",
       hint: opts.clientBoardId ? undefined : "Made when the deal is Won",
     },
-    {
-      key: "intake",
-      label: "Brand intake form",
-      done: intakeFilled,
-      href: intakeFilled ? brandPage : intakePath(b.id),
-      hrefLabel: intakeFilled ? "View" : "Open form",
-      copyUrl: intakeFilled ? undefined : intakeUrl(b.id),
-      hint: intakeFilled
-        ? undefined
-        : "Copy this client's intake link and send it to them — the logos and details they fill in land on this record (no duplicate), whether you send it before or after they sign.",
-    },
+    // Brand intake — reads one of three states so the AM can see
+    // whether we've sent it, and how long the client has been sitting
+    // on it. Before intake_sent_at existed, there was no way to know;
+    // SI Yachts was sold on 2026-12-07 and sat with no form sent for
+    // days because nobody remembered.
+    (() => {
+      const sentAt = (bx.intake_sent_at ?? null) as string | null;
+      const sentDaysAgo = sentAt
+        ? Math.max(0, Math.round((Date.now() - new Date(sentAt).getTime()) / 86400000))
+        : null;
+      if (intakeFilled) {
+        return {
+          key: "intake",
+          label: "Brand intake form",
+          done: true,
+          href: brandPage,
+          hrefLabel: "View",
+        };
+      }
+      if (sentAt) {
+        return {
+          key: "intake",
+          label: "Brand intake form",
+          done: false,
+          href: intakePath(b.id),
+          hrefLabel: "Open form",
+          copyUrl: intakeUrl(b.id),
+          hint: `Sent ${sentDaysAgo === 0 ? "today" : `${sentDaysAgo}d ago`}. Waiting on the client to submit (resend from the Brand intake tile).`,
+        };
+      }
+      return {
+        key: "intake",
+        label: "Brand intake form",
+        done: false,
+        href: intakePath(b.id),
+        hrefLabel: "Open form",
+        copyUrl: intakeUrl(b.id),
+        hint: "Not sent yet. Email it from the Brand intake tile, or copy this link and send it yourself. Their answers land on this record.",
+      };
+    })(),
     {
       key: "branding",
       label: kitDone ? "Brand kit complete" : `Brand kit ${kit.done} of ${kit.total}`,
