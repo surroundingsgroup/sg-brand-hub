@@ -4,13 +4,14 @@
 // list and the priced line-item table with live one-time / recurring totals.
 // Pure presentational state — the parent owns persistence.
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2, Bold, Italic, Underline } from "lucide-react";
+import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2 } from "lucide-react";
 import { polishSectionAction } from "@/app/(internal)/my/proposals/actions";
 import { computeTotals, money } from "@/lib/proposals/totals";
-import { parseBody, toggleInlineMarker } from "@/lib/proposals/richtext";
+import { parseBody } from "@/lib/proposals/richtext";
 import { renderInline } from "@/components/proposals/inline-text";
+import { RichTextEditor } from "@/components/proposals/rich-text-editor";
 import { statementOfWork, inferKindFromTerms, serviceTermLine, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
 import { brandTheme } from "@/lib/proposals/branding";
 import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus } from "@/lib/proposals/types";
@@ -181,46 +182,8 @@ export function SectionsEditor({ sections, onChange }: { sections: ProposalSecti
   // can undo a cleanup they don't like (keyed by id, so reordering is safe).
   const [polishing, setPolishing] = useState<string | null>(null);
   const [prevBody, setPrevBody] = useState<Record<string, string>>({});
-  // One textarea ref per section (keyed by id) so the format toolbar can wrap
-  // the current selection in place.
-  const bodyRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   const update = (i: number, patch: Partial<ProposalSection>) => onChange(sections.map((s, j) => (j === i ? { ...s, ...patch } : s)));
-
-  // Apply a format marker (** bold, * italic, __ underline) to the textarea's
-  // selection. With no selection it drops an empty pair and parks the caret
-  // inside. With a selection it formats line by line (toggleInlineMarker) so the
-  // markers never cross a line break and bullets stay bullets, and re-pressing
-  // the same button toggles it off. Restores focus/selection after re-render.
-  const wrapSelection = (i: number, s: ProposalSection, marker: string) => {
-    const ta = bodyRefs.current[s.id];
-    if (!ta) return;
-    const start = ta.selectionStart ?? s.body.length;
-    const end = ta.selectionEnd ?? start;
-
-    if (start === end) {
-      const next = s.body.slice(0, start) + marker + marker + s.body.slice(end);
-      update(i, { body: next });
-      const caret = start + marker.length;
-      requestAnimationFrame(() => {
-        const el = bodyRefs.current[s.id];
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(caret, caret);
-      });
-      return;
-    }
-
-    const formatted = toggleInlineMarker(s.body.slice(start, end), marker);
-    const next = s.body.slice(0, start) + formatted + s.body.slice(end);
-    update(i, { body: next });
-    requestAnimationFrame(() => {
-      const el = bodyRefs.current[s.id];
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(start, start + formatted.length);
-    });
-  };
   const remove = (i: number) => onChange(sections.filter((_, j) => j !== i));
   const move = (i: number, dir: -1 | 1) => {
     const j = i + dir;
@@ -282,47 +245,14 @@ export function SectionsEditor({ sections, onChange }: { sections: ProposalSecti
               </button>
             </div>
           </div>
-          <div className="mb-1 flex items-center gap-1">
-            {([
-              { key: "bold", marker: "**", Icon: Bold, label: "Bold (⌘B)" },
-              { key: "italic", marker: "*", Icon: Italic, label: "Italic (⌘I)" },
-              { key: "underline", marker: "__", Icon: Underline, label: "Underline (⌘U)" },
-            ] as const).map(({ key, marker, Icon, label }) => (
-              <button
-                key={key}
-                type="button"
-                aria-label={label}
-                title={label}
-                onClick={() => wrapSelection(i, s, marker)}
-                className="flex h-7 w-7 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-secondary hover:text-foreground"
-              >
-                <Icon className="h-3.5 w-3.5" />
-              </button>
-            ))}
-          </div>
-          <textarea
-            ref={(el) => {
-              bodyRefs.current[s.id] = el;
-            }}
-            rows={5}
-            className={cn(inputCls, "resize-y font-mono text-[12.5px] leading-relaxed")}
+          <RichTextEditor
             value={s.body}
-            onChange={(e) => update(i, { body: e.target.value })}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-                const k = e.key.toLowerCase();
-                const marker = k === "b" ? "**" : k === "i" ? "*" : k === "u" ? "__" : null;
-                if (marker) {
-                  e.preventDefault();
-                  wrapSelection(i, s, marker);
-                }
-              }
-            }}
-            placeholder={"Write this section, or use Draft with AI.\n\n- Start a line with a dash for a bullet\n  - Indent two spaces for a sub-point\nA line directly above bullets becomes a bold heading.\nSelect text, then B / I / U to format."}
+            onChange={(body) => update(i, { body })}
+            placeholder={"Write this section, or use Draft with AI.\n\nUse the • button (or Tab) for bullets and sub-points.\nA short line above bullets becomes a bold heading."}
           />
           <div className="mt-1.5 flex items-start justify-between gap-3">
             <p className="text-[11px] text-muted-foreground">
-              Use <code className="rounded bg-secondary px-1 py-0.5">-</code> for a bullet, indent two spaces for a sub-point, and a line just above bullets becomes a bold heading. Select text and hit <strong>B</strong> / <em>I</em> / <span className="underline">U</span> (or ⌘B/⌘I/⌘U) to format.
+              Select text and hit <strong>B</strong> / <em>I</em> / <span className="underline">U</span> (or ⌘B/⌘I/⌘U). Use the bullet button (or Tab) for sub-points; a short line above bullets becomes a bold heading.
             </p>
             <div className="flex flex-none items-center gap-1.5">
               {prevBody[s.id] != null ? (
