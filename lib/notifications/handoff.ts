@@ -40,6 +40,9 @@ import {
   type ClosedWonResult,
 } from "@/lib/brands/create-from-deal";
 import { findUserByName, mention, postUpdate } from "@/lib/monday/client";
+import { emailForName, teamDirectory } from "@/lib/todos/client-todos";
+import { agreementShareTokenForDeal } from "@/lib/proposals/store";
+import { resolveFrom, escapeHtml } from "@/lib/proposals/email";
 
 const AM_HEAD_NAME = "Justin Tarr";
 
@@ -282,6 +285,105 @@ function buildCard(args: {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// AM handoff email — the AM gets the client + the signed agreement by email
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Email the assigned AM the handoff for a closed-won client: what was sold, the
+ * primary contact, and — the point of this — a link to the signed agreement, so
+ * they can see the actual contract without chasing it down. Best-effort: logs
+ * and swallows, and no-ops cleanly when email isn't configured or the AM's
+ * address can't be resolved. Awaited by callers so the send lands before the
+ * serverless function exits.
+ */
+async function sendAmHandoffEmail(args: {
+  amName: string;
+  businessName: string;
+  brandId: string;
+  deal: DealSnapshot;
+  appUrl: string;
+  newClient: boolean;
+}): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = resolveFrom(null);
+  if (!apiKey || !from) {
+    console.log("[handoff/am-email] email not configured — skipping");
+    return;
+  }
+
+  // Resolve the AM's email from the team directory (admin client — webhook-safe).
+  const team = await teamDirectory().catch(() => []);
+  const to = emailForName(team, args.amName);
+  if (!to) {
+    console.warn(`[handoff/am-email] no email on file for AM "${args.amName}" — skipping`);
+    return;
+  }
+
+  const base = args.appUrl.replace(/\/$/, "");
+  const token = await agreementShareTokenForDeal(args.deal.itemId);
+  const agreementUrl = token ? `${base}/share/proposal/${token}` : null;
+  const clientUrl = `${base}/client/${args.brandId}`;
+
+  // "$4,500/mo · Recurring" style sold summary.
+  const recurring = /recurring|retainer|renewal/i.test(args.deal.dealType ?? "");
+  const amt = args.deal.dealValue != null ? `$${args.deal.dealValue.toLocaleString()}` : null;
+  const soldAmount = amt ? (recurring ? `${amt}/mo` : amt) : null;
+  const sold = [soldAmount, args.deal.dealType || (recurring ? "Recurring" : "One Time")].filter(Boolean).join(" · ");
+  const services = args.deal.services.length ? args.deal.services.join(", ") : null;
+  const c = args.deal.primaryContact;
+  const contact = c ? [c.name, c.email].filter(Boolean).join(" · ") : null;
+  const firstName = args.amName.trim().split(/\s+/)[0] || "there";
+  const eyebrow = args.newClient ? "New client · You're the AM" : "New deal · You're the AM";
+
+  const row = (label: string, value: string | null) =>
+    value
+      ? `<tr><td style="padding:6px 0; font-size:11px; text-transform:uppercase; letter-spacing:0.1em; color:#a8a29e; width:130px; vertical-align:top;">${escapeHtml(label)}</td><td style="padding:6px 0; font-size:14px; color:#2a2a2a;">${escapeHtml(value)}</td></tr>`
+      : "";
+  const btn = (text: string, url: string, primary: boolean) =>
+    `<a href="${url}" style="display:inline-block; margin:0 8px 8px 0; padding:11px 20px; border-radius:999px; text-decoration:none; font-weight:600; font-size:14px; ${primary ? "background:#1c1917; color:#ffffff;" : "background:#f5f5f4; color:#44403c; border:1px solid #e7e5e4;"}">${escapeHtml(text)}</a>`;
+
+  const html = `<!doctype html>
+<html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:#f5f5f4; padding:32px; color:#2a2a2a;">
+  <div style="max-width:560px; margin:0 auto; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e7e5e4;">
+    <div style="background:#1c1917; padding:24px 28px;">
+      <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.14em; color:#d6b36a; font-weight:700;">${escapeHtml(eyebrow)}</div>
+      <div style="font-size:24px; font-weight:800; color:#ffffff; margin-top:6px; text-transform:uppercase; letter-spacing:0.02em;">${escapeHtml(args.businessName)}</div>
+    </div>
+    <div style="padding:24px 28px;">
+      <p style="font-size:15px; line-height:1.6; margin:0 0 16px 0;">Hi ${escapeHtml(firstName)}, ${escapeHtml(args.businessName)} just closed and you're set as the account manager. Here's everything you need to start running the client.</p>
+      <table style="width:100%; border-collapse:collapse; margin:4px 0 20px 0;">
+        ${row("What we sold", sold || null)}
+        ${row("Services", services)}
+        ${row("Primary contact", contact)}
+      </table>
+      <div style="margin:4px 0 20px 0;">
+        ${btn("Open the client", clientUrl, true)}
+        ${agreementUrl ? btn("View agreement", agreementUrl, false) : ""}
+        ${btn("Open Monday deal", args.deal.url, false)}
+      </div>
+      <p style="font-size:13px; line-height:1.6; color:#78716c; margin:0;">Work the onboarding checklist on the client page — branding, logos, Dropbox, SocialDesk${agreementUrl ? " and the signed agreement" : ""}.${c?.name ? ` Reach out to ${escapeHtml(c.name)} to kick things off.` : ""}</p>
+      ${agreementUrl ? "" : `<p style="font-size:12px; color:#a8a29e; margin:14px 0 0 0;">No proposal is on file for this deal yet — the agreement link will appear here once one is sent.</p>`}
+    </div>
+  </div>
+</body></html>`;
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to, subject: `You're the AM on ${args.businessName}`, html }),
+    });
+    if (!res.ok) {
+      console.error(`[handoff/am-email] Resend ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+    } else {
+      console.log(`[handoff/am-email] sent to ${to} ✓`);
+    }
+  } catch (e) {
+    console.error(`[handoff/am-email] send failed: ${(e as Error).message}`);
+  }
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // New client — DM the BD with the pre-stamped intake link
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -376,7 +478,7 @@ async function sendAmProjectRequestDm(args: {
     ],
   });
 
-  // Fire Chat card + Monday @mention in parallel — both best-effort.
+  // Fire Chat card + Monday @mention + AM handoff email in parallel — all best-effort.
   await Promise.allSettled([
     postCard(webhook, card, "AM project request"),
     am
@@ -385,6 +487,9 @@ async function sendAmProjectRequestDm(args: {
           amName: am,
           bodyHtml: `You're the AM on this returning client — open the project request in Brief Tool to put it on the schedule. <a href="${projectRequestLink(briefToolUrl, brand.business_name)}">Open project request</a>`,
         })
+      : Promise.resolve(),
+    am
+      ? sendAmHandoffEmail({ amName: am, businessName: brand.business_name, brandId: brand.id, deal, appUrl, newClient: false })
       : Promise.resolve(),
   ]);
 }
@@ -578,7 +683,7 @@ export async function notifyAmAssigned(input: AmAssignedInput): Promise<void> {
     ],
   });
 
-  // Fire Chat card + Monday @mention in parallel.
+  // Fire Chat card + Monday @mention + AM handoff email in parallel.
   await Promise.allSettled([
     postCard(webhook, card, "AM assigned"),
     tagAmOnMondayDeal({
@@ -586,5 +691,6 @@ export async function notifyAmAssigned(input: AmAssignedInput): Promise<void> {
       amName: am,
       bodyHtml: `You're assigned as the AM. Open the project request in Brief Tool to put this on the schedule. <a href="${projectRequestLink(briefToolUrl, brand.business_name)}">Open project request</a>`,
     }),
+    sendAmHandoffEmail({ amName: am, businessName: brand.business_name, brandId: brand.id, deal, appUrl, newClient: true }),
   ]);
 }
