@@ -88,3 +88,81 @@ export function parseBody(body: string | null | undefined): BodyBlock[] {
 export function hasStructure(body: string | null | undefined): boolean {
   return parseBody(body).some((b) => b.kind !== "para");
 }
+
+// ── Inline formatting ─────────────────────────────────────────────────────────
+// A light inline syntax layered on top of the block parser so a rep can bold /
+// italic / underline a span without a rich editor. The toolbar inserts these
+// markers, but they can also be typed:
+//   **bold**        __underline__        *italic*
+// A marker that never closes is left as literal text. Parsing runs per block, so
+// it composes with the bullet/label structure above (a bold word inside a bullet,
+// an italic phrase inside a paragraph, etc.).
+
+export type InlineToken = {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+};
+
+type InlineMark = Omit<InlineToken, "text">;
+
+/** Split a block's text into styled runs. Non-empty input yields at least one
+ *  token; unmatched markers stay literal. */
+export function parseInline(input: string | null | undefined): InlineToken[] {
+  return parseInlineRuns(input ?? "", {});
+}
+
+/** True when the text uses any inline marker (so callers can skip the richer
+ *  render path for plain prose). */
+export function hasInlineMarks(input: string | null | undefined): boolean {
+  return parseInline(input).some((t) => t.bold || t.italic || t.underline);
+}
+
+function parseInlineRuns(input: string, mark: InlineMark): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  let buf = "";
+  const flush = () => {
+    if (buf) tokens.push({ text: buf, ...mark });
+    buf = "";
+  };
+
+  let i = 0;
+  while (i < input.length) {
+    const two = input.slice(i, i + 2);
+
+    // **bold** / __underline__ — skip if we're already inside that same mark.
+    if ((two === "**" && !mark.bold) || (two === "__" && !mark.underline)) {
+      const close = input.indexOf(two, i + 2);
+      if (close > i + 1) {
+        flush();
+        const key = two === "**" ? "bold" : "underline";
+        tokens.push(...parseInlineRuns(input.slice(i + 2, close), { ...mark, [key]: true }));
+        i = close + 2;
+        continue;
+      }
+    }
+
+    // *italic* — a lone asterisk, never part of a ** pair.
+    if (input[i] === "*" && input[i + 1] !== "*" && !mark.italic) {
+      let close = -1;
+      for (let j = i + 1; j < input.length; j++) {
+        if (input[j] === "*" && input[j - 1] !== "*" && input[j + 1] !== "*") {
+          close = j;
+          break;
+        }
+      }
+      if (close > i + 1) {
+        flush();
+        tokens.push(...parseInlineRuns(input.slice(i + 1, close), { ...mark, italic: true }));
+        i = close + 1;
+        continue;
+      }
+    }
+
+    buf += input[i];
+    i++;
+  }
+  flush();
+  return tokens;
+}
