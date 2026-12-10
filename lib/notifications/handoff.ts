@@ -39,7 +39,6 @@ import {
   type BrandLite,
   type ClosedWonResult,
 } from "@/lib/brands/create-from-deal";
-import { findUserByName, mention, postUpdate } from "@/lib/monday/client";
 import { emailForName, teamDirectory } from "@/lib/todos/client-todos";
 import { agreementShareTokenForDeal } from "@/lib/proposals/store";
 import { resolveFrom, escapeHtml } from "@/lib/proposals/email";
@@ -57,66 +56,6 @@ const AM_HEAD_NAME = "Justin Tarr";
  */
 function notificationsDisabled(): boolean {
   return process.env.HANDOFF_NOTIFICATIONS_DISABLED === "true";
-}
-
-/**
- * Look up the personal Google Chat DM webhook for a given AM. We keep the
- * map in a single env var (GOOGLE_CHAT_AM_DM_WEBHOOKS) as JSON so new AMs
- * are a Vercel env edit, not a code change:
- *
- *   GOOGLE_CHAT_AM_DM_WEBHOOKS={"Billy Pavlock":"https://...","Phallon Ray":"..."}
- *
- * Returns null when no mapping exists for that AM. Callers should then
- * decide whether to fall back to the group webhook, skip the Chat ping
- * entirely, or warn.
- *
- * Name matching is case-insensitive + trim-tolerant so a "Billy Pavlock "
- * with trailing whitespace still matches.
- */
-function getAmDmWebhook(amName: string | null | undefined): string | null {
-  if (!amName) return null;
-  const raw = process.env.GOOGLE_CHAT_AM_DM_WEBHOOKS;
-  if (!raw) return null;
-  try {
-    const map = JSON.parse(raw) as Record<string, string>;
-    const needle = amName.trim().toLowerCase();
-    for (const [key, value] of Object.entries(map)) {
-      if (key.trim().toLowerCase() === needle && typeof value === "string") {
-        return value;
-      }
-    }
-  } catch (e) {
-    console.error(
-      `[handoff] GOOGLE_CHAT_AM_DM_WEBHOOKS is not valid JSON: ${(e as Error).message}`
-    );
-  }
-  return null;
-}
-
-/**
- * Post a Monday update on the deal item that @mentions the assigned AM.
- * Lets the AM see the handoff in their Monday inbox in addition to (or
- * instead of) the Google Chat DM. Best-effort — logs and swallows on any
- * failure since the brand assignment already succeeded by the time we get
- * here.
- */
-async function tagAmOnMondayDeal(args: {
-  dealId: string;
-  amName: string;
-  bodyHtml: string;
-}): Promise<void> {
-  try {
-    const user = await findUserByName(args.amName);
-    if (!user) {
-      console.warn(`[handoff/monday-tag] no Monday user matched "${args.amName}" — skipping update`);
-      return;
-    }
-    const body = `${mention(user.id, user.name)} ${args.bodyHtml}`;
-    await postUpdate({ itemId: args.dealId, body });
-    console.log(`[handoff/monday-tag] tagged ${user.name} on deal ${args.dealId} ✓`);
-  } catch (e) {
-    console.error(`[handoff/monday-tag] failed: ${(e as Error).message}`);
-  }
 }
 
 export type DispatchInput = {
@@ -303,6 +242,7 @@ async function sendAmHandoffEmail(args: {
   deal: DealSnapshot;
   appUrl: string;
   newClient: boolean;
+  briefToolUrl: string;
 }): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = resolveFrom(null);
@@ -323,6 +263,7 @@ async function sendAmHandoffEmail(args: {
   const token = await agreementShareTokenForDeal(args.deal.itemId);
   const agreementUrl = token ? `${base}/share/proposal/${token}` : null;
   const clientUrl = `${base}/client/${args.brandId}`;
+  const scheduleUrl = projectRequestLink(args.briefToolUrl, args.businessName);
 
   // "$4,500/mo · Recurring" style sold summary.
   const recurring = /recurring|retainer|renewal/i.test(args.deal.dealType ?? "");
@@ -350,16 +291,16 @@ async function sendAmHandoffEmail(args: {
       <div style="font-size:24px; font-weight:800; color:#ffffff; margin-top:6px; text-transform:uppercase; letter-spacing:0.02em;">${escapeHtml(args.businessName)}</div>
     </div>
     <div style="padding:24px 28px;">
-      <p style="font-size:15px; line-height:1.6; margin:0 0 16px 0;">Hi ${escapeHtml(firstName)}, ${escapeHtml(args.businessName)} just closed and you're set as the account manager. Here's everything you need to start running the client.</p>
+      <p style="font-size:15px; line-height:1.6; margin:0 0 16px 0;">Hi ${escapeHtml(firstName)}, ${escapeHtml(args.businessName)} just closed and you're the account manager. Put it on the schedule in Brief Tool, then everything you need to run the client is one click away.</p>
       <table style="width:100%; border-collapse:collapse; margin:4px 0 20px 0;">
         ${row("What we sold", sold || null)}
         ${row("Services", services)}
         ${row("Primary contact", contact)}
       </table>
       <div style="margin:4px 0 20px 0;">
-        ${btn("Open the client", clientUrl, true)}
+        ${btn("Put it on the schedule →", scheduleUrl, true)}
+        ${btn("Open the client", clientUrl, false)}
         ${agreementUrl ? btn("View agreement", agreementUrl, false) : ""}
-        ${btn("Open Monday deal", args.deal.url, false)}
       </div>
       <p style="font-size:13px; line-height:1.6; color:#78716c; margin:0;">Work the onboarding checklist on the client page — branding, logos, Dropbox, SocialDesk${agreementUrl ? " and the signed agreement" : ""}.${c?.name ? ` Reach out to ${escapeHtml(c.name)} to kick things off.` : ""}</p>
       ${agreementUrl ? "" : `<p style="font-size:12px; color:#a8a29e; margin:14px 0 0 0;">No proposal is on file for this deal yet — the agreement link will appear here once one is sent.</p>`}
@@ -434,64 +375,44 @@ async function sendAmProjectRequestDm(args: {
   const brand = result.brand;
   const am = brand.account_manager?.trim() || null;
 
-  // Routing:
-  //   • AM is set and has a DM webhook  → DM the AM only
-  //   • AM is set but no DM webhook     → fall back to AMs group (better
-  //                                       than dropping the card; we still
-  //                                       tag on Monday so they're notified)
-  //   • AM is null                      → fall back to AMs group so Justin
-  //                                       (in there) sees it and can assign
-  let webhook: string | undefined;
+  // AM is set → the handoff email is the single handoff (schedule link, client,
+  // signed agreement). No Google Chat DM / Monday @mention; that triple-notified
+  // the AM.
   if (am) {
-    webhook =
-      getAmDmWebhook(am) ??
-      process.env.GOOGLE_CHAT_AMS_WEBHOOK_URL ??
-      process.env.GOOGLE_CHAT_INTAKE_WEBHOOK_URL;
-  } else {
-    webhook =
-      process.env.GOOGLE_CHAT_AMS_WEBHOOK_URL ?? process.env.GOOGLE_CHAT_INTAKE_WEBHOOK_URL;
+    await sendAmHandoffEmail({
+      amName: am,
+      businessName: brand.business_name,
+      brandId: brand.id,
+      deal,
+      appUrl,
+      newClient: false,
+      briefToolUrl,
+    });
+    return;
   }
 
-  const subtitle = am
-    ? `${brand.business_name} · AM: ${am}`
-    : `${brand.business_name} · No AM — ${AM_HEAD_NAME} to assign`;
-
-  const bodyText = am
-    ? `${am} — open the project request to put this on the schedule.`
-    : `${AM_HEAD_NAME} — assign an AM, they'll be DM'd to take it from there.`;
-
+  // No AM yet → post to the AMs group so the AM head can assign one. The
+  // audience here is the AM head (not an assigned AM), so this card stays; the
+  // assigned AM then gets the email above once they're set.
+  const webhook =
+    process.env.GOOGLE_CHAT_AMS_WEBHOOK_URL ?? process.env.GOOGLE_CHAT_INTAKE_WEBHOOK_URL;
   const card = buildCard({
     cardId: `am-project-request-${deal.itemId}`,
     title: `📦 Returning client — new deal`,
-    subtitle,
+    subtitle: `${brand.business_name} · No AM — ${AM_HEAD_NAME} to assign`,
     widgets: [
-      body(bodyText),
+      body(`${AM_HEAD_NAME} — assign an AM and they'll get the handoff by email to take it from there.`),
       field("Deal", dealOneLiner(deal)),
       field("Services", deal.services.length > 0 ? deal.services.join(", ") : null),
       field("Primary contact", contactOneLine(deal.primaryContact)),
       field("BD", deal.bd),
       buttonList([
-        { text: "Open project request →", url: projectRequestLink(briefToolUrl, brand.business_name) },
         { text: "Open brand", url: brandUrlFor(appUrl, brand.id) },
         { text: "Open Monday deal", url: deal.url },
       ]),
     ],
   });
-
-  // Fire Chat card + Monday @mention + AM handoff email in parallel — all best-effort.
-  await Promise.allSettled([
-    postCard(webhook, card, "AM project request"),
-    am
-      ? tagAmOnMondayDeal({
-          dealId: deal.itemId,
-          amName: am,
-          bodyHtml: `You're the AM on this returning client — open the project request in Brief Tool to put it on the schedule. <a href="${projectRequestLink(briefToolUrl, brand.business_name)}">Open project request</a>`,
-        })
-      : Promise.resolve(),
-    am
-      ? sendAmHandoffEmail({ amName: am, businessName: brand.business_name, brandId: brand.id, deal, appUrl, newClient: false })
-      : Promise.resolve(),
-  ]);
+  await postCard(webhook, card, "AM project request");
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -658,39 +579,17 @@ export async function notifyAmAssigned(input: AmAssignedInput): Promise<void> {
   const am = brand.account_manager?.trim();
   if (!am) return;
 
-  // Prefer AM's personal DM webhook; fall back to AMs group so the card
-  // doesn't disappear into the void if the AM hasn't set up their DM yet.
-  const webhook =
-    getAmDmWebhook(am) ??
-    process.env.GOOGLE_CHAT_AMS_WEBHOOK_URL ??
-    process.env.GOOGLE_CHAT_INTAKE_WEBHOOK_URL;
-
-  const card = buildCard({
-    cardId: `am-assigned-${deal.itemId}-${brand.id}`,
-    title: `👋 You're up — ${brand.business_name}`,
-    subtitle: `AM: ${am}`,
-    widgets: [
-      body(`${am} — open the project request to put this on the schedule.`),
-      field("Deal", dealOneLiner(deal)),
-      field("Services", deal.services.length > 0 ? deal.services.join(", ") : null),
-      field("Primary contact", contactOneLine(deal.primaryContact)),
-      field("BD", deal.bd),
-      buttonList([
-        { text: "Open project request →", url: projectRequestLink(briefToolUrl, brand.business_name) },
-        { text: "Open brand", url: brandUrlFor(appUrl, brand.id) },
-        { text: "Open Monday deal", url: deal.url },
-      ]),
-    ],
+  // The AM handoff email is the single handoff — it carries the schedule link,
+  // the client, and the signed agreement. (We used to also DM a Google Chat
+  // card and @mention the AM on the Monday deal; that triple-notified them, so
+  // the email now replaces both.)
+  await sendAmHandoffEmail({
+    amName: am,
+    businessName: brand.business_name,
+    brandId: brand.id,
+    deal,
+    appUrl,
+    newClient: true,
+    briefToolUrl,
   });
-
-  // Fire Chat card + Monday @mention + AM handoff email in parallel.
-  await Promise.allSettled([
-    postCard(webhook, card, "AM assigned"),
-    tagAmOnMondayDeal({
-      dealId: deal.itemId,
-      amName: am,
-      bodyHtml: `You're assigned as the AM. Open the project request in Brief Tool to put this on the schedule. <a href="${projectRequestLink(briefToolUrl, brand.business_name)}">Open project request</a>`,
-    }),
-    sendAmHandoffEmail({ amName: am, businessName: brand.business_name, brandId: brand.id, deal, appUrl, newClient: true }),
-  ]);
 }
