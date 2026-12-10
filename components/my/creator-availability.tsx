@@ -29,7 +29,8 @@ const WORKLOAD_URL = "https://nauticalnetwork.monday.com/boards/7006062832/views
 
 const CELL: Record<DayStatus, string> = {
   open: "bg-[#FFBD83]/45 border-[#FFBD83]/70",
-  oncall: "bg-[#FFBD83]/20 border-[#E9A15F] border-[1.5px]",
+  // Brand taupe: reads as "available, on standby" next to amber open without clashing.
+  oncall: "bg-[#BCA988]/35 border-[#BCA988]/70",
   shoot: "bg-foreground border-foreground text-background",
   hold: "border-foreground/60 border-dashed bg-transparent text-foreground/70",
   travel: "bg-foreground/55 border-transparent text-background",
@@ -278,7 +279,7 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
                   </span>
                 ))}
                 {summary.onCall.map((n) => (
-                  <span key={n} className="rounded-full border border-[#E9A15F] px-2 py-0.5 font-semibold text-foreground">
+                  <span key={n} className="rounded-full bg-[#BCA988]/35 px-2 py-0.5 font-semibold text-foreground">
                     {n} · on call
                   </span>
                 ))}
