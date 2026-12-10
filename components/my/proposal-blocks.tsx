@@ -290,7 +290,7 @@ function BulletPreview({ body }: { body: string }) {
       <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Preview</div>
       <div className="space-y-1">
         {blocks.map((b, i) => {
-          if (b.kind === "label") return <div key={i} className="mt-2 text-[13px] font-bold text-foreground first:mt-0">{renderInline(b.text)}</div>;
+          if (b.kind === "label") return <div key={i} className="mt-2 first:mt-0"><span className="inline-block border-b-2 border-accent pb-0.5 text-[13px] font-bold text-foreground">{renderInline(b.text)}</span></div>;
           if (b.kind === "para") return <p key={i} className="text-[13px] leading-relaxed text-foreground/80">{renderInline(b.text)}</p>;
           const sub = b.level === 1;
           return (
@@ -326,13 +326,14 @@ export function LineItemsEditor({ items, onChange, currency = "USD" }: { items: 
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
-            <textarea
-              rows={2}
-              className={cn(inputCls, "mt-2 resize-y leading-relaxed")}
-              value={li.description ?? ""}
-              onChange={(e) => update(i, { description: e.target.value })}
-              placeholder="Optional sub-header shown under the item (what's included, details)"
-            />
+            <div className="mt-2">
+              <RichTextEditor
+                inlineOnly
+                value={li.description ?? ""}
+                onChange={(description) => update(i, { description })}
+                placeholder="Optional sub-header shown under the item (what's included, details)"
+              />
+            </div>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="text-[11px] text-muted-foreground">
                 Qty

@@ -172,11 +172,11 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
                             {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
                           </View>
                         ) : null}
-                        <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label || "Item"}</Text>
+                        <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label ? inlinePdf(li.label, true) : "Item"}</Text>
                         <Text style={styles.invItemQty}>{li.qty}</Text>
                         <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
                       </View>
-                      {li.description ? <Text style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{li.description}</Text> : null}
+                      {li.description ? <Text style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{inlinePdf(li.description)}</Text> : null}
                     </View>
                   );
                 }

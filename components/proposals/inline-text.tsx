@@ -13,3 +13,15 @@ export function renderInline(text: string): ReactNode {
     return <Fragment key={i}>{node}</Fragment>;
   });
 }
+
+// Same inline formatting, but keep line breaks (for short multi-line fields like a
+// line-item sub-header, which a <div> would otherwise collapse to one line).
+export function renderInlineMultiline(text: string): ReactNode {
+  const lines = (text ?? "").split("\n");
+  return lines.map((line, i) => (
+    <Fragment key={i}>
+      {i > 0 ? <br /> : null}
+      {renderInline(line)}
+    </Fragment>
+  ));
+}

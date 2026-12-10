@@ -38,6 +38,19 @@ function isHeadingLike(text: string): boolean {
   return true;
 }
 
+// A line the rep deliberately bolded in full (the whole line wrapped in a single
+// **…** span). With the WYSIWYG editor, bolding an entire line is the explicit
+// "this is a heading" gesture — so such a line counts as a heading regardless of
+// length, which keeps long section headings ("Part 1 Session 1: …") styled the
+// same as short ones instead of falling back to a plain bold paragraph.
+function isWholeLineBold(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 5) return false; // need at least **x**
+  if (!t.startsWith("**") || !t.endsWith("**")) return false;
+  const inner = t.slice(2, -2);
+  return inner.length > 0 && !inner.includes("**"); // a single bold span, not "**a** **b**"
+}
+
 /** Parse a section body into labels, paragraphs, and (sub-)bullets. */
 export function parseBody(body: string | null | undefined): BodyBlock[] {
   const lines = (body ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, ""));
@@ -60,7 +73,7 @@ export function parseBody(body: string | null | undefined): BodyBlock[] {
     // bullet group — either sitting directly above the bullets, or heading a run
     // of lines (a heading + a descriptor/intro line) that leads into bullets.
     let isLabel = false;
-    if (isHeadingLike(line)) {
+    if (isHeadingLike(line) || isWholeLineBold(line)) {
       // (a) directly above a bullet group (skipping blank lines).
       let j = i + 1;
       while (j < lines.length && !lines[j].trim()) j++;

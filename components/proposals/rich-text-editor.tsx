@@ -15,9 +15,12 @@ type Props = {
   onChange: (next: string) => void;
   placeholder?: string;
   className?: string;
+  // Compact variant for short fields (e.g. a line-item sub-header): only B/I/U,
+  // no bullet/indent buttons and a shorter box.
+  inlineOnly?: boolean;
 };
 
-export function RichTextEditor({ value, onChange, placeholder, className }: Props) {
+export function RichTextEditor({ value, onChange, placeholder, className, inlineOnly = false }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   // The marker text we last pushed up, so we only rewrite innerHTML when `value`
   // changes from OUTSIDE (mount, Clean up, Undo) — never on our own keystrokes,
@@ -105,16 +108,20 @@ export function RichTextEditor({ value, onChange, placeholder, className }: Prop
         <button type="button" title="Underline (⌘U)" aria-label="Underline" onMouseDown={(e) => e.preventDefault()} onClick={() => run("underline")} className={btn}>
           <Underline className="h-3.5 w-3.5" />
         </button>
-        <span className="mx-0.5 h-5 w-px bg-border" />
-        <button type="button" title="Bullet list" aria-label="Bullet list" onMouseDown={(e) => e.preventDefault()} onClick={() => run("insertUnorderedList")} className={btn}>
-          <List className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" title="Indent (sub-bullet)" aria-label="Indent" onMouseDown={(e) => e.preventDefault()} onClick={() => run("indent")} className={btn}>
-          <IndentIncrease className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" title="Outdent" aria-label="Outdent" onMouseDown={(e) => e.preventDefault()} onClick={() => run("outdent")} className={btn}>
-          <IndentDecrease className="h-3.5 w-3.5" />
-        </button>
+        {!inlineOnly ? (
+          <>
+            <span className="mx-0.5 h-5 w-px bg-border" />
+            <button type="button" title="Bullet list" aria-label="Bullet list" onMouseDown={(e) => e.preventDefault()} onClick={() => run("insertUnorderedList")} className={btn}>
+              <List className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" title="Indent (sub-bullet)" aria-label="Indent" onMouseDown={(e) => e.preventDefault()} onClick={() => run("indent")} className={btn}>
+              <IndentIncrease className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" title="Outdent" aria-label="Outdent" onMouseDown={(e) => e.preventDefault()} onClick={() => run("outdent")} className={btn}>
+              <IndentDecrease className="h-3.5 w-3.5" />
+            </button>
+          </>
+        ) : null}
       </div>
       <div className="relative">
         <div
@@ -127,7 +134,8 @@ export function RichTextEditor({ value, onChange, placeholder, className }: Prop
           onBlur={emit}
           onKeyDown={onKeyDown}
           className={cn(
-            "min-h-[120px] w-full rounded-lg border border-border bg-panel px-3 py-2 text-[13px] leading-relaxed text-foreground outline-none transition-colors focus:border-foreground/45",
+            "w-full rounded-lg border border-border bg-panel px-3 py-2 text-[13px] leading-relaxed text-foreground outline-none transition-colors focus:border-foreground/45",
+            inlineOnly ? "min-h-[46px]" : "min-h-[120px]",
             "[&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5 [&_b]:font-semibold [&_strong]:font-semibold",
           )}
         />
