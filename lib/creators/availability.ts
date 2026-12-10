@@ -18,6 +18,10 @@
 // Holding (In Queue)" is a hold, not a booking. Approved time off from the
 // Time Off Request boards is off; one waiting on approval shows as pending.
 //
+// Times come from the creative brief, never from Monday: the brief holds the
+// real call time, and Monday's times are generic (its date picker adds 9:00 by
+// default). Billy, 2026-12-10.
+//
 // "Creators" are the production team in team_profiles (department
 // Production, plus the Head of Creative). Anyone else on a shoot (freelancers,
 // leadership) shows only on the days they're booked.
@@ -85,11 +89,31 @@ export function todayEt(): string {
   return `${n.y}-${String(n.mo + 1).padStart(2, "0")}-${String(n.d).padStart(2, "0")}`;
 }
 
-function time12(hhmm: string | undefined): string | null {
-  const m = (hhmm ?? "").match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return null;
-  const h = Number(m[1]);
-  return `${h % 12 || 12}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+/** The brief's time as people read it: "09:30" → "9:30 AM", "Morning (9am–12pm)" → "Morning"; blank or "Flexible" → null. */
+export function briefTimeLabel(raw: unknown): string | null {
+  const t = typeof raw === "string" ? raw.trim() : "";
+  if (!t || /^flex/i.test(t)) return null;
+  const m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  if (m) {
+    let h = Number(m[1]);
+    const min = m[2] ?? "00";
+    const ap = m[3]?.toLowerCase();
+    if (!ap && h > 23) return null;
+    if (ap === "pm" && h < 12) h += 12;
+    if (ap === "am" && h === 12) h = 0;
+    return `${h % 12 || 12}:${min} ${h < 12 ? "AM" : "PM"}`;
+  }
+  return t.replace(/\s*\(.*\)\s*$/, "") || null;
+}
+
+type BriefTimes = { date: string | null; time: string | null; days: { date?: string; time?: string }[] };
+
+/** The brief's time for a shoot on `date` (day 1 or one of its extra shoot days). */
+function briefTimeOn(b: BriefTimes | undefined, date: string): string | null {
+  if (!b) return null;
+  const day = b.days.find((x) => x?.date === date);
+  if (day) return briefTimeLabel(day.time) ?? briefTimeLabel(b.time);
+  return briefTimeLabel(b.time);
 }
 
 const split = (s: string | null | undefined) =>
@@ -128,6 +152,19 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
       fetchPtoEntries().catch(() => ({ ok: false, entries: [] })),
     ]);
 
+    // The creative brief behind each project, for its real call time.
+    const parentIds = Array.from(new Set(subs.map((x) => x.parent_item?.id).filter((x): x is string => !!x)));
+    const briefs = new Map<string, BriefTimes>();
+    for (let i = 0; i < parentIds.length; i += 150) {
+      const { data } = await admin
+        .from("briefs")
+        .select("mid:data_json->>monday_item_id, date:data_json->>date, time:data_json->>time, days:data_json->shoot_days")
+        .in("data_json->>monday_item_id", parentIds.slice(i, i + 150));
+      for (const b of (data ?? []) as { mid: string | null; date: string | null; time: string | null; days: unknown }[]) {
+        if (b.mid) briefs.set(String(b.mid), { date: b.date, time: b.time, days: Array.isArray(b.days) ? (b.days as BriefTimes["days"]) : [] });
+      }
+    }
+
     const core = ((profiles ?? []) as { name: string | null; department: string | null; title: string | null }[])
       .filter((p) => p.name && (p.department === "Production" || /head of creative/i.test(p.title ?? "")))
       .map((p) => p.name!.trim())
@@ -161,7 +198,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
       const parentName = s.parent_item?.name ?? "";
       let kind = kindOf(type, s.name, parentName);
       if (!kind) continue;
-      const [date, clock] = cv("date__1").split(" ");
+      const [date] = cv("date__1").split(" ");
       if (!date) continue;
       const people = split(cv("person"));
       const onHold = HOLD_GROUPS.test(s.parent_item?.group?.title ?? "");
@@ -177,7 +214,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
             : kind === "oncall"
               ? "On call"
               : s.name.replace(/\s*-\s*hold dates$/i, "").trim() || s.name;
-      const item: DayItem = { kind, label, time: kind === "shoot" || kind === "hold" ? time12(clock) : null, url };
+      const item: DayItem = { kind, label, time: (kind === "shoot" || kind === "hold") && s.parent_item ? briefTimeOn(briefs.get(s.parent_item.id), date) : null, url };
 
       if (type === "Travel" && s.parent_item) {
         const t = trips.get(s.parent_item.id) ?? { label: parentName.split("|")[0].trim() || s.name, people: new Set<string>(), dates: [], hold: onHold, url: url ?? "" };
@@ -228,7 +265,12 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
       // Others only when they have something in the window.
       .filter((r) => r.core || Object.keys(r.days).length > 0)
       .sort((a, b) => (a.core === b.core ? a.name.localeCompare(b.name) : a.core ? -1 : 1));
-    for (const r of creators) for (const d of Object.keys(r.days)) r.days[d].sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+    // Earliest call first; words ("Morning", "Evening") after clock times.
+    const minutes = (t: string | null) => {
+      const m = (t ?? "").match(/^(\d{1,2}):(\d{2}) (AM|PM)$/);
+      return m ? ((Number(m[1]) % 12) + (m[3] === "PM" ? 12 : 0)) * 60 + Number(m[2]) : 24 * 60;
+    };
+    for (const r of creators) for (const d of Object.keys(r.days)) r.days[d].sort((a, b) => minutes(a.time) - minutes(b.time));
 
     return { ok: true, dates, creators, unassigned, generatedAt };
   } catch (e) {
@@ -236,7 +278,7 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
   }
 }
 
-const cached = unstable_cache(build, ["creator-availability-v1"], { revalidate: 300, tags: ["creator-availability"] });
+const cached = unstable_cache(build, ["creator-availability-v2"], { revalidate: 300, tags: ["creator-availability"] });
 
 /** `from` (YYYY-MM-DD, Eastern; default today) for `days` days (1–62). Cached five minutes. */
 export async function loadCreatorAvailability(from?: string | null, days = 14): Promise<CreatorAvailability> {
