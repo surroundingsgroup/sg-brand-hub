@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import type { ProposalContent, ProposalLineItem, ProposalStatus } from "@/lib/proposals/types";
+import { renderInline, renderInlineMultiline } from "@/components/proposals/inline-text";
 import { computeTotals, defaultSelection, isIncluded, money } from "@/lib/proposals/totals";
 import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 import { recordViewAction, acceptProposalAction, declineProposalAction } from "./actions";
@@ -359,8 +360,8 @@ export function InvestmentAndAccept({
                         </button>
                       ) : null}
                       <div className="min-w-0 flex-1 pr-4" style={{ opacity: dim ? 0.5 : 1 }}>
-                        <div className="text-[16px] font-bold leading-snug" style={{ color: ink }}>{li.label || "Item"}</div>
-                        {li.description ? <div className="mt-1.5 text-[13.5px] leading-[1.55]" style={{ color: muted }}>{li.description}</div> : null}
+                        <div className="text-[16px] font-bold leading-snug" style={{ color: ink }}>{li.label ? renderInline(li.label) : "Item"}</div>
+                        {li.description ? <div className="mt-1.5 text-[13.5px] leading-[1.55]" style={{ color: muted }}>{renderInlineMultiline(li.description)}</div> : null}
                       </div>
                       <div className={`${colQty} pt-1 text-[14px]`} style={{ color: muted, opacity: dim ? 0.5 : 1 }}>{li.qty}</div>
                       <div className={`${colPrice} pt-0.5`} style={{ opacity: dim ? 0.5 : 1 }}>

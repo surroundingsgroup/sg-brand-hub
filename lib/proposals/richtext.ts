@@ -38,6 +38,24 @@ function isHeadingLike(text: string): boolean {
   return true;
 }
 
+// If the whole line is a single emphasis span (**bold**, __underline__, or
+// ***bold+italic***), return the text inside it; otherwise null. Deliberately
+// emphasising an entire line is the explicit "this is a heading" gesture — so
+// such a line becomes a heading regardless of length (keeping long section
+// headings like "Part 1 Session 1: …" styled the same as short ones), and the
+// outer marker is stripped so the heading's accent rule is its only underline
+// (no doubled line from a __…__ wrapper).
+function wholeLineEmphasisInner(text: string): string | null {
+  const t = text.trim();
+  for (const mk of ["**", "__"] as const) {
+    if (t.length >= mk.length * 2 + 1 && t.startsWith(mk) && t.endsWith(mk)) {
+      const inner = t.slice(mk.length, t.length - mk.length);
+      if (inner.length > 0 && !inner.includes(mk)) return inner; // one span, not "**a** **b**"
+    }
+  }
+  return null;
+}
+
 /** Parse a section body into labels, paragraphs, and (sub-)bullets. */
 export function parseBody(body: string | null | undefined): BodyBlock[] {
   const lines = (body ?? "").split(/\r?\n/).map((l) => l.replace(/\s+$/, ""));
@@ -60,7 +78,8 @@ export function parseBody(body: string | null | undefined): BodyBlock[] {
     // bullet group — either sitting directly above the bullets, or heading a run
     // of lines (a heading + a descriptor/intro line) that leads into bullets.
     let isLabel = false;
-    if (isHeadingLike(line)) {
+    const emphasisInner = wholeLineEmphasisInner(line);
+    if (isHeadingLike(line) || emphasisInner !== null) {
       // (a) directly above a bullet group (skipping blank lines).
       let j = i + 1;
       while (j < lines.length && !lines[j].trim()) j++;
@@ -78,7 +97,10 @@ export function parseBody(body: string | null | undefined): BodyBlock[] {
       }
       isLabel = directlyAboveBullet || introducesRun;
     }
-    blocks.push({ kind: isLabel ? "label" : "para", text: line.trim() });
+    // A heading made by emphasising a whole line keeps only its inner text (the
+    // accent rule replaces the marker); everything else keeps its markers.
+    const text = isLabel && emphasisInner !== null ? emphasisInner : line.trim();
+    blocks.push({ kind: isLabel ? "label" : "para", text });
   }
 
   return blocks;

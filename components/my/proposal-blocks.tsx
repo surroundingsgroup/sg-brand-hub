@@ -290,7 +290,7 @@ function BulletPreview({ body }: { body: string }) {
       <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Preview</div>
       <div className="space-y-1">
         {blocks.map((b, i) => {
-          if (b.kind === "label") return <div key={i} className="mt-2 text-[13px] font-bold text-foreground first:mt-0">{renderInline(b.text)}</div>;
+          if (b.kind === "label") return <div key={i} className="mt-2 first:mt-0"><span className="inline-block border-b-2 border-accent pb-0.5 text-[13px] font-bold text-foreground">{renderInline(b.text)}</span></div>;
           if (b.kind === "para") return <p key={i} className="text-[13px] leading-relaxed text-foreground/80">{renderInline(b.text)}</p>;
           const sub = b.level === 1;
           return (
@@ -310,6 +310,13 @@ function BulletPreview({ body }: { body: string }) {
 export function LineItemsEditor({ items, onChange, currency = "USD" }: { items: ProposalLineItem[]; onChange: (next: ProposalLineItem[]) => void; currency?: string }) {
   const update = (i: number, patch: Partial<ProposalLineItem>) => onChange(items.map((li, j) => (j === i ? { ...li, ...patch } : li)));
   const remove = (i: number) => onChange(items.filter((_, j) => j !== i));
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= items.length) return;
+    const next = items.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
   const add = (recurring: boolean) =>
     onChange([...items, { id: uid("li"), label: "", description: "", qty: 1, unitPrice: 0, recurring, cadence: recurring ? "per month" : undefined }]);
 
@@ -322,17 +329,38 @@ export function LineItemsEditor({ items, onChange, currency = "USD" }: { items: 
           <div key={li.id} className="rounded-xl border border-border bg-panel p-3">
             <div className="flex items-start gap-2">
               <input className={cn(inputCls, "flex-1")} value={li.label} onChange={(e) => update(i, { label: e.target.value })} placeholder="Line item (e.g. Social media management)" />
+              <div className="mt-0.5 flex flex-none flex-col">
+                <button
+                  type="button"
+                  aria-label="Move item up"
+                  disabled={i === 0}
+                  onClick={() => move(i, -1)}
+                  className="flex h-[18px] w-9 items-center justify-center rounded-t-lg border border-b-0 border-border text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move item down"
+                  disabled={i === items.length - 1}
+                  onClick={() => move(i, 1)}
+                  className="flex h-[18px] w-9 items-center justify-center rounded-b-lg border border-border text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+              </div>
               <button type="button" aria-label="Remove line item" onClick={() => remove(i)} className="mt-0.5 flex h-9 w-9 flex-none items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-rose-500">
                 <Trash2 className="h-4 w-4" />
               </button>
             </div>
-            <textarea
-              rows={2}
-              className={cn(inputCls, "mt-2 resize-y leading-relaxed")}
-              value={li.description ?? ""}
-              onChange={(e) => update(i, { description: e.target.value })}
-              placeholder="Optional sub-header shown under the item (what's included, details)"
-            />
+            <div className="mt-2">
+              <RichTextEditor
+                inlineOnly
+                value={li.description ?? ""}
+                onChange={(description) => update(i, { description })}
+                placeholder="Optional sub-header shown under the item (what's included, details)"
+              />
+            </div>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <label className="text-[11px] text-muted-foreground">
                 Qty
