@@ -3,7 +3,7 @@ import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { computeTotals, isIncluded, money } from "@/lib/proposals/totals";
 import { parseBody, parseInline, type BodyBlock } from "@/lib/proposals/richtext";
 import { allLineItems, proposalTabs, type Proposal, type ProposalContent, type ProposalLineItem, type ProposalSection } from "@/lib/proposals/types";
-import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
+import { inferKindFromItems, inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 
 Font.registerHyphenationCallback((word) => [word]);
 
@@ -83,7 +83,6 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const discountColor = theme.discountText;
   const upper = theme.headingUppercase;
   const c = proposal.content;
-  const termLine = serviceTermLine({ startDate: c.startDate, variant: c.termsVariant, kind: c.termsKind || inferKindFromTerms(c.terms) });
   // The PDF is static: it shows the rep's default package (the items whose
   // default `selected` flag is on, plus every non-selectable item).
   const totals = computeTotals(c, proposal.discount); // grand (sums every tab)
@@ -115,18 +114,20 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   // The investment table for a set of items. mode "flat": the grand total rows
   // (with discount). mode "tab": just that tab's subtotal (the discount + the
   // combined total land once, on the combined card below).
-  const renderInvestment = (items: ProposalLineItem[], sectionNumber: string, mode: "flat" | "tab") => {
+  const renderInvestment = (items: ProposalLineItem[], sectionNumber: string, mode: "flat" | "tab", kind?: string) => {
     if (!items.length) return null;
     const t = mode === "flat" ? totals : computeTotals({ sections: [], lineItems: items } as ProposalContent, 0);
     const oneT = items.some((li) => !li.recurring && isIncluded(li, null));
     const recT = items.some((li) => li.recurring && isIncluded(li, null));
     const sel = items.some((li) => li.selectable);
+    // Service term is a retainer line: show it only when this part is a retainer.
+    const tLine = serviceTermLine({ startDate: c.startDate, variant: c.termsVariant, kind: kind ?? (c.termsKind || inferKindFromTerms(c.terms)) });
     return (
       <View>
         <View wrap={false}>
           <Text style={styles.sectionIndexTop}>{sectionNumber}</Text>
           <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
-          {termLine ? <Text style={styles.body}>Service term: {termLine}</Text> : null}
+          {tLine ? <Text style={styles.body}>Service term: {tLine}</Text> : null}
           {c.validUntil ? <Text style={styles.body}>Offer valid through: {fmtPdfDay(c.validUntil)}</Text> : null}
           <View style={[styles.invHead, { backgroundColor: tableHeadBg, marginTop: 14 }]}>
             <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
@@ -279,7 +280,7 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
               <View key={tab.id}>
                 <Text style={{ fontSize: 22, fontFamily: "Helvetica-Bold", color: headingColor, marginTop: ti > 0 ? 24 : 4, marginBottom: 2 }} break={ti > 0}>{upper ? tab.label.toUpperCase() : tab.label}</Text>
                 {renderSections(tab.sections)}
-                {renderInvestment(tab.lineItems, String(tab.sections.length + 1).padStart(2, "0"), "tab")}
+                {renderInvestment(tab.lineItems, String(tab.sections.length + 1).padStart(2, "0"), "tab", tab.termsKind || inferKindFromItems(tab.lineItems))}
               </View>
             ))}
             {renderCombinedTotal()}
