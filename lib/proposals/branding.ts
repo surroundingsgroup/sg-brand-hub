@@ -22,6 +22,7 @@ export type BrandTheme = {
   line: string; // hairline borders
   accent: string; // signature accent for fills (buttons, hero eyebrow on dark)
   accentText: string; // accent used as TEXT on the canvas (contrast-safe)
+  accentBold: string; // vivid, saturated accent as TEXT on canvas — bolder than accentText
   heroBg: string; // hero band background
   heroFg: string; // text on the hero band
   headingColor: string; // section headlines (brand navy / ink)
@@ -55,6 +56,7 @@ const SURROUNDINGS: BrandTheme = {
   line: "#e5e1da",
   accent: "#ffbd83", // Signature Amber (on dark)
   accentText: "#6e4d12", // deep amber (amber text on cream, ~7:1)
+  accentBold: "#b5600c", // vivid burnt amber — saturated, still readable on cream (~5:1)
   heroBg: "#0f0f0f",
   heroFg: "#f7f4f0",
   headingColor: "#0f0f0f",
@@ -82,6 +84,7 @@ const NAUTICAL: BrandTheme = {
   line: "#e2ddd4",
   accent: "#183e51", // brand teal-navy (from Nautical Network proposal collateral)
   accentText: "#183e51",
+  accentBold: "#183e51", // navy already reads boldly on cream
   heroBg: "#183e51",
   heroFg: "#f8f6f2",
   headingColor: "#183e51",
@@ -110,6 +113,7 @@ const HIVE: BrandTheme = {
   line: "#e6e4df",
   accent: "#ce8a1e", // honey gold (placeholder)
   accentText: "#8a5a0f",
+  accentBold: "#a8670f", // vivid honey gold
   heroBg: "#1a1a1a",
   heroFg: "#faf9f6",
   headingColor: "#1a1a1a",

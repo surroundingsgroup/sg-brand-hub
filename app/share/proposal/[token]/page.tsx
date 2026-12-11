@@ -40,11 +40,15 @@ export default async function ProposalSharePage({ params }: { params: { token: s
   const accent = p.accent_color || theme.accent; // signature, for figures + button
   const { canvas, ink, muted, line, heroBg, heroFg, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, discountText } = theme;
   const accentText = theme.accentText;
+  const accentBold = theme.accentBold;
   const tableTotalFg = readableOn(tableTotalBg);
   const heroSubtle = readableOn(heroBg) === "#FFFFFF" ? "rgba(255,255,255,0.72)" : "rgba(17,17,17,0.6)";
   const headingStyle: React.CSSProperties = { fontFamily: theme.headingFont, textTransform: theme.headingUppercase ? "uppercase" : "none" };
 
   const content = p.content;
+  // Tabbed proposals lead with the tab cue right under the hero, so they don't
+  // need the full top padding a flat proposal's first section wants.
+  const hasTabs = Array.isArray(content.tabs) && content.tabs.length >= 2;
   const isLive = p.status === "sent" || p.status === "viewed";
   // Accepted and their brand intake isn't in yet: offer the brand form right
   // here, the moment they've said yes. Never blocks the page.
@@ -169,7 +173,7 @@ export default async function ProposalSharePage({ params }: { params: { token: s
       ) : null}
 
       {/* Body */}
-      <main className="mx-auto max-w-[860px] px-6 py-14 md:py-20">
+      <main className={`mx-auto max-w-[860px] px-6 pb-14 md:pb-20 ${hasTabs ? "pt-6 md:pt-8" : "pt-14 md:pt-20"}`}>
         {content.intro ? <p className="text-[18px] leading-[1.7] md:text-[20px]" style={{ color: ink }}>{content.intro}</p> : null}
 
         {/* Scope (tabbed or flat), investment, terms, and accept — one client
@@ -183,7 +187,7 @@ export default async function ProposalSharePage({ params }: { params: { token: s
           expired={expired}
           validThroughLabel={validUntil ? fmtDay(validUntil) : null}
           headingStyle={headingStyle}
-          theme={{ ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg: readableOn(accent) }}
+          theme={{ ink, muted, line, accent, accentText, accentBold, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg: readableOn(accent) }}
           contactName={p.signer_name || p.client_contact_name}
           contactEmail={p.signer_email || p.client_contact_email}
           terms={content.terms ? (
