@@ -1,6 +1,6 @@
 "use client";
 
-// To-dos on My Surroundings. Your own list (add, tick off, remove), kept
+// To-dos on My Surroundings. Your own list (add, edit, tick off, remove), kept
 // private to you; time-off requests waiting for you to approve; your to-dos
 // from the L10 meeting boards, where ticking one sends it to review on the
 // board for the next L10; and the project tasks assigned to you on Monday that
@@ -10,12 +10,13 @@
 // the card beside it; "Show all" opens the full lists and is remembered.
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronDown, Plus, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Pencil, Plus, X } from "lucide-react";
 import type { MyTask } from "@/lib/monday/my-tasks";
 import type { L10Todo } from "@/lib/monday/l10";
 import type { PtoApproval } from "@/lib/monday/pto";
 import { PtoDecide } from "@/components/my/pto-decide";
 import { cn } from "@/lib/utils";
+import { cleanTodoText, splitPastedTodos } from "@/lib/todos/todo-text";
 
 type Todo = { id: string; text: string; done: boolean; done_at: string | null; created_at: string; due_date?: string | null; source?: string | null };
 type NotebookTask = { id: string; text: string; done: boolean; month: string; late: boolean; client: string; url: string };
@@ -92,6 +93,10 @@ export function TodosWidget({
   const [l10Done, setL10Done] = useState<Record<string, boolean>>(() => Object.fromEntries(l10.map((t) => [t.id, t.inReview])));
   const [l10Error, setL10Error] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Editing one of your own to-dos in place.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const cancelEdit = useRef(false);
   // SocialDesk notebook items for the clients this person works.
   const [notebook, setNotebook] = useState<NotebookTask[]>([]);
   useEffect(() => {
@@ -158,6 +163,64 @@ export function TodosWidget({
     }
   }
 
+  // Pasting a list (several lines, bullets or checkboxes) adds one to-do per
+  // line instead of one long line with the markers left in.
+  function onPaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    const lines = splitPastedTodos(e.clipboardData.getData("text"));
+    if (lines.length < 2 || adding) return;
+    e.preventDefault();
+    void addMany(lines);
+  }
+
+  async function addMany(lines: string[]) {
+    setAdding(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/my/todos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texts: lines }) });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; todos?: Todo[]; error?: string } | null;
+      if (!res.ok || !json?.todos) {
+        setError(json?.error ?? "Those did not save. Try again.");
+        return;
+      }
+      setTodos((cur) => [...(json.todos as Todo[]), ...cur]);
+      setExtra((cur) => ({ ...cur, mine: Math.max(cur.mine, lines.length) }));
+      setText("");
+      inputRef.current?.focus();
+    } catch {
+      setError("Could not reach the server.");
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  // The edit box grows with the text, so a long to-do shows in full.
+  function fitHeight(el: HTMLTextAreaElement | null) {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }
+
+  function startEdit(t: Todo) {
+    cancelEdit.current = false;
+    setDraft(t.text);
+    setEditing(t.id);
+  }
+
+  async function saveEdit(t: Todo) {
+    setEditing(null);
+    if (cancelEdit.current) return;
+    const value = cleanTodoText(draft);
+    if (!value || value === t.text) return; // emptied out: keep it (the X removes)
+    setError(null);
+    setTodos((cur) => cur.map((x) => (x.id === t.id ? { ...x, text: value } : x)));
+    const res = await fetch("/api/my/todos", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id, text: value }) }).catch(() => null);
+    if (!res?.ok) {
+      setTodos((cur) => cur.map((x) => (x.id === t.id ? { ...x, text: t.text } : x)));
+      const json = (await res?.json().catch(() => null)) as { error?: string } | null;
+      setError(json?.error ?? "That edit did not save. Try again.");
+    }
+  }
+
   async function toggle(t: Todo) {
     const done = !t.done;
     setTodos((cur) => cur.map((x) => (x.id === t.id ? { ...x, done } : x)));
@@ -217,6 +280,7 @@ export function TodosWidget({
               ref={inputRef}
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onPaste={onPaste}
               maxLength={300}
               placeholder="Add a to-do"
               className="w-full rounded-lg border border-border bg-panel px-3 py-2 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-foreground/50"
@@ -248,7 +312,45 @@ export function TodosWidget({
                     {t.done ? <Check className="h-3 w-3" /> : null}
                   </button>
                   <span className="min-w-0 flex-1">
-                    <span className={cn("block break-words text-[13px] leading-snug", t.done ? "text-muted-foreground line-through" : "text-foreground")}>{t.text}</span>
+                    {editing === t.id ? (
+                      <textarea
+                        autoFocus
+                        value={draft}
+                        ref={fitHeight}
+                        onChange={(e) => {
+                          setDraft(e.target.value.replace(/\n/g, " "));
+                          fitHeight(e.currentTarget);
+                        }}
+                        onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            cancelEdit.current = true;
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onBlur={() => void saveEdit(t)}
+                        maxLength={300}
+                        rows={1}
+                        aria-label="Edit to-do"
+                        className="-my-0.5 block w-full resize-none rounded-md border border-foreground/40 bg-panel px-1.5 py-0.5 text-[13px] leading-snug text-foreground outline-none focus:border-foreground/70"
+                      />
+                    ) : (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => startEdit(t)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") startEdit(t);
+                        }}
+                        title="Edit"
+                        className={cn("block cursor-text break-words text-[13px] leading-snug", t.done ? "text-muted-foreground line-through" : "text-foreground")}
+                      >
+                        {t.text}
+                      </span>
+                    )}
                     {t.due_date && !t.done
                       ? (() => {
                           const d = dayLabel(t.due_date, today);
@@ -261,6 +363,16 @@ export function TodosWidget({
                         })()
                       : null}
                   </span>
+                  {editing === t.id ? null : (
+                    <button
+                      type="button"
+                      onClick={() => startEdit(t)}
+                      aria-label="Edit"
+                      className="mt-0.5 flex-shrink-0 rounded p-0.5 text-muted-foreground opacity-60 transition-opacity hover:text-foreground md:opacity-0 md:group-hover/todo:opacity-100 md:focus-visible:opacity-100"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void remove(t)}
