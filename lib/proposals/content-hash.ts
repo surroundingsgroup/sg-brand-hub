@@ -38,6 +38,9 @@ export function hashProposalContent(content: ProposalContent, discount: number):
             label: (t.label ?? "").trim(),
             sections: (t.sections ?? []).map(canonSection),
             lineItems: (t.lineItems ?? []).map(canonItem),
+            // Only when explicitly set, so a tabbed proposal that leaves the kind
+            // inferred hashes the same whether or not this key is present.
+            ...(t.termsKind ? { termsKind: t.termsKind } : {}),
           })),
         }
       : {}),

@@ -4,7 +4,7 @@
 // list and the priced line-item table with live one-time / recurring totals.
 // Pure presentational state — the parent owns persistence.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2 } from "lucide-react";
 import { polishSectionAction } from "@/app/(internal)/my/proposals/actions";
@@ -12,7 +12,7 @@ import { computeTotals, money } from "@/lib/proposals/totals";
 import { parseBody } from "@/lib/proposals/richtext";
 import { renderInline } from "@/components/proposals/inline-text";
 import { RichTextEditor } from "@/components/proposals/rich-text-editor";
-import { statementOfWork, inferKindFromTerms, serviceTermLine, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
+import { statementOfWork, mixedStatementOfWork, inferKindFromTerms, inferKindFromItems, serviceTermLine, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
 import { brandTheme } from "@/lib/proposals/branding";
 import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus, ProposalTab } from "@/lib/proposals/types";
 import { cn } from "@/lib/utils";
@@ -132,26 +132,58 @@ export function TermsEditor({
   onChange: (next: ProposalContent) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const tabs = content.tabs && content.tabs.length ? content.tabs : null;
   const kind: ContractKind = (content.termsKind as ContractKind) || inferKindFromTerms(content.terms);
   const variant = (content.termsVariant as RetainerVariant) || "standard";
   const custom = !!content.termsCustom;
 
   const [addr, setAddr] = useState(content.clientAddress ?? "");
 
-  const regenerate = (
-    v: RetainerVariant,
-    over?: { startDate?: string; clientAddress?: string; nauticalBrandNote?: boolean }
-  ) => {
+  // A tab's effective contract kind: its explicit override, else inferred from its
+  // line items (any recurring item → retainer). Drives the composed mixed terms.
+  const tabKind = (t: ProposalTab): ContractKind => (t.termsKind as ContractKind) || inferKindFromItems(t.lineItems);
+  const anyRetainer = tabs ? tabs.some((t) => tabKind(t) === "retainer") : kind === "retainer";
+  const isMixed = tabs ? new Set(tabs.map(tabKind)).size > 1 : false;
+
+  const fill = (text: string) => {
+    const theme = brandTheme(brand);
+    return text.replaceAll("{{client}}", clientName || "").replaceAll("{{brand}}", theme.name).replaceAll("{{entity}}", theme.entity);
+  };
+
+  // Compose the terms for the current shape: a mixed SOW across the tabs'
+  // engagements when tabbed, else the single-kind SOW.
+  const composeTerms = (v: RetainerVariant, over?: { startDate?: string; clientAddress?: string; nauticalBrandNote?: boolean }) => {
     const startDate = over && "startDate" in over ? over.startDate : content.startDate;
     const clientAddress = over && "clientAddress" in over ? over.clientAddress : content.clientAddress;
     const nauticalBrandNote = over && "nauticalBrandNote" in over ? over.nauticalBrandNote : content.nauticalBrandNote;
-    const theme = brandTheme(brand);
-    const text = statementOfWork(kind, { retainerVariant: v, startDate, clientAddress, nauticalBrandNote })
-      .replaceAll("{{client}}", clientName || "")
-      .replaceAll("{{brand}}", theme.name)
-      .replaceAll("{{entity}}", theme.entity);
-    onChange({ ...content, terms: text, termsKind: kind, termsVariant: v, termsCustom: false, startDate, clientAddress, nauticalBrandNote });
+    const text = tabs
+      ? mixedStatementOfWork(tabs.map((t) => ({ kind: tabKind(t), retainerVariant: v, startDate, label: t.label })), { clientAddress, nauticalBrandNote })
+      : statementOfWork(kind, { retainerVariant: v, startDate, clientAddress, nauticalBrandNote });
+    return { text: fill(text), startDate, clientAddress, nauticalBrandNote };
+  };
+
+  const regenerate = (v: RetainerVariant, over?: { startDate?: string; clientAddress?: string; nauticalBrandNote?: boolean }) => {
+    const { text, startDate, clientAddress, nauticalBrandNote } = composeTerms(v, over);
+    const base = { ...content, terms: text, termsVariant: v, termsCustom: false, startDate, clientAddress, nauticalBrandNote };
+    // Flat: the single kind is the proposal's kind. Tabbed: the kind lives per
+    // tab, so leave content.termsKind alone.
+    onChange(tabs ? base : { ...base, termsKind: kind });
     setEditing(false);
+  };
+
+  // Keep a tabbed proposal's composed terms in step with its tabs' kinds + the
+  // shared schedule, unless the rep has taken over with custom edits.
+  const tabsSig = tabs ? tabs.map((t) => `${t.termsKind ?? ""}:${tabKind(t)}:${t.label}`).join("|") : "";
+  useEffect(() => {
+    if (!tabs || custom) return;
+    const { text } = composeTerms(variant);
+    if (text !== (content.terms ?? "")) onChange({ ...content, terms: text, termsVariant: variant });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsSig, variant, content.startDate, content.clientAddress, content.nauticalBrandNote, clientName, brand, custom]);
+
+  const setTabKind = (i: number, k: ContractKind) => {
+    if (!tabs) return;
+    onChange({ ...content, tabs: tabs.map((t, j) => (j === i ? { ...t, termsKind: k } : t)) });
   };
 
   // A start date rewrites the standard term clause. Custom terms are the rep's
@@ -162,8 +194,8 @@ export function TermsEditor({
     if (custom) onChange({ ...content, startDate });
     else regenerate(variant, { startDate });
   };
-  // Client address feeds the retainer header's "located at ..." clause; the toggle
-  // adds the "delivered under the Nautical Network brand" sentence.
+  // Client address feeds the header's "located at ..." clause; the toggle adds the
+  // "delivered under the Nautical Network brand" sentence.
   const setClientAddress = (value: string) => {
     const clientAddress = value.trim() ? value : "";
     if (custom) onChange({ ...content, clientAddress });
@@ -173,12 +205,39 @@ export function TermsEditor({
     if (custom) onChange({ ...content, nauticalBrandNote: on });
     else regenerate(variant, { nauticalBrandNote: on });
   };
-  const termLine = serviceTermLine({ startDate: content.startDate, variant, kind });
+  const termLine = serviceTermLine({ startDate: content.startDate, variant, kind: anyRetainer ? "retainer" : kind });
 
   return (
     <div>
+      {tabs ? (
+        <div className="mb-3 rounded-lg border border-border bg-secondary/30 p-2.5">
+          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Contract type per tab</div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {tabs.map((t, i) => (
+              <label key={t.id} className="inline-flex items-center gap-1.5 text-[12px] text-foreground">
+                <span className="font-medium">{t.label || `Tab ${i + 1}`}</span>
+                <select
+                  className={cn(inputCls, "w-auto py-1")}
+                  value={tabKind(t)}
+                  onChange={(e) => setTabKind(i, e.target.value as ContractKind)}
+                  disabled={custom}
+                >
+                  <option value="one_time">One-time project</option>
+                  <option value="retainer">Retainer</option>
+                  <option value="change_order">Change order</option>
+                </select>
+              </label>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            {isMixed
+              ? "Mixed agreement: shared clauses appear once, then engagement-specific terms per type, under one signature."
+              : "All tabs share one agreement type. Defaults follow each tab's line items (a recurring item makes it a retainer)."}
+          </p>
+        </div>
+      ) : null}
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        {kind === "retainer" ? (
+        {anyRetainer ? (
           <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
             Term
             <select className={cn(inputCls, "w-auto py-1.5")} value={variant} onChange={(e) => regenerate(e.target.value as RetainerVariant)}>
@@ -188,13 +247,13 @@ export function TermsEditor({
             </select>
           </label>
         ) : null}
-        {kind === "retainer" ? (
+        {anyRetainer ? (
           <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
             Starts
             <input type="date" className={cn(inputCls, "w-auto py-1.5")} value={content.startDate ?? ""} onChange={(e) => setStart(e.target.value)} />
           </label>
         ) : null}
-        {kind === "retainer" || kind === "one_time" ? (
+        {tabs || kind === "retainer" || kind === "one_time" ? (
           <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
             Client address
             <input
@@ -244,7 +303,7 @@ export function TermsEditor({
           Service term: {termLine}
           {custom ? <span className="text-amber-700 dark:text-amber-300"> · custom terms: write the start date into the text yourself</span> : null}
         </p>
-      ) : kind === "retainer" ? (
+      ) : anyRetainer ? (
         <p className="mt-1.5 text-[12px] text-muted-foreground">No start date: the contract starts on an undated &ldquo;Effective Date&rdquo;. Set Starts for a renewal or a fixed start.</p>
       ) : null}
       <p className="mt-1.5 text-[11px] text-muted-foreground">

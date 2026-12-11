@@ -43,6 +43,13 @@ export type ProposalTab = {
   label: string;
   sections: ProposalSection[];
   lineItems: ProposalLineItem[];
+  // Optional per-tab contract kind ("retainer" | "one_time" | "change_order"),
+  // so a proposal that mixes engagements (e.g. a one-time project tab + a
+  // retainer tab) composes the right clauses into one shared Statement of Work.
+  // When unset, the kind is inferred from the tab's line items (any recurring
+  // item → retainer, else one_time). Term variant + start date stay shared at
+  // the content level — one agreement, one schedule.
+  termsKind?: string;
 };
 
 export type ProposalContent = {
@@ -242,6 +249,7 @@ export function normalizeContent(raw: unknown): ProposalContent {
             label: (t && typeof t.label === "string" && t.label) || `Tab ${i + 1}`,
             sections: Array.isArray(t?.sections) ? t.sections.map(normSection) : [],
             lineItems: Array.isArray(t?.lineItems) ? t.lineItems.map(normLineItem) : [],
+            termsKind: typeof t?.termsKind === "string" ? t.termsKind : undefined,
           }))
         : undefined,
     terms: typeof c.terms === "string" ? c.terms : "",

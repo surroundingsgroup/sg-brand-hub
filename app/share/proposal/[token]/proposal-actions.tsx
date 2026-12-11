@@ -10,7 +10,7 @@ import { allLineItems, proposalTabs, type ProposalContent, type ProposalLineItem
 import { renderInline, renderInlineMultiline } from "@/components/proposals/inline-text";
 import { parseBody } from "@/lib/proposals/richtext";
 import { computeTotals, defaultSelection, isIncluded, money } from "@/lib/proposals/totals";
-import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
+import { inferKindFromItems, inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 import { recordViewAction, acceptProposalAction, declineProposalAction } from "./actions";
 
 export function ViewPing({ token }: { token: string }) {
@@ -419,7 +419,13 @@ export function ProposalBody({
   const grand = computeTotals(content, discount, selForTotals);
   const grandOneTime = allItems.some((li) => !li.recurring && isIncluded(li, selForTotals));
   const grandRecurring = allItems.some((li) => li.recurring && isIncluded(li, selForTotals));
-  const termLine = serviceTermLine({ startDate: content.startDate, variant: content.termsVariant, kind: content.termsKind || inferKindFromTerms(content.terms) });
+  // The "Service term" line is a retainer thing — show it only on a retainer tab
+  // (or on the flat proposal when it's a retainer). A mixed proposal's one-time
+  // tab stays free of the recurring term line.
+  const activeKind = tabs
+    ? (tabs[active].termsKind || inferKindFromItems(tabs[active].lineItems))
+    : (content.termsKind || inferKindFromTerms(content.terms));
+  const termLine = serviceTermLine({ startDate: content.startDate, variant: content.termsVariant, kind: activeKind });
 
   const toggle = (id: string) => {
     if (!interactive) return;
