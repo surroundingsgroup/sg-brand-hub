@@ -12,7 +12,8 @@
 //   Holiday                → off (OOO Christmas, ...)
 //   Schedule               → "X - PTO" is off; anything else ("St Pete Boat
 //                            Show - Hold Dates") is a hold
-//   On Call                → on call (counts as available)
+//   On Call                → on call that week's Saturday and Sunday (Monday
+//                            records a rotation as a Monday and a Sunday item)
 //   anything else (edits, photos, reels, reviews) → not a shoot day, ignored
 // A shoot or travel whose project sits in On Hold or "Availability and
 // Holding (In Queue)" is a hold, not a booking. Approved time off from the
@@ -81,6 +82,12 @@ function addDays(date: string, n: number): string {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
+}
+
+/** The Saturday and Sunday of the Monday-to-Sunday week `date` falls in. */
+function weekendOf(date: string): [string, string] {
+  const sinceMonday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
+  return [addDays(date, 5 - sinceMonday), addDays(date, 6 - sinceMonday)];
 }
 
 export function todayEt(): string {
@@ -215,6 +222,19 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
         if (kind === "shoot" && inWindow.has(date)) (unassigned[date] ??= []).push(item);
         continue;
       }
+      // On call means the weekend (Billy, 2026-12-10): either item of a
+      // rotation (its Monday, its Sunday, or a short holiday week's last day)
+      // puts the creator on call that week's Saturday and Sunday. Their
+      // weekdays stay as they are.
+      if (kind === "oncall") {
+        for (const p of people) {
+          for (const d of weekendOf(date)) {
+            if ((rows.get(p.trim().toLowerCase())?.days[d] ?? []).some((i) => i.kind === "oncall")) continue;
+            put(p, d, item);
+          }
+        }
+        continue;
+      }
       for (const p of people) put(p, date, item);
     }
 
@@ -263,11 +283,11 @@ async function build(from: string, days: number): Promise<CreatorAvailability> {
   }
 }
 
-const cached = unstable_cache(build, ["creator-availability-v4"], { revalidate: 300, tags: ["creator-availability"] });
+const cached = unstable_cache(build, ["creator-availability-v5"], { revalidate: 300, tags: ["creator-availability"] });
 
 /** `from` (YYYY-MM-DD, Eastern; default today) for `days` days (1–62). Cached five minutes. */
-export async function loadCreatorAvailability(from?: string | null, days = 14): Promise<CreatorAvailability> {
+export async function loadCreatorAvailability(from?: string | null, days = 28): Promise<CreatorAvailability> {
   const start = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : todayEt();
-  const n = Math.min(62, Math.max(1, Math.floor(days) || 14));
+  const n = Math.min(62, Math.max(1, Math.floor(days) || 28));
   return cached(start, n);
 }

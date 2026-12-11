@@ -519,13 +519,13 @@ async function TodosTile({ email }: { email: string | null }) {
 }
 
 async function CreatorAvailabilityTile() {
-  const av = await loadCreatorAvailability(null, 14);
+  const av = await loadCreatorAvailability(null, 28);
   return (
     <Tile
       id="creators"
       label="Creator availability"
       icon={<Clapperboard />}
-      sublabel="Who's free to shoot over the next two weeks. Tap a day."
+      sublabel="Who's free to shoot over the next four weeks. Tap a day to see who's open or request a project."
       className="scroll-mt-24 md:col-span-2 lg:col-span-6"
     >
       <CreatorAvailabilityGrid av={av} today={todayEt()} />

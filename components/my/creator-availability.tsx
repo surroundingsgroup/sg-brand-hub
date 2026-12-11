@@ -1,14 +1,17 @@
 "use client";
 
 // Creator availability grid for My Surroundings: the production team's next
-// two weeks, read from the All Projects board (the sub-items its Workload view
+// four weeks, read from the All Projects board (the sub-items its Workload view
 // reads) plus time off. Tap a day to see who's open, who's shooting where,
-// and copy a note for a request ("Granger and Kyle look open on Thu, Dec 18.
-// Can we assign one of them?"). Data: lib/creators/availability.ts.
+// copy a note for a request ("Granger and Kyle look open on Thu, Dec 18. Can
+// we assign one of them?") or file the project request right here.
+// All four weeks show on wide screens, two at a time on laptops and tablets,
+// one on phones. Data: lib/creators/availability.ts.
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Copy, ExternalLink, Plane } from "lucide-react";
+import { Copy, ExternalLink, FilePlus2, Plane } from "lucide-react";
+import { CreatorProjectRequest } from "@/components/my/creator-project-request";
 import {
   availabilityNote,
   dayLabel,
@@ -58,8 +61,10 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
   const firstWeekday = av.dates.find((d) => !isWeekend(d)) ?? av.dates[0];
   const [selected, setSelected] = useState<string>(av.dates.includes(today) && !isWeekend(today) ? today : firstWeekday);
   const [filter, setFilter] = useState<Region | "all">("all");
-  // Phones show one week at a time (two don't fit without scrolling sideways).
-  const [week, setWeek] = useState<0 | 1>(av.dates.indexOf(selected) >= 7 ? 1 : 0);
+  // The week in view: phones show that week, mid-size screens the two-week
+  // half it's in, wide screens all four (nothing scrolls sideways).
+  const [week, setWeek] = useState<number>(Math.max(0, Math.floor(av.dates.indexOf(selected) / 7)));
+  const [requesting, setRequesting] = useState(false);
 
   // Remember the region each person last picked (after hydration, so the
   // server render and the first browser render match).
@@ -97,15 +102,39 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
     }
   }
 
-  // Columns outside the week a phone is showing.
-  const offWeek = (i: number) => (Math.floor(i / 7) !== week ? "max-md:hidden" : "");
-  const weeks = [av.dates.slice(0, 7), av.dates.slice(7, 14)].filter((w) => w.length);
-  const rangeLabel = (w: string[]) => `${dayLabel(w[0]).split(", ")[1]} – ${dayNum(w[w.length - 1])}`;
-  function showWeek(i: 0 | 1) {
+  // Columns outside what this screen size is showing.
+  const weeks: string[][] = [];
+  for (let i = 0; i < av.dates.length; i += 7) weeks.push(av.dates.slice(i, i + 7));
+  const halves: string[][] = [];
+  for (let i = 0; i < weeks.length; i += 2) halves.push(weeks.slice(i, i + 2).flat());
+  const offWeek = (i: number) => {
+    const k = Math.floor(i / 7);
+    return cn(k !== week && "max-md:hidden", Math.floor(k / 2) !== Math.floor(week / 2) && "md:max-xl:hidden");
+  };
+  const short = (d: string) => dayLabel(d).split(", ")[1]; // "Dec 17"
+  const rangeLabel = (w: string[]) => {
+    const a = short(w[0]);
+    const b = short(w[w.length - 1]);
+    return a.split(" ")[0] === b.split(" ")[0] ? `${a} – ${b.split(" ")[1]}` : `${a} – ${b}`;
+  };
+  // Tapping a day also moves the week toggles to it.
+  function selectDay(d: string) {
+    setSelected(d);
+    const i = av.dates.indexOf(d);
+    if (i >= 0) setWeek(Math.floor(i / 7));
+  }
+  function showWeek(i: number) {
     setWeek(i);
     const w = weeks[i] ?? [];
     if (!w.includes(selected)) setSelected(w.find((d) => !isWeekend(d)) ?? w[0] ?? selected);
   }
+  function showHalf(h: number) {
+    const w = halves[h] ?? [];
+    setWeek(h * 2 + (w.indexOf(selected) >= 7 ? 1 : 0));
+    if (!w.includes(selected)) setSelected(w.find((d) => !isWeekend(d)) ?? w[0] ?? selected);
+  }
+  const pillCls = (on: boolean) =>
+    cn("rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors", on ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground");
 
   const rowFor = (c: (typeof av.creators)[number]) => {
     const contractor = c.group === "contractor";
@@ -141,7 +170,7 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
             <td key={d} className={cn("p-[3px]", offWeek(i))}>
               <button
                 type="button"
-                onClick={() => setSelected(d)}
+                onClick={() => selectDay(d)}
                 title={`${first} · ${dayLabel(d)}${title ? `: ${title}` : ""}`}
                 aria-label={`${c.name}, ${dayLabel(d)}: ${title || "nothing scheduled"}`}
                 className={cn(
@@ -194,22 +223,22 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
         {weeks.length > 1 ? (
           <div role="group" aria-label="Week" className="inline-flex rounded-lg border border-border bg-background/60 p-0.5 md:hidden">
             {weeks.map((w, i) => (
-              <button
-                key={w[0]}
-                type="button"
-                onClick={() => showWeek(i as 0 | 1)}
-                aria-pressed={week === i}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors",
-                  week === i ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
+              <button key={w[0]} type="button" onClick={() => showWeek(i)} aria-pressed={week === i} className={pillCls(week === i)}>
+                {short(w[0])}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {halves.length > 1 ? (
+          <div role="group" aria-label="Weeks" className="hidden rounded-lg border border-border bg-background/60 p-0.5 md:inline-flex xl:hidden">
+            {halves.map((w, h) => (
+              <button key={w[0]} type="button" onClick={() => showHalf(h)} aria-pressed={Math.floor(week / 2) === h} className={pillCls(Math.floor(week / 2) === h)}>
                 {rangeLabel(w)}
               </button>
             ))}
           </div>
         ) : null}
-        <span className="hidden text-[11px] text-muted-foreground md:inline">Times from the creative brief</span>
+        <span className="hidden text-[11px] text-muted-foreground xl:inline">Times from the creative brief</span>
       </div>
 
       <div className="-mx-1 overflow-x-auto px-1 pb-1 max-md:overflow-x-visible">
@@ -221,13 +250,13 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
                 <th key={d} className={cn("px-[3px] pb-1.5 text-center align-bottom", offWeek(i))}>
                   <button
                     type="button"
-                    onClick={() => setSelected(d)}
+                    onClick={() => selectDay(d)}
                     className={cn(
                       "flex w-full flex-col items-center rounded-md py-0.5 leading-tight",
                       d === selected ? "bg-foreground text-background" : isWeekend(d) ? "text-muted-foreground/60" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    <span className="text-[9.5px] font-semibold uppercase tracking-[0.06em]">{dowShort(d).slice(0, 2)}</span>
+                    <span className="text-[9.5px] font-semibold uppercase tracking-[0.06em]">{dayNum(d) === 1 ? short(d).split(" ")[0] : dowShort(d).slice(0, 2)}</span>
                     <span className={cn("text-[12.5px] font-bold", d === today && d !== selected && "text-foreground underline decoration-[#E9A15F] decoration-2 underline-offset-2")}>
                       {dayNum(d)}
                     </span>
@@ -327,13 +356,22 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
         </dl>
 
         <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+          {!requesting ? (
+            <button
+              type="button"
+              onClick={() => setRequesting(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[12.5px] font-semibold text-background hover:opacity-90"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" /> Request a project
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={copyNote}
             disabled={!note}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-2 text-[12.5px] font-semibold text-background hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-2 text-[12.5px] font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
           >
-            <Copy className="h-3.5 w-3.5" /> Copy note for a request
+            <Copy className="h-3.5 w-3.5" /> Copy note
           </button>
           <a
             href={WORKLOAD_URL}
@@ -344,7 +382,11 @@ export function CreatorAvailabilityGrid({ av, today }: { av: CreatorAvailability
             Workload on Monday <ExternalLink className="h-3 w-3" />
           </a>
         </div>
-        {note ? <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">{note}</p> : null}
+        {requesting ? (
+          <CreatorProjectRequest av={av} date={selected} region={region} onClose={() => setRequesting(false)} />
+        ) : note ? (
+          <p className="mt-2 text-[11.5px] leading-snug text-muted-foreground">{note}</p>
+        ) : null}
       </div>
     </div>
   );
