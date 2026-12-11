@@ -1,4 +1,4 @@
-import type { ProposalContent, ProposalLineItem } from "./types";
+import { allLineItems, type ProposalContent, type ProposalLineItem } from "./types";
 
 export type ProposalTotals = {
   subtotal: number;      // one-time line items only
@@ -22,7 +22,7 @@ export function isIncluded(li: ProposalLineItem, selected: Set<string> | null): 
 
 /** The default set of checked selectable item ids (what the rep pre-selected). */
 export function defaultSelection(content: ProposalContent): Set<string> {
-  return new Set((content.lineItems ?? []).filter((li) => li.selectable && li.selected !== false).map((li) => li.id));
+  return new Set(allLineItems(content).filter((li) => li.selectable && li.selected !== false).map((li) => li.id));
 }
 
 /** Compute one-time vs recurring totals. When `selected` is given, only items in
@@ -31,7 +31,7 @@ export function defaultSelection(content: ProposalContent): Set<string> {
 export function computeTotals(content: ProposalContent, discount = 0, selected: Set<string> | null = null): ProposalTotals {
   let subtotal = 0;
   let recurring = 0;
-  for (const li of content.lineItems ?? []) {
+  for (const li of allLineItems(content)) {
     if (!isIncluded(li, selected)) continue;
     if (li.recurring) recurring += lineTotal(li);
     else subtotal += lineTotal(li);

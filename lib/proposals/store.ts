@@ -13,6 +13,7 @@ import { computeTotals, defaultSelection } from "./totals";
 import { hashProposalContent } from "./content-hash";
 import { statementOfWork, contractKind, DEAL_VALUE_MONTHS } from "./contract-terms";
 import {
+  allLineItems,
   isDeliverablesSection,
   normalizeContent,
   type Proposal,
@@ -750,7 +751,7 @@ export async function acceptProposal(
 
   // Resolve the client's package choice (selectable items only), then recompute
   // the totals from it so the accepted figures match what they chose.
-  const selectableIds = new Set(content.lineItems.filter((li) => li.selectable).map((li) => li.id));
+  const selectableIds = new Set(allLineItems(content).filter((li) => li.selectable).map((li) => li.id));
   const hasSelectable = selectableIds.size > 0;
   const chosen = hasSelectable
     ? new Set((input.selection ?? Array.from(defaultSelection(content))).filter((id) => selectableIds.has(id)))

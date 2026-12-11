@@ -25,7 +25,7 @@ import {
 import { aiDraftProposal, aiPolishSection, aiProposalTitle } from "@/lib/proposals/draft";
 import { sendProposalEmail, type EmailResult } from "@/lib/proposals/email";
 import { isSalesRole } from "@/lib/sales-access";
-import type { Proposal, ProposalListItem, ProposalTemplate } from "@/lib/proposals/types";
+import { allSections, allLineItems, type Proposal, type ProposalListItem, type ProposalTemplate } from "@/lib/proposals/types";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
@@ -208,8 +208,8 @@ export async function renameProposalWithAiAction(id: string): Promise<ProposalAc
       dealName,
       dealType,
       brand: proposal.brand ?? "",
-      sections: proposal.content.sections.map((s) => s.title),
-      lineItems: proposal.content.lineItems.map((li) => li.label),
+      sections: allSections(proposal.content).map((s) => s.title),
+      lineItems: allLineItems(proposal.content).map((li) => li.label),
       oneTimeTotal: proposal.total,
       recurringTotal: proposal.recurring_total,
     });
