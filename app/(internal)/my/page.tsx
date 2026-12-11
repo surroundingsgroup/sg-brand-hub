@@ -27,7 +27,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { createSupabaseServerClient, currentUser } from "@/lib/supabase/server";
-import { isLeadership, isSalesRole } from "@/lib/sales-access";
+import { isAccountManagerRole, isLeadership, isSalesRole } from "@/lib/sales-access";
 import { PageContainer } from "@/components/shell/page-container";
 import { Tile } from "@/components/client-profile/tile";
 import { TodosWidget } from "@/components/my/todos-widget";
@@ -92,9 +92,10 @@ export default async function MyHubPage() {
   const myName = me?.name ?? myProfile?.name?.trim() ?? null;
   const displayName = myName ?? (email ? email.split("@")[0] : "there");
 
-  // Sales command center — shown for the BD/sales team and leadership only.
+  // Sales CRM entry — the BD/sales team, account managers and leadership.
   const leadership = isLeadership(email);
   const salesRole = isSalesRole(email, myProfile?.department as string | null, myProfile?.title as string | null);
+  const accountManager = isAccountManagerRole(myProfile?.department as string | null, myProfile?.title as string | null);
   // Just the headline numbers for the Sales entry card — the full CRM (card,
   // funnel, goals, growth, ask-your-pipeline) now lives on its own page at
   // /my/sales, so My Surroundings stays personal.
@@ -139,9 +140,11 @@ export default async function MyHubPage() {
         chips={
           leadership
             ? ["How's the pipeline pacing this quarter?", "Which contracts renew in the next 60 days?", "Who's out this week?", "Which accounts are at risk?"]
-            : salesRole
-              ? ["Which of my deals should close this month?", "Prospects I haven't touched in 30 days", "Who's out this week?"]
-              : ["Which of my clients haven't had a shoot in 60 days?", "Who's out this week?", "What's coming up at the company?"]
+            : accountManager
+              ? ["Which of my clients haven't had a shoot in 60 days?", "Which of my deals should close this month?", "Who's out this week?"]
+              : salesRole
+                ? ["Which of my deals should close this month?", "Prospects I haven't touched in 30 days", "Who's out this week?"]
+                : ["Which of my clients haven't had a shoot in 60 days?", "Who's out this week?", "What's coming up at the company?"]
         }
       />
 

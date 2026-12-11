@@ -1,5 +1,5 @@
 // Pipeline board — a full-width kanban of the active deals, drag to re-stage.
-// Sales team + leadership only.
+// Sales team, account managers + leadership (lib/sales-access).
 
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -20,7 +20,7 @@ export default async function PipelinePage() {
   const user = await currentUser(supabase);
   const email = user?.email ?? null;
 
-  // Gate: sales dept / role or leadership.
+  // Gate: sales dept / role, account managers, or leadership (lib/sales-access).
   const e = (email ?? "").toLowerCase();
   const leadership = isLeadership(e);
   let allowed = leadership;

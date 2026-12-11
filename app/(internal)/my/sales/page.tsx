@@ -1,6 +1,6 @@
 // Sales CRM — the sales team's home: the "Ask your pipeline" bar, the full
 // pipeline card (KPIs, funnel, goals, pace, drill-downs) and the growth
-// tracker, wired to the live Monday Deals board. Sales team + leadership only.
+// tracker, wired to the live Monday Deals board. Sales team, account managers + leadership.
 // (Lives on its own page so My Surroundings stays personal — day/to-dos/ask.)
 
 import { redirect } from "next/navigation";
@@ -29,7 +29,7 @@ export default async function SalesPage() {
   const user = await currentUser(supabase);
   const email = user?.email ?? null;
 
-  // Gate: sales dept / role or leadership.
+  // Gate: sales dept / role, account managers, or leadership (lib/sales-access).
   const e = (email ?? "").toLowerCase();
   const leadership = isLeadership(e);
   let allowed = leadership;

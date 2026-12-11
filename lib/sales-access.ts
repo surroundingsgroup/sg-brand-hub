@@ -1,5 +1,6 @@
 // Single source of truth for who can use the sales CRM (pipeline, deal drawer,
-// contacts, prospects, the sales page + ask). The check used to be copy-pasted
+// contacts, prospects, proposals, the sales page + ask): leadership, the BD /
+// sales team, account managers, and anyone in SALES_ALLOW. The check used to be copy-pasted
 // in ~10 places; it lives here now so granting access is one line.
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -17,6 +18,12 @@ export function isLeadership(email: string | null): boolean {
   return !!email && SALES_LEADERSHIP.includes(email.toLowerCase());
 }
 
+// Account managers work their own deals (renewals, upsells, new work for their
+// accounts), so they get the full CRM too (Billy, 2026-12-11).
+export function isAccountManagerRole(dept?: string | null, title?: string | null): boolean {
+  return (dept ?? "").toLowerCase() === "account management" || /account manager/.test((title ?? "").toLowerCase());
+}
+
 // Sales check against an already-loaded profile (no DB round-trip). Use this in
 // pages that already read team_profiles.
 export function isSalesRole(email: string | null, dept?: string | null, title?: string | null): boolean {
@@ -25,7 +32,7 @@ export function isSalesRole(email: string | null, dept?: string | null, title?: 
   if (SALES_LEADERSHIP.includes(e) || SALES_ALLOW.includes(e)) return true;
   const d = (dept ?? "").toLowerCase();
   const t = (title ?? "").toLowerCase();
-  return d === "strategy" || d === "sales" || /business development|sales|account executive/.test(t);
+  return d === "strategy" || d === "sales" || /business development|sales|account executive/.test(t) || isAccountManagerRole(dept, title);
 }
 
 // Async sales check — looks the profile up itself. Use in server actions / API
