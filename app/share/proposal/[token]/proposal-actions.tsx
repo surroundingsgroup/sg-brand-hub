@@ -236,6 +236,7 @@ export type InvestmentTheme = {
   line: string;
   accent: string;
   accentText: string;
+  accentBold: string;
   headingColor: string;
   tableHeadBg: string;
   tableHeadFg: string;
@@ -395,7 +396,7 @@ export function ProposalBody({
   contactEmail: string | null;
   terms: ReactNode;
 }) {
-  const { ink, muted, line, accent, accentText, headingColor, tableTotalBg, tableTotalFg, discountText } = theme;
+  const { ink, muted, line, accent, accentText, accentBold, headingColor, tableTotalBg, tableTotalFg, discountText } = theme;
 
   const tabs = proposalTabs(content);
   const [activeTab, setActiveTab] = useState(0);
@@ -488,29 +489,38 @@ export function ProposalBody({
 
   return (
     <>
-      {/* Tab navigation — only with 2+ tabs (a single tab renders inline). */}
+      {/* Tab navigation — only with 2+ tabs (a single tab renders inline). A short
+          cue tells the client the tabs are clickable services to browse. */}
       {showTabs ? (
-        <nav className="mt-14 flex flex-wrap gap-1 border-b" style={{ borderColor: line }}>
-          {tabs!.map((t, i) => {
-            const on = i === active;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(i)}
-                className="relative -mb-px px-4 py-3 text-[14px] font-semibold transition-colors"
-                style={{ color: on ? headingColor : muted, borderBottom: `2px solid ${on ? accent : "transparent"}` }}
-              >
-                {t.label || `Tab ${i + 1}`}
-              </button>
-            );
-          })}
-        </nav>
+        <div className="mt-8">
+          <div className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: accentBold }}>
+            {tabs!.length} services in this proposal
+          </div>
+          <p className="mt-2 max-w-xl text-[14px]" style={{ color: muted }}>
+            Select a tab to view each service, its scope, and its investment. The total below covers everything together.
+          </p>
+          <nav className="mt-4 flex flex-wrap gap-1 border-b" style={{ borderColor: line }} aria-label="Proposal services">
+            {tabs!.map((t, i) => {
+              const on = i === active;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(i)}
+                  className="relative -mb-px rounded-t-lg px-4 py-3 text-[14px] font-semibold transition-colors hover:bg-black/[0.04]"
+                  style={{ color: on ? headingColor : muted, borderBottom: `2px solid ${on ? accent : "transparent"}` }}
+                >
+                  {t.label || `Tab ${i + 1}`}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       ) : null}
 
       {/* Scope sections of the active tab (or the whole proposal when flat). */}
       {scopeSections.map((s, i) => (
-        <section key={s.id} data-proposal-section={s.id} className={`mt-14 border-t pt-10 ${!showTabs && i === 0 ? "first:mt-10" : ""}`} style={{ borderColor: line }}>
+        <section key={s.id} data-proposal-section={s.id} className={`${showTabs && i === 0 ? "mt-10" : "mt-14 border-t pt-10"} ${!showTabs && i === 0 ? "first:mt-10" : ""}`} style={{ borderColor: line }}>
           <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{String(i + 1).padStart(2, "0")}</div>
           <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>{s.title}</h2>
           <SectionBody body={s.body} ink={ink} muted={muted} accent={accent} headingColor={headingColor} />
