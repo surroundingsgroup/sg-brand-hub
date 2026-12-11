@@ -308,6 +308,99 @@ export function statementOfWork(
   ].join("\n\n");
 }
 
+// ── Mixed agreements (tabbed proposals) ─────────────────────────────────────────
+// A tabbed proposal can mix engagement kinds — e.g. a one-time project tab plus a
+// retainer tab — under one signature. Rather than stack two full contracts (which
+// would repeat the ~8 shared clauses and show two conflicting liability caps /
+// payment terms), the composer writes ONE agreement: the shared clauses once,
+// then a labeled "engagement-specific terms" group per distinct kind. Clause
+// wording is never rewritten — the group header sets the scope each block applies
+// to. A uniform set (every engagement the same kind) falls back to the single
+// statementOfWork, so non-mixed proposals are byte-identical to before.
+
+/** The clauses shared verbatim by the retainer and one-time SOWs. */
+const SHARED_GENERAL_CLAUSES = [R_SCOPE, R_CONFIDENTIALITY, R_IP, INDEMNIFICATION, R_GOVERNING_LAW, R_NON_SOLICITATION, R_SPECIALIZED, R_TRAVEL];
+
+/** The clauses specific to a one-time project (differ from the retainer ones). */
+function oneTimeSpecificClauses(): string[] {
+  return [OT_PROJECT_TERM, OT_TERMINATION, OT_LIABILITY, OT_PAYMENT, OT_REVISIONS, OT_CANCELLATION];
+}
+
+/** The clauses specific to a retainer (differ from the one-time ones). */
+function retainerSpecificClauses(variant: RetainerVariant, startDate?: string | null): string[] {
+  return [termClause(variant, startDate), terminationClause(variant), R_LIABILITY, PAYMENT_MONTHLY, R_CANCELLATION];
+}
+
+export type MixedEngagement = { kind: ContractKind; retainerVariant?: RetainerVariant; startDate?: string | null; label?: string | null };
+
+/** Infer an engagement's kind from its line items: any recurring item makes it a
+ *  retainer, otherwise it is a one-time project. Used when a tab has no explicit
+ *  termsKind set. */
+export function inferKindFromItems(items: ReadonlyArray<{ recurring?: boolean }>): ContractKind {
+  return (items ?? []).some((li) => li?.recurring) ? "retainer" : "one_time";
+}
+
+/** Compose ONE Statement of Work covering a set of engagements (one per tab).
+ *  Uniform kind → the plain single SOW. Mixed kinds → shared clauses once, then a
+ *  labeled engagement-specific group for each distinct kind, then notices +
+ *  closing once. Protected clause wording is used verbatim; only group headers and
+ *  framing sentences are added. {{client}} stays a placeholder, filled by callers. */
+export function mixedStatementOfWork(
+  engagements: MixedEngagement[],
+  opts?: { clientAddress?: string | null; nauticalBrandNote?: boolean }
+): string {
+  const nauticalNote = !!opts?.nauticalBrandNote;
+
+  // Collapse engagements to the distinct kinds present, in first-seen order,
+  // carrying the first variant/start date and collecting the tab labels.
+  const order: ContractKind[] = [];
+  const byKind = new Map<ContractKind, { variant?: RetainerVariant; startDate?: string | null; labels: string[] }>();
+  for (const e of engagements) {
+    let g = byKind.get(e.kind);
+    if (!g) { g = { variant: undefined, startDate: undefined, labels: [] }; byKind.set(e.kind, g); order.push(e.kind); }
+    if (g.variant == null && e.retainerVariant != null) g.variant = e.retainerVariant;
+    if (g.startDate == null && e.startDate != null) g.startDate = e.startDate;
+    if (e.label) g.labels.push(e.label);
+  }
+
+  // Uniform (or empty) → the standard single SOW; keeps existing output + hashes.
+  if (order.length <= 1) {
+    const k = order[0] ?? "one_time";
+    const g = byKind.get(k);
+    return statementOfWork(k, { retainerVariant: g?.variant, startDate: g?.startDate, clientAddress: opts?.clientAddress, nauticalBrandNote: nauticalNote });
+  }
+
+  const labelSuffix = (labels: string[]) => {
+    const l = labels.filter(Boolean);
+    return l.length ? ` (${l.join(", ")})` : "";
+  };
+
+  const parts: string[] = [
+    agreementHeader({ clientAddress: opts?.clientAddress, nauticalNote }),
+    `GENERAL TERMS\nThe following general terms apply to all Services provided under this Agreement.`,
+    ...SHARED_GENERAL_CLAUSES,
+  ];
+
+  for (const k of order) {
+    const g = byKind.get(k)!;
+    if (k === "one_time") {
+      parts.push(`ENGAGEMENT-SPECIFIC TERMS — PROJECT SERVICES${labelSuffix(g.labels)}\nThe following terms apply to the one-time project Services described in this proposal.`);
+      parts.push(...oneTimeSpecificClauses());
+    } else if (k === "retainer") {
+      parts.push(`ENGAGEMENT-SPECIFIC TERMS — RECURRING SERVICES${labelSuffix(g.labels)}\nThe following terms apply to the ongoing, recurring Services described in this proposal.`);
+      parts.push(...retainerSpecificClauses(g.variant ?? "standard", g.startDate));
+    } else {
+      // Change order mixed with new work is unusual; include its amendment block
+      // verbatim under its own label rather than drop it.
+      parts.push(`ENGAGEMENT-SPECIFIC TERMS — CHANGE ORDER${labelSuffix(g.labels)}`);
+      parts.push(changeOrderTerms({ nauticalNote }));
+    }
+  }
+
+  parts.push(R_NOTICES, R_CLOSING);
+  return parts.join("\n\n");
+}
+
 /** Best-effort recovery of the kind from already-composed terms text, for
  *  proposals created before the kind was stored on the content. */
 export function inferKindFromTerms(terms: string | null | undefined): ContractKind {

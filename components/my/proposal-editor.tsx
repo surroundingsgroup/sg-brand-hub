@@ -120,7 +120,9 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
       patchContent({ ...content, tabs: [...tabs, newTab(`Tab ${tabs.length + 1}`)] });
       setActiveTab(tabs.length);
     } else {
-      const first: ProposalTab = { id: `tab${Math.random().toString(36).slice(2, 8)}`, label: "Tab 1", sections: content.sections, lineItems: content.lineItems };
+      // Tab 1 inherits the flat proposal's explicit contract kind so wrapping
+      // never silently reclassifies it (the empty Tab 2 stays inferred).
+      const first: ProposalTab = { id: `tab${Math.random().toString(36).slice(2, 8)}`, label: "Tab 1", sections: content.sections, lineItems: content.lineItems, termsKind: content.termsKind };
       patchContent({ ...content, tabs: [first, newTab("Tab 2")], sections: [], lineItems: [] });
       setActiveTab(1);
     }
