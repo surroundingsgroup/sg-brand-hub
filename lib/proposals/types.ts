@@ -32,10 +32,27 @@ export type ProposalSection = {
   body: string;
 };
 
+// A tab groups a self-contained offering inside ONE proposal — its own scope
+// sections and its own investment line items (e.g. a "Content" tab and a
+// "Website" tab). The contact, contract terms, grand total, and signature stay
+// shared across every tab (one agreement, one signature). A proposal is "tabbed"
+// only when `content.tabs` is a non-empty array; otherwise the flat
+// `sections`/`lineItems` are used exactly as before (no migration).
+export type ProposalTab = {
+  id: string;
+  label: string;
+  sections: ProposalSection[];
+  lineItems: ProposalLineItem[];
+};
+
 export type ProposalContent = {
   intro?: string;
   sections: ProposalSection[];
   lineItems: ProposalLineItem[];
+  // When present and non-empty, the proposal is rendered as tabs and the flat
+  // `sections`/`lineItems` above are ignored. Use proposalTabs/allSections/
+  // allLineItems to read content without caring which shape it is.
+  tabs?: ProposalTab[];
   terms?: string;
   notes?: string;
   // Protected-terms metadata (the `terms` text itself is what's shown/frozen):
@@ -188,32 +205,45 @@ export function isDeliverablesSection(s: { id?: string; title?: string | null })
   return /deliver|includ|\bscope\b|what'?s? (you get|included)/i.test(s.title ?? "");
 }
 
+function normSection(s: Partial<ProposalSection> | null | undefined, i: number): ProposalSection {
+  return {
+    id: (s && typeof s.id === "string" && s.id) || `s${i}`,
+    title: (s && typeof s.title === "string" && s.title) || "Section",
+    body: (s && typeof s.body === "string" && s.body) || "",
+  };
+}
+
+function normLineItem(li: Partial<ProposalLineItem> | null | undefined, i: number): ProposalLineItem {
+  return {
+    id: (li && typeof li.id === "string" && li.id) || `li${i}`,
+    label: (li && typeof li.label === "string" && li.label) || "",
+    description: li && typeof li.description === "string" ? li.description : "",
+    qty: li && Number.isFinite(Number(li.qty)) ? Number(li.qty) : 1,
+    unitPrice: li && Number.isFinite(Number(li.unitPrice)) ? Number(li.unitPrice) : 0,
+    recurring: !!(li && li.recurring),
+    cadence: li && typeof li.cadence === "string" ? li.cadence : undefined,
+    selectable: !!(li && li.selectable),
+    selected: li && li.selectable ? li.selected !== false : undefined,
+    group: li && typeof li.group === "string" && li.group.trim() ? li.group.trim() : undefined,
+  };
+}
+
 // Normalize whatever JSON is stored in `content` into a safe ProposalContent.
 export function normalizeContent(raw: unknown): ProposalContent {
   const c = (raw ?? {}) as Partial<ProposalContent>;
   return {
     intro: typeof c.intro === "string" ? c.intro : "",
-    sections: Array.isArray(c.sections)
-      ? c.sections.map((s, i) => ({
-          id: (s && typeof s.id === "string" && s.id) || `s${i}`,
-          title: (s && typeof s.title === "string" && s.title) || "Section",
-          body: (s && typeof s.body === "string" && s.body) || "",
-        }))
-      : [],
-    lineItems: Array.isArray(c.lineItems)
-      ? c.lineItems.map((li, i) => ({
-          id: (li && typeof li.id === "string" && li.id) || `li${i}`,
-          label: (li && typeof li.label === "string" && li.label) || "",
-          description: li && typeof li.description === "string" ? li.description : "",
-          qty: li && Number.isFinite(Number(li.qty)) ? Number(li.qty) : 1,
-          unitPrice: li && Number.isFinite(Number(li.unitPrice)) ? Number(li.unitPrice) : 0,
-          recurring: !!(li && li.recurring),
-          cadence: li && typeof li.cadence === "string" ? li.cadence : undefined,
-          selectable: !!(li && li.selectable),
-          selected: li && li.selectable ? li.selected !== false : undefined,
-          group: li && typeof li.group === "string" && li.group.trim() ? li.group.trim() : undefined,
-        }))
-      : [],
+    sections: Array.isArray(c.sections) ? c.sections.map(normSection) : [],
+    lineItems: Array.isArray(c.lineItems) ? c.lineItems.map(normLineItem) : [],
+    tabs:
+      Array.isArray(c.tabs) && c.tabs.length
+        ? c.tabs.map((t, i) => ({
+            id: (t && typeof t.id === "string" && t.id) || `tab${i}`,
+            label: (t && typeof t.label === "string" && t.label) || `Tab ${i + 1}`,
+            sections: Array.isArray(t?.sections) ? t.sections.map(normSection) : [],
+            lineItems: Array.isArray(t?.lineItems) ? t.lineItems.map(normLineItem) : [],
+          }))
+        : undefined,
     terms: typeof c.terms === "string" ? c.terms : "",
     notes: typeof c.notes === "string" ? c.notes : "",
     termsKind: typeof c.termsKind === "string" ? c.termsKind : undefined,
@@ -227,4 +257,27 @@ export function normalizeContent(raw: unknown): ProposalContent {
       : undefined,
     validUntil: typeof c.validUntil === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.validUntil) ? c.validUntil : undefined,
   };
+}
+
+// ── Tab helpers ───────────────────────────────────────────────────────────────
+// A proposal is "tabbed" only when it has a non-empty `tabs` array. These let
+// logic that doesn't care about tabs (totals, content hash, Monday mirror,
+// acceptance) read every section / line item across the whole proposal, and let
+// render code ask which shape it is.
+
+/** The tabs of a tabbed proposal, or null when the proposal is flat. */
+export function proposalTabs(content: ProposalContent): ProposalTab[] | null {
+  return content.tabs && content.tabs.length ? content.tabs : null;
+}
+
+/** Every section across all tabs (or the flat sections when untabbed). */
+export function allSections(content: ProposalContent): ProposalSection[] {
+  const tabs = proposalTabs(content);
+  return tabs ? tabs.flatMap((t) => t.sections) : content.sections ?? [];
+}
+
+/** Every line item across all tabs (or the flat line items when untabbed). */
+export function allLineItems(content: ProposalContent): ProposalLineItem[] {
+  const tabs = proposalTabs(content);
+  return tabs ? tabs.flatMap((t) => t.lineItems) : content.lineItems ?? [];
 }

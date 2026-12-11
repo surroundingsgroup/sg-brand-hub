@@ -7,7 +7,7 @@
 import { resolveFrom, escapeHtml } from "./email";
 import { brandTheme } from "./branding";
 import { money, defaultSelection } from "./totals";
-import type { Proposal } from "./types";
+import { allLineItems, type Proposal } from "./types";
 
 // The investment figure, from the totals on the proposal (for an accepted one
 // these already reflect the client's package selection).
@@ -29,7 +29,7 @@ function whoAccepted(p: Proposal): string {
 // included each at acceptance — so the rep can see the choice without opening the
 // proposal. Empty when the proposal had no options to choose.
 function chosenOptions(p: Proposal): { label: string; included: boolean; amount: number; recurring: boolean }[] {
-  const items = (p.content.lineItems ?? []).filter((li) => li.selectable);
+  const items = allLineItems(p.content).filter((li) => li.selectable);
   if (!items.length) return [];
   const chosen = p.content.acceptedSelection ? new Set(p.content.acceptedSelection) : defaultSelection(p.content);
   return items.map((li) => ({

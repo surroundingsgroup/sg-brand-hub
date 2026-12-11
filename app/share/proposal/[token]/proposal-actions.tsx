@@ -6,8 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
-import type { ProposalContent, ProposalLineItem, ProposalStatus } from "@/lib/proposals/types";
+import { allLineItems, proposalTabs, type ProposalContent, type ProposalLineItem, type ProposalStatus } from "@/lib/proposals/types";
 import { renderInline, renderInlineMultiline } from "@/components/proposals/inline-text";
+import { parseBody } from "@/lib/proposals/richtext";
 import { computeTotals, defaultSelection, isIncluded, money } from "@/lib/proposals/totals";
 import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 import { recordViewAction, acceptProposalAction, declineProposalAction } from "./actions";
@@ -244,10 +245,130 @@ export type InvestmentTheme = {
   acceptFg: string;
 };
 
-// The investment section (with optional package checkboxes + live totals), the
-// terms block, and the accept panel share one selection state so the client's
-// package choice flows into their signature.
-export function InvestmentAndAccept({
+// A proposal section's rich-text body: headings (accent underline), paragraphs,
+// and bullets. Pure — pairs with parseBody/renderInline/renderInlineMultiline.
+function SectionBody({ body, ink, muted, accent, headingColor }: { body: string; ink: string; muted: string; accent: string; headingColor: string }) {
+  const blocks = parseBody(body);
+  if (!blocks.length) return null;
+  return (
+    <div className="mt-4">
+      {blocks.map((b, i) => {
+        if (b.kind === "label") {
+          return (
+            <div key={i} className={i === 0 ? "text-[15px] font-bold" : "mt-7 text-[15px] font-bold"} style={{ color: headingColor }}>
+              <span className="inline-block border-b-2 pb-1" style={{ borderColor: accent }}>{renderInline(b.text)}</span>
+            </div>
+          );
+        }
+        if (b.kind === "para") {
+          return (
+            <p key={i} className={i === 0 ? "text-[16px] leading-[1.75] md:text-[17px]" : "mt-4 text-[16px] leading-[1.75] md:text-[17px]"} style={{ color: ink, opacity: 0.9 }}>
+              {renderInline(b.text)}
+            </p>
+          );
+        }
+        const sub = b.level === 1;
+        return (
+          <div key={i} className={`flex gap-3 ${i === 0 ? "" : "mt-2.5"} ${sub ? "ml-7" : "ml-1"}`}>
+            <span className="mt-[9px] flex-none rounded-full" style={{ width: sub ? 5 : 6, height: sub ? 5 : 6, backgroundColor: sub ? muted : accent }} />
+            <span className={sub ? "text-[15px] leading-[1.6]" : "text-[16px] leading-[1.65]"} style={{ color: ink, opacity: sub ? 0.82 : 0.92 }}>{renderInline(b.text)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// One-time vs recurring sums for a single list of items (one tab's subtotal).
+function tabSums(items: ProposalLineItem[], selected: Set<string> | null): { one: number; rec: number } {
+  let one = 0;
+  let rec = 0;
+  for (const li of items) {
+    if (!isIncluded(li, selected)) continue;
+    const amt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+    if (li.recurring) rec += amt;
+    else one += amt;
+  }
+  return { one, rec };
+}
+
+// The white investment card: header row, grouped line items, and a caller-built
+// footer (per-tab subtotal, or the grand total rows when the proposal is flat).
+function InvestmentTable({
+  items,
+  currency,
+  theme,
+  selected,
+  interactive,
+  toggle,
+  footer,
+}: {
+  items: ProposalLineItem[];
+  currency: string;
+  theme: InvestmentTheme;
+  selected: Set<string>;
+  interactive: boolean;
+  toggle: (id: string) => void;
+  footer: ReactNode;
+}) {
+  const { ink, muted, line, accent, headingColor, tableHeadBg, tableHeadFg, acceptFg } = theme;
+  const groups = groupItems(items);
+  const colQty = "w-12 flex-none text-right";
+  const colPrice = "w-36 flex-none text-right";
+  return (
+    <div className="mt-6 overflow-hidden rounded-2xl" style={{ backgroundColor: "#ffffff", boxShadow: "0 26px 64px -30px rgba(15,30,45,0.55)" }}>
+      <div className="flex items-center px-6 py-3.5 text-[11px] font-bold uppercase tracking-[0.16em]" style={{ backgroundColor: tableHeadBg, color: tableHeadFg }}>
+        <div className="flex-1">Item</div>
+        <div className={colQty}>Qty</div>
+        <div className={colPrice}>Price</div>
+      </div>
+      {groups.map((g, gi) => (
+        <div key={g.label || `g${gi}`}>
+          {g.label ? (
+            <div className="px-6 py-2.5 text-[11px] font-bold uppercase tracking-[0.14em]" style={{ color: headingColor, backgroundColor: "rgba(15,30,45,0.035)", borderTop: `1px solid ${line}` }}>{g.label}</div>
+          ) : null}
+          {g.items.map((li) => {
+            const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+            const isChecked = li.selectable ? selected.has(li.id) : true;
+            const dim = li.selectable && !isChecked;
+            return (
+              <div key={li.id} className="flex items-start px-6 py-5" style={{ borderTop: `1px solid ${line}` }}>
+                {li.selectable ? (
+                  <button
+                    type="button"
+                    onClick={() => toggle(li.id)}
+                    disabled={!interactive}
+                    aria-pressed={isChecked}
+                    className="mr-3.5 mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-md border transition-colors"
+                    style={{ borderColor: isChecked ? accent : line, backgroundColor: isChecked ? accent : "#ffffff", cursor: interactive ? "pointer" : "default" }}
+                  >
+                    {isChecked ? <Check className="h-3.5 w-3.5" style={{ color: acceptFg }} /> : null}
+                  </button>
+                ) : null}
+                <div className="min-w-0 flex-1 pr-4" style={{ opacity: dim ? 0.5 : 1 }}>
+                  <div className="text-[16px] font-bold leading-snug" style={{ color: ink }}>{li.label ? renderInline(li.label) : "Item"}</div>
+                  {li.description ? <div className="mt-1.5 text-[13.5px] leading-[1.55]" style={{ color: muted }}>{renderInlineMultiline(li.description)}</div> : null}
+                </div>
+                <div className={`${colQty} pt-1 text-[14px]`} style={{ color: muted, opacity: dim ? 0.5 : 1 }}>{li.qty}</div>
+                <div className={`${colPrice} pt-0.5`} style={{ opacity: dim ? 0.5 : 1 }}>
+                  <span className="text-[17px] font-bold" style={{ color: ink }}>{money(lineAmt, currency)}</span>
+                  {li.recurring ? <span className="block text-[11px] font-medium" style={{ color: muted }}>{li.cadence || "per month"}</span> : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {footer}
+    </div>
+  );
+}
+
+// The scope + investment + terms + accept of a proposal. When the proposal is
+// tabbed (content.tabs), a tab bar switches the visible scope + investment and a
+// combined-total card sums every tab; the terms, signature, and selection state
+// stay shared across all tabs (one agreement, one signature).
+export function ProposalBody({
   token,
   status,
   content,
@@ -255,7 +376,6 @@ export function InvestmentAndAccept({
   currency,
   expired = false,
   validThroughLabel = null,
-  sectionNumber,
   headingStyle,
   theme,
   contactName,
@@ -269,16 +389,23 @@ export function InvestmentAndAccept({
   currency: string;
   expired?: boolean;
   validThroughLabel?: string | null;
-  sectionNumber: string;
   headingStyle: CSSProperties;
   theme: InvestmentTheme;
   contactName: string | null;
   contactEmail: string | null;
   terms: ReactNode;
 }) {
-  const { ink, muted, line, accent, accentText, headingColor, tableHeadBg, tableHeadFg, tableTotalBg, tableTotalFg, discountText, acceptFg } = theme;
-  const items = content.lineItems;
-  const hasSelectable = items.some((li) => li.selectable);
+  const { ink, muted, line, accent, accentText, headingColor, tableTotalBg, tableTotalFg, discountText } = theme;
+
+  const tabs = proposalTabs(content);
+  const [activeTab, setActiveTab] = useState(0);
+  const active = tabs ? Math.min(activeTab, tabs.length - 1) : 0;
+  const showTabs = !!(tabs && tabs.length >= 2); // a lone tab renders inline
+  const scopeSections = tabs ? tabs[active].sections : content.sections;
+  const tabItems = tabs ? tabs[active].lineItems : content.lineItems;
+
+  const allItems = allLineItems(content);
+  const hasSelectable = allItems.some((li) => li.selectable);
   const live = status === "sent" || status === "viewed";
   const accepted = status === "accepted";
   const interactive = live && hasSelectable;
@@ -289,10 +416,9 @@ export function InvestmentAndAccept({
   );
   const [selected, setSelected] = useState<Set<string>>(initial);
   const selForTotals = hasSelectable ? selected : null;
-  const totals = computeTotals(content, discount, selForTotals);
-  const includedOneTime = items.some((li) => !li.recurring && isIncluded(li, selForTotals));
-  const includedRecurring = items.some((li) => li.recurring && isIncluded(li, selForTotals));
-  const groups = useMemo(() => groupItems(items), [items]);
+  const grand = computeTotals(content, discount, selForTotals);
+  const grandOneTime = allItems.some((li) => !li.recurring && isIncluded(li, selForTotals));
+  const grandRecurring = allItems.some((li) => li.recurring && isIncluded(li, selForTotals));
   const termLine = serviceTermLine({ startDate: content.startDate, variant: content.termsVariant, kind: content.termsKind || inferKindFromTerms(content.terms) });
 
   const toggle = (id: string) => {
@@ -305,12 +431,88 @@ export function InvestmentAndAccept({
     });
   };
 
-  const colQty = "w-12 flex-none text-right";
-  const colPrice = "w-36 flex-none text-right";
+  const sectionNumber = String(scopeSections.length + 1).padStart(2, "0");
+  const tabOneTime = tabItems.some((li) => !li.recurring && isIncluded(li, selForTotals));
+  const tabRecurring = tabItems.some((li) => li.recurring && isIncluded(li, selForTotals));
+
+  // Tabbed: each tab's table shows just that tab's subtotal (no discount — the
+  // discount lands once on the combined card below). Flat: the single table
+  // carries the grand total rows exactly as before.
+  let tableFooter: ReactNode;
+  if (showTabs) {
+    const sums = tabSums(tabItems, selForTotals);
+    tableFooter = (
+      <div className="px-6 py-4" style={{ borderTop: `1px solid ${line}`, backgroundColor: "rgba(15,30,45,0.02)" }}>
+        <div className="ml-auto max-w-[300px] space-y-2">
+          {tabOneTime ? (
+            <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: muted }}>Subtotal</span><span style={{ color: ink }}>{money(sums.one, currency)}</span></div>
+          ) : null}
+          {tabRecurring ? (
+            <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: muted }}>Monthly</span><span style={{ color: ink }}>{money(sums.rec, currency)}<span className="text-[11px] font-normal"> /mo</span></span></div>
+          ) : null}
+        </div>
+      </div>
+    );
+  } else {
+    tableFooter = (
+      <>
+        {tabOneTime && grand.discount > 0 ? (
+          <div className="px-6 py-4" style={{ borderTop: `1px solid ${line}`, backgroundColor: "rgba(15,30,45,0.02)" }}>
+            <div className="ml-auto max-w-[300px] space-y-2">
+              <div className="flex items-center justify-between text-[14px]"><span style={{ color: muted }}>Subtotal</span><span style={{ color: ink }}>{money(grand.subtotal, currency)}</span></div>
+              <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: discountText }}>Discount</span><span style={{ color: discountText }}>-{money(grand.discount, currency)}</span></div>
+            </div>
+          </div>
+        ) : null}
+        {tabOneTime ? (
+          <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg }}>
+            <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">{tabRecurring ? "One-time Total" : "Total"}</div>
+            <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(grand.total, currency)}</div>
+          </div>
+        ) : null}
+        {tabRecurring ? (
+          <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg, borderTop: tabOneTime ? "1px solid rgba(255,255,255,0.14)" : undefined }}>
+            <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">Monthly Total</div>
+            <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(grand.recurring, currency)}<span className="text-[13px] font-semibold opacity-80">/mo</span></div>
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <>
-      {items.length > 0 ? (
+      {/* Tab navigation — only with 2+ tabs (a single tab renders inline). */}
+      {showTabs ? (
+        <nav className="mt-14 flex flex-wrap gap-1 border-b" style={{ borderColor: line }}>
+          {tabs!.map((t, i) => {
+            const on = i === active;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(i)}
+                className="relative -mb-px px-4 py-3 text-[14px] font-semibold transition-colors"
+                style={{ color: on ? headingColor : muted, borderBottom: `2px solid ${on ? accent : "transparent"}` }}
+              >
+                {t.label || `Tab ${i + 1}`}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+
+      {/* Scope sections of the active tab (or the whole proposal when flat). */}
+      {scopeSections.map((s, i) => (
+        <section key={s.id} data-proposal-section={s.id} className={`mt-14 border-t pt-10 ${!showTabs && i === 0 ? "first:mt-10" : ""}`} style={{ borderColor: line }}>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{String(i + 1).padStart(2, "0")}</div>
+          <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>{s.title}</h2>
+          <SectionBody body={s.body} ink={ink} muted={muted} accent={accent} headingColor={headingColor} />
+        </section>
+      ))}
+
+      {/* Investment for the active tab (or the whole proposal when flat). */}
+      {tabItems.length > 0 ? (
         <section data-proposal-section="investment" className="mt-14 border-t pt-10" style={{ borderColor: line }}>
           <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>{sectionNumber}</div>
           <h2 className="mt-3 text-[28px] font-extrabold tracking-tight md:text-[34px]" style={{ ...headingStyle, color: headingColor }}>Investment</h2>
@@ -327,78 +529,38 @@ export function InvestmentAndAccept({
               <span className="font-semibold" style={{ color: ink }}>Offer valid through:</span> {validThroughLabel}
             </p>
           ) : null}
+          <InvestmentTable items={tabItems} currency={currency} theme={theme} selected={selected} interactive={interactive} toggle={toggle} footer={tableFooter} />
+          {accepted && hasSelectable ? <p className="mt-3 text-[13px]" style={{ color: muted }}>Package selected by the client at acceptance.</p> : null}
+        </section>
+      ) : null}
 
-          <div className="mt-6 overflow-hidden rounded-2xl" style={{ backgroundColor: "#ffffff", boxShadow: "0 26px 64px -30px rgba(15,30,45,0.55)" }}>
-            {/* Table header */}
-            <div className="flex items-center px-6 py-3.5 text-[11px] font-bold uppercase tracking-[0.16em]" style={{ backgroundColor: tableHeadBg, color: tableHeadFg }}>
-              <div className="flex-1">Item</div>
-              <div className={colQty}>Qty</div>
-              <div className={colPrice}>Price</div>
-            </div>
-
-            {groups.map((g, gi) => (
-              <div key={g.label || `g${gi}`}>
-                {g.label ? (
-                  <div className="px-6 py-2.5 text-[11px] font-bold uppercase tracking-[0.14em]" style={{ color: headingColor, backgroundColor: "rgba(15,30,45,0.035)", borderTop: `1px solid ${line}` }}>{g.label}</div>
-                ) : null}
-                {g.items.map((li) => {
-                  const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
-                  const isChecked = li.selectable ? selected.has(li.id) : true;
-                  const dim = li.selectable && !isChecked;
-                  return (
-                    <div key={li.id} className="flex items-start px-6 py-5" style={{ borderTop: `1px solid ${line}` }}>
-                      {li.selectable ? (
-                        <button
-                          type="button"
-                          onClick={() => toggle(li.id)}
-                          disabled={!interactive}
-                          aria-pressed={isChecked}
-                          className="mr-3.5 mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-md border transition-colors"
-                          style={{ borderColor: isChecked ? accent : line, backgroundColor: isChecked ? accent : "#ffffff", cursor: interactive ? "pointer" : "default" }}
-                        >
-                          {isChecked ? <Check className="h-3.5 w-3.5" style={{ color: acceptFg }} /> : null}
-                        </button>
-                      ) : null}
-                      <div className="min-w-0 flex-1 pr-4" style={{ opacity: dim ? 0.5 : 1 }}>
-                        <div className="text-[16px] font-bold leading-snug" style={{ color: ink }}>{li.label ? renderInline(li.label) : "Item"}</div>
-                        {li.description ? <div className="mt-1.5 text-[13.5px] leading-[1.55]" style={{ color: muted }}>{renderInlineMultiline(li.description)}</div> : null}
-                      </div>
-                      <div className={`${colQty} pt-1 text-[14px]`} style={{ color: muted, opacity: dim ? 0.5 : 1 }}>{li.qty}</div>
-                      <div className={`${colPrice} pt-0.5`} style={{ opacity: dim ? 0.5 : 1 }}>
-                        <span className="text-[17px] font-bold" style={{ color: ink }}>{money(lineAmt, currency)}</span>
-                        {li.recurring ? <span className="block text-[11px] font-medium" style={{ color: muted }}>{li.cadence || "per month"}</span> : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-
-            {/* Subtotal + discount */}
-            {includedOneTime && totals.discount > 0 ? (
-              <div className="px-6 py-4" style={{ borderTop: `1px solid ${line}`, backgroundColor: "rgba(15,30,45,0.02)" }}>
+      {/* Combined total across all tabs (one agreement, one total). */}
+      {showTabs && (grandOneTime || grandRecurring) ? (
+        <section className="mt-12">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: accentText }}>Total</div>
+          <h2 className="mt-3 text-[22px] font-extrabold tracking-tight md:text-[26px]" style={{ ...headingStyle, color: headingColor }}>Combined investment</h2>
+          <div className="mt-5 overflow-hidden rounded-2xl" style={{ backgroundColor: "#ffffff", boxShadow: "0 26px 64px -30px rgba(15,30,45,0.55)" }}>
+            {grandOneTime && grand.discount > 0 ? (
+              <div className="px-6 py-4" style={{ backgroundColor: "rgba(15,30,45,0.02)" }}>
                 <div className="ml-auto max-w-[300px] space-y-2">
-                  <div className="flex items-center justify-between text-[14px]"><span style={{ color: muted }}>Subtotal</span><span style={{ color: ink }}>{money(totals.subtotal, currency)}</span></div>
-                  <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: discountText }}>Discount</span><span style={{ color: discountText }}>-{money(totals.discount, currency)}</span></div>
+                  <div className="flex items-center justify-between text-[14px]"><span style={{ color: muted }}>Subtotal</span><span style={{ color: ink }}>{money(grand.subtotal, currency)}</span></div>
+                  <div className="flex items-center justify-between text-[14px] font-semibold"><span style={{ color: discountText }}>Discount</span><span style={{ color: discountText }}>-{money(grand.discount, currency)}</span></div>
                 </div>
               </div>
             ) : null}
-
-            {/* Total rows */}
-            {includedOneTime ? (
+            {grandOneTime ? (
               <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg }}>
-                <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">{includedRecurring ? "One-time Total" : "Total"}</div>
-                <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(totals.total, currency)}</div>
+                <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">{grandRecurring ? "One-time Total" : "Total"}</div>
+                <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(grand.total, currency)}</div>
               </div>
             ) : null}
-            {includedRecurring ? (
-              <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg, borderTop: includedOneTime ? "1px solid rgba(255,255,255,0.14)" : undefined }}>
+            {grandRecurring ? (
+              <div className="flex items-center px-6 py-5" style={{ backgroundColor: tableTotalBg, color: tableTotalFg, borderTop: grandOneTime ? "1px solid rgba(255,255,255,0.14)" : undefined }}>
                 <div className="flex-1 text-[12px] font-bold uppercase tracking-[0.18em]">Monthly Total</div>
-                <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(totals.recurring, currency)}<span className="text-[13px] font-semibold opacity-80">/mo</span></div>
+                <div className="flex-none text-right text-[26px] font-extrabold tracking-tight">{money(grand.recurring, currency)}<span className="text-[13px] font-semibold opacity-80">/mo</span></div>
               </div>
             ) : null}
           </div>
-          {accepted && hasSelectable ? <p className="mt-3 text-[13px]" style={{ color: muted }}>Package selected by the client at acceptance.</p> : null}
         </section>
       ) : null}
 
@@ -409,7 +571,7 @@ export function InvestmentAndAccept({
           <AcceptPanel
             token={token}
             accent={accent}
-            fg={acceptFg}
+            fg={theme.acceptFg}
             ink={ink}
             line={line}
             muted={muted}

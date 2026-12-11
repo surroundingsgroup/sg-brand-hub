@@ -7,12 +7,12 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, X, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine } from "lucide-react";
-import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, TermsEditor, inputCls } from "@/components/my/proposal-blocks";
+import { Sparkles, Save, Send, Trash2, ExternalLink, Copy, Check, X, FileText, Eye, Clock, CheckCircle2, Loader2, Lock, Mail, RotateCcw, PenLine, Plus } from "lucide-react";
+import { SectionsEditor, LineItemsEditor, TotalsBar, StatusBadge, TermsEditor, TabsBar, newTab, inputCls } from "@/components/my/proposal-blocks";
 import { money } from "@/lib/proposals/totals";
 import { BRAND_PICKER_THEMES, brandTheme } from "@/lib/proposals/branding";
 import type { EmailResult } from "@/lib/proposals/email";
-import type { Proposal, ProposalContent, SectionEngagement } from "@/lib/proposals/types";
+import { allLineItems, proposalTabs, type Proposal, type ProposalContent, type ProposalTab, type SectionEngagement } from "@/lib/proposals/types";
 import { saveProposalAction, aiDraftAction, markSentAction, emailProposalAction, reviseProposalAction, countersignProposalAction, deleteProposalAction, renameProposalWithAiAction } from "@/app/(internal)/my/proposals/actions";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +57,7 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   const [countersigning, setCountersigning] = useState(false);
   const [copied, setCopied] = useState(false);
   const [recipient, setRecipient] = useState<"signer" | "contact" | "both">("signer");
+  const [activeTab, setActiveTab] = useState(0);
 
   const shareUrl = `${appUrl}/share/proposal/${p.share_token}`;
   const pdfUrl = `${appUrl}/api/share/proposal/${p.share_token}/pdf`;
@@ -68,7 +69,7 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   // when the proposal had no client-selectable items (nothing to choose).
   const acceptedChoice = useMemo(() => {
     if (p.status !== "accepted") return null;
-    const opts = content.lineItems.filter((li) => li.selectable);
+    const opts = allLineItems(content).filter((li) => li.selectable);
     if (!opts.length) return null;
     return { opts, chosen: new Set(content.acceptedSelection ?? []) };
   }, [p.status, content]);
@@ -91,6 +92,38 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
   function patchContent(next: ProposalContent) {
     setContent(next);
     setDirty(true);
+  }
+
+  // Tabs. A proposal is tabbed only when content.tabs is non-empty; the scope +
+  // line items shown below the tab bar belong to the active tab. When flat, these
+  // read/write the top-level sections/lineItems exactly as before.
+  const tabs = proposalTabs(content);
+  const active = tabs ? Math.min(activeTab, tabs.length - 1) : 0;
+  const curSections = tabs ? tabs[active].sections : content.sections;
+  const curLineItems = tabs ? tabs[active].lineItems : content.lineItems;
+
+  function setCurSections(sections: ProposalContent["sections"]) {
+    if (tabs) patchContent({ ...content, tabs: tabs.map((t, i) => (i === active ? { ...t, sections } : t)) });
+    else patchContent({ ...content, sections });
+  }
+  function setCurLineItems(lineItems: ProposalContent["lineItems"]) {
+    if (tabs) patchContent({ ...content, tabs: tabs.map((t, i) => (i === active ? { ...t, lineItems } : t)) });
+    else patchContent({ ...content, lineItems });
+  }
+  function setTabs(next: ProposalTab[]) {
+    patchContent({ ...content, tabs: next.length ? next : undefined });
+  }
+  // First "Add tab" wraps the current flat scope + items as tab 1, then adds an
+  // empty tab 2 and switches to it. After that, it just appends a new empty tab.
+  function addTab() {
+    if (tabs) {
+      patchContent({ ...content, tabs: [...tabs, newTab(`Tab ${tabs.length + 1}`)] });
+      setActiveTab(tabs.length);
+    } else {
+      const first: ProposalTab = { id: `tab${Math.random().toString(36).slice(2, 8)}`, label: "Tab 1", sections: content.sections, lineItems: content.lineItems };
+      patchContent({ ...content, tabs: [first, newTab("Tab 2")], sections: [], lineItems: [] });
+      setActiveTab(1);
+    }
   }
 
   async function save(): Promise<Proposal | null> {
@@ -526,14 +559,32 @@ export function ProposalEditor({ initial, appUrl, engagement = [] }: { initial: 
         <p className="mt-2 text-[11px] text-muted-foreground">Pulled from Monday deal {p.deal_id}. Monday stays the source of truth for the deal value. Add a second contact to email the proposal to two people at once — they receive it but don't sign. Set a signer when the point of contact is not the one who signs; the sign page is pre-filled with them, and you can email the signer, the contact, or both.</p>
       </Block>
 
-      {/* Sections */}
-      <Block title="Sections">
-        <SectionsEditor sections={content.sections} onChange={(sections) => patchContent({ ...content, sections })} />
+      {/* Tabs — optional. One agreement, but each tab is its own offering with its
+          own scope + investment. Added here; the client sees them as tabs on the
+          share page. "Add tab" on a flat proposal wraps its current content as the
+          first tab. */}
+      {tabs ? (
+        <section className="mb-4">
+          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Tabs</h2>
+          <TabsBar tabs={tabs} active={active} onActive={setActiveTab} onChange={setTabs} onAdd={addTab} />
+          <p className="text-[11px] text-muted-foreground">Each tab is a separate offering (its own scope + investment) under one contract and one signature. Totals below are the combined total across all tabs.</p>
+        </section>
+      ) : null}
+
+      {/* Sections — of the active tab when tabbed, else the whole proposal. */}
+      <Block title={tabs ? `${tabs[active].label || `Tab ${active + 1}`} — Sections` : "Sections"}>
+        <SectionsEditor sections={curSections} onChange={setCurSections} />
       </Block>
 
-      {/* Investment */}
-      <Block title="Investment">
-        <LineItemsEditor items={content.lineItems} onChange={(lineItems) => patchContent({ ...content, lineItems })} currency={p.currency} />
+      {/* Investment — of the active tab when tabbed. The discount + totals below are
+          always the combined grand total across every tab. */}
+      <Block title={tabs ? `${tabs[active].label || `Tab ${active + 1}`} — Investment` : "Investment"}>
+        <LineItemsEditor items={curLineItems} onChange={setCurLineItems} currency={p.currency} />
+        {!tabs ? (
+          <button type="button" onClick={addTab} className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dashed border-border px-3 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground">
+            <Plus className="h-4 w-4" /> Organize into tabs
+          </button>
+        ) : null}
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Labeled label="Discount (one-time)">
             <input type="number" min={0} className={inputCls} value={p.discount} onChange={(e) => patch("discount", Number(e.target.value))} />

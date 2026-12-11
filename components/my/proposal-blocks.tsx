@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, ArrowUp, ArrowDown, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2 } from "lucide-react";
+import { Plus, Trash2, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Repeat, Check, SquareCheck, PenLine, RotateCcw, Sparkles, Undo2, Loader2 } from "lucide-react";
 import { polishSectionAction } from "@/app/(internal)/my/proposals/actions";
 import { computeTotals, money } from "@/lib/proposals/totals";
 import { parseBody } from "@/lib/proposals/richtext";
@@ -14,7 +14,7 @@ import { renderInline } from "@/components/proposals/inline-text";
 import { RichTextEditor } from "@/components/proposals/rich-text-editor";
 import { statementOfWork, inferKindFromTerms, serviceTermLine, RETAINER_VARIANTS, type RetainerVariant, type ContractKind } from "@/lib/proposals/contract-terms";
 import { brandTheme } from "@/lib/proposals/branding";
-import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus } from "@/lib/proposals/types";
+import type { ProposalContent, ProposalLineItem, ProposalSection, ProposalStatus, ProposalTab } from "@/lib/proposals/types";
 import { cn } from "@/lib/utils";
 
 export const inputCls =
@@ -22,6 +22,85 @@ export const inputCls =
 
 function uid(prefix: string): string {
   return `${prefix}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Create a fresh empty tab (used by the editor's "Add tab"). */
+export function newTab(label: string): ProposalTab {
+  return { id: uid("tab"), label, sections: [], lineItems: [] };
+}
+
+// ── Tabs ────────────────────────────────────────────────────────────────────
+// The editor's tab bar: select / rename / reorder / remove tabs. The active
+// tab's scope + line items are edited below it. Removing is disabled at one tab.
+export function TabsBar({
+  tabs,
+  active,
+  onActive,
+  onChange,
+  onAdd,
+}: {
+  tabs: ProposalTab[];
+  active: number;
+  onActive: (i: number) => void;
+  onChange: (next: ProposalTab[]) => void;
+  onAdd: () => void;
+}) {
+  const rename = (i: number, label: string) => onChange(tabs.map((t, j) => (j === i ? { ...t, label } : t)));
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= tabs.length) return;
+    const next = tabs.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+    onActive(j);
+  };
+  const remove = (i: number) => {
+    if (tabs.length <= 1) return;
+    onChange(tabs.filter((_, j) => j !== i));
+    onActive(Math.max(0, i - 1));
+  };
+  const mini = "flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground";
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-1.5">
+      {tabs.map((t, i) =>
+        i === active ? (
+          <div key={t.id} className="inline-flex items-center gap-0.5 rounded-lg border border-accent/50 bg-accent-soft px-1 py-0.5">
+            <button type="button" aria-label="Move tab left" disabled={i === 0} onClick={() => move(i, -1)} className={mini}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <input
+              value={t.label}
+              onChange={(e) => rename(i, e.target.value)}
+              placeholder={`Tab ${i + 1}`}
+              className="w-32 bg-transparent px-1 text-[13px] font-semibold text-accent-foreground outline-none"
+            />
+            <button type="button" aria-label="Move tab right" disabled={i === tabs.length - 1} onClick={() => move(i, 1)} className={mini}>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button type="button" aria-label="Remove tab" disabled={tabs.length <= 1} onClick={() => remove(i)} className={cn(mini, "hover:text-rose-500")}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => onActive(i)}
+            className="rounded-lg border border-border bg-panel px-3 py-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            {t.label || `Tab ${i + 1}`}
+          </button>
+        ),
+      )}
+      <button
+        type="button"
+        onClick={onAdd}
+        className="inline-flex items-center gap-1 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+      >
+        <Plus className="h-3.5 w-3.5" /> Add tab
+      </button>
+    </div>
+  );
 }
 
 export const PROPOSAL_STATUS_STYLE: Record<ProposalStatus, { label: string; cls: string }> = {

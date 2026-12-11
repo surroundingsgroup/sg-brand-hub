@@ -2,7 +2,7 @@ import { Document, Page, View, Text, StyleSheet, Font } from "@react-pdf/rendere
 import { brandTheme, readableOn } from "@/lib/proposals/branding";
 import { computeTotals, isIncluded, money } from "@/lib/proposals/totals";
 import { parseBody, parseInline, type BodyBlock } from "@/lib/proposals/richtext";
-import type { Proposal, ProposalLineItem } from "@/lib/proposals/types";
+import { allLineItems, proposalTabs, type Proposal, type ProposalContent, type ProposalLineItem, type ProposalSection } from "@/lib/proposals/types";
 import { inferKindFromTerms, serviceTermLine } from "@/lib/proposals/contract-terms";
 
 Font.registerHyphenationCallback((word) => [word]);
@@ -86,10 +86,9 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
   const termLine = serviceTermLine({ startDate: c.startDate, variant: c.termsVariant, kind: c.termsKind || inferKindFromTerms(c.terms) });
   // The PDF is static: it shows the rep's default package (the items whose
   // default `selected` flag is on, plus every non-selectable item).
-  const totals = computeTotals(c, proposal.discount);
-  const hasRecurring = c.lineItems.some((li) => li.recurring && isIncluded(li, null));
-  const hasOneTime = c.lineItems.some((li) => !li.recurring && isIncluded(li, null));
-  const hasSelectable = c.lineItems.some((li) => li.selectable);
+  const totals = computeTotals(c, proposal.discount); // grand (sums every tab)
+  const tabs = proposalTabs(c);
+  const allItems = allLineItems(c);
   const accent = theme.accent;
   const date = new Date(proposal.sent_at || proposal.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   const preparedFor = proposal.client_contact_name || proposal.client_name || "";
@@ -104,6 +103,149 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
     : rawTitle && rawTitle.toLowerCase() !== (proposal.client_name ?? "").trim().toLowerCase()
       ? rawTitle
       : "";
+
+  // A tab's (or the flat proposal's) scope sections, numbered within the tab.
+  const renderSections = (sections: ProposalSection[]) =>
+    sections.flatMap((s, i) => [
+      <Text key={`${s.id}-i`} style={styles.sectionIndexTop}>{String(i + 1).padStart(2, "0")}</Text>,
+      <Text key={`${s.id}-t`} style={[styles.sectionTitle, { color: headingColor }]}>{upper ? s.title.toUpperCase() : s.title}</Text>,
+      ...parseBody(s.body).map((b, j) => pdfBlock(b, `${s.id}-b${j}`, headingColor)),
+    ]);
+
+  // The investment table for a set of items. mode "flat": the grand total rows
+  // (with discount). mode "tab": just that tab's subtotal (the discount + the
+  // combined total land once, on the combined card below).
+  const renderInvestment = (items: ProposalLineItem[], sectionNumber: string, mode: "flat" | "tab") => {
+    if (!items.length) return null;
+    const t = mode === "flat" ? totals : computeTotals({ sections: [], lineItems: items } as ProposalContent, 0);
+    const oneT = items.some((li) => !li.recurring && isIncluded(li, null));
+    const recT = items.some((li) => li.recurring && isIncluded(li, null));
+    const sel = items.some((li) => li.selectable);
+    return (
+      <View>
+        <View wrap={false}>
+          <Text style={styles.sectionIndexTop}>{sectionNumber}</Text>
+          <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
+          {termLine ? <Text style={styles.body}>Service term: {termLine}</Text> : null}
+          {c.validUntil ? <Text style={styles.body}>Offer valid through: {fmtPdfDay(c.validUntil)}</Text> : null}
+          <View style={[styles.invHead, { backgroundColor: tableHeadBg, marginTop: 14 }]}>
+            <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
+            <Text style={[styles.invHeadQty, { color: tableHeadFg }]}>QTY</Text>
+            <Text style={[styles.invHeadPrice, { color: tableHeadFg }]}>PRICE</Text>
+          </View>
+        </View>
+
+        <View style={styles.invTable}>
+          {pdfGroupItems(items).flatMap((g, gi) => {
+            const out: JSX.Element[] = [];
+            if (g.label) out.push(<Text key={`gl${gi}`} style={[styles.invGroupLabel, { color: headingColor }]}>{g.label.toUpperCase()}</Text>);
+            for (const li of g.items) {
+              const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
+              const checked = isIncluded(li, null);
+              out.push(
+                <View key={`${li.id}-item`} wrap={false}>
+                  <View style={styles.invItemRow}>
+                    {sel ? (
+                      <View style={styles.invCheckCell}>
+                        {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
+                      </View>
+                    ) : null}
+                    <Text style={[styles.invItemLabel, sel ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label ? inlinePdf(li.label, true) : "Item"}</Text>
+                    <Text style={styles.invItemQty}>{li.qty}</Text>
+                    <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
+                  </View>
+                  {li.description ? <Text style={[styles.invItemDesc, sel ? { paddingLeft: 33 } : {}]}>{inlinePdf(li.description)}</Text> : null}
+                </View>
+              );
+            }
+            return out;
+          })}
+
+          <View wrap={false}>
+            {mode === "tab" ? (
+              <>
+                {oneT ? (
+                  <View style={styles.invSubRow}>
+                    <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
+                    <Text style={[styles.invSubValue, { color: INK }]}>{money(t.subtotal, proposal.currency)}</Text>
+                  </View>
+                ) : null}
+                {recT ? (
+                  <View style={styles.invSubRow}>
+                    <Text style={[styles.invSubLabel, { color: MUTED }]}>Monthly</Text>
+                    <Text style={[styles.invSubValue, { color: INK }]}>{money(t.recurring, proposal.currency)}/mo</Text>
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {oneT && t.discount > 0 ? (
+                  <>
+                    <View style={styles.invSubRow}>
+                      <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
+                      <Text style={[styles.invSubValue, { color: INK }]}>{money(t.subtotal, proposal.currency)}</Text>
+                    </View>
+                    <View style={styles.invSubRow}>
+                      <Text style={[styles.invSubLabel, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>Discount</Text>
+                      <Text style={[styles.invSubValue, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>-{money(t.discount, proposal.currency)}</Text>
+                    </View>
+                  </>
+                ) : null}
+                {oneT ? (
+                  <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg }]}>
+                    <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>{recT ? "ONE-TIME TOTAL" : "TOTAL"}</Text>
+                    <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(t.total, proposal.currency)}</Text>
+                  </View>
+                ) : null}
+                {recT ? (
+                  <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg, borderTopWidth: oneT ? 0.5 : 0, borderTopColor: "rgba(255,255,255,0.2)" }]}>
+                    <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>MONTHLY TOTAL</Text>
+                    <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(t.recurring, proposal.currency)}/mo</Text>
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  // Combined total across every tab (shown once, after the tab parts).
+  const combinedOneTime = allItems.some((li) => !li.recurring && isIncluded(li, null));
+  const combinedRecurring = allItems.some((li) => li.recurring && isIncluded(li, null));
+  const renderCombinedTotal = () =>
+    !combinedOneTime && !combinedRecurring ? null : (
+      <View wrap={false} style={{ marginTop: 20 }}>
+        <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "COMBINED INVESTMENT" : "Combined investment"}</Text>
+        <View style={[styles.invTable, { marginTop: 10 }]}>
+          {combinedOneTime && totals.discount > 0 ? (
+            <>
+              <View style={styles.invSubRow}>
+                <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
+                <Text style={[styles.invSubValue, { color: INK }]}>{money(totals.subtotal, proposal.currency)}</Text>
+              </View>
+              <View style={styles.invSubRow}>
+                <Text style={[styles.invSubLabel, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>Discount</Text>
+                <Text style={[styles.invSubValue, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>-{money(totals.discount, proposal.currency)}</Text>
+              </View>
+            </>
+          ) : null}
+          {combinedOneTime ? (
+            <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg }]}>
+              <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>{combinedRecurring ? "ONE-TIME TOTAL" : "TOTAL"}</Text>
+              <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.total, proposal.currency)}</Text>
+            </View>
+          ) : null}
+          {combinedRecurring ? (
+            <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg, borderTopWidth: combinedOneTime ? 0.5 : 0, borderTopColor: "rgba(255,255,255,0.2)" }]}>
+              <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>MONTHLY TOTAL</Text>
+              <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
 
   return (
     <Document title={`${proposal.client_name ?? "Proposal"} — Proposal`}>
@@ -128,93 +270,26 @@ export function ProposalPdf({ proposal }: { proposal: Proposal }) {
       <Page size="LETTER" style={styles.page}>
         {c.intro ? <Text style={styles.intro}>{c.intro}</Text> : null}
 
-        {c.sections.flatMap((s, i) => [
-          <Text key={`${s.id}-i`} style={styles.sectionIndexTop}>{String(i + 1).padStart(2, "0")}</Text>,
-          <Text key={`${s.id}-t`} style={[styles.sectionTitle, { color: headingColor }]}>{upper ? s.title.toUpperCase() : s.title}</Text>,
-          ...parseBody(s.body).map((b, j) => pdfBlock(b, `${s.id}-b${j}`, headingColor)),
-        ])}
-
-        {/* Investment. The heading + table header are one wrap={false} block so the
-            title never orphans from the top of the table; the item rows then FLOW and
-            page-break between items (each item is itself wrap={false} so a row and its
-            description stay together). A long line-item list used to be clipped when
-            the whole block was wrap={false}. */}
-        {c.lineItems.length > 0 ? (
-          <View>
-            <View wrap={false}>
-              <Text style={styles.sectionIndexTop}>{String(c.sections.length + 1).padStart(2, "0")}</Text>
-              <Text style={[styles.sectionTitle, { color: headingColor }]}>{upper ? "INVESTMENT" : "Investment"}</Text>
-              {termLine ? <Text style={styles.body}>Service term: {termLine}</Text> : null}
-              {c.validUntil ? <Text style={styles.body}>Offer valid through: {fmtPdfDay(c.validUntil)}</Text> : null}
-              <View style={[styles.invHead, { backgroundColor: tableHeadBg, marginTop: 14 }]}>
-                <Text style={[styles.invHeadItem, { color: tableHeadFg }]}>ITEM</Text>
-                <Text style={[styles.invHeadQty, { color: tableHeadFg }]}>QTY</Text>
-                <Text style={[styles.invHeadPrice, { color: tableHeadFg }]}>PRICE</Text>
+        {/* Tabbed: each tab is a titled part (new page after the first) with its
+            own scope + investment, then one combined total. Flat: the scope
+            sections and the single investment table, exactly as before. */}
+        {tabs ? (
+          <>
+            {tabs.map((tab, ti) => (
+              <View key={tab.id}>
+                <Text style={{ fontSize: 22, fontFamily: "Helvetica-Bold", color: headingColor, marginTop: ti > 0 ? 24 : 4, marginBottom: 2 }} break={ti > 0}>{upper ? tab.label.toUpperCase() : tab.label}</Text>
+                {renderSections(tab.sections)}
+                {renderInvestment(tab.lineItems, String(tab.sections.length + 1).padStart(2, "0"), "tab")}
               </View>
-            </View>
-
-            <View style={styles.invTable}>
-              {/* Line items, grouped. Fixed-width Text columns in a min-height row, with
-                  the description as a sibling line (react-pdf collapses a flex row whose
-                  child View wraps). Selectable items get a checkbox reflecting the
-                  rep's default package; unchosen items render muted. */}
-              {pdfGroupItems(c.lineItems).flatMap((g, gi) => {
-                const out: JSX.Element[] = [];
-                if (g.label) out.push(<Text key={`gl${gi}`} style={[styles.invGroupLabel, { color: headingColor }]}>{g.label.toUpperCase()}</Text>);
-                for (const li of g.items) {
-                  const lineAmt = (Number(li.qty) || 0) * (Number(li.unitPrice) || 0);
-                  const checked = isIncluded(li, null);
-                  out.push(
-                    <View key={`${li.id}-item`} wrap={false}>
-                      <View style={styles.invItemRow}>
-                        {hasSelectable ? (
-                          <View style={styles.invCheckCell}>
-                            {li.selectable ? <View style={[styles.invCheckBox, { borderColor: checked ? accent : LINE, backgroundColor: checked ? accent : "#ffffff" }]} /> : null}
-                          </View>
-                        ) : null}
-                        <Text style={[styles.invItemLabel, hasSelectable ? { width: 296 } : {}, !checked ? { color: MUTED } : {}]}>{li.label ? inlinePdf(li.label, true) : "Item"}</Text>
-                        <Text style={styles.invItemQty}>{li.qty}</Text>
-                        <Text style={[styles.invItemPrice, !checked ? { color: MUTED } : {}]}>{money(lineAmt, proposal.currency)}{li.recurring ? "/mo" : ""}</Text>
-                      </View>
-                      {li.description ? <Text style={[styles.invItemDesc, hasSelectable ? { paddingLeft: 33 } : {}]}>{inlinePdf(li.description)}</Text> : null}
-                    </View>
-                  );
-                }
-                return out;
-              })}
-
-              {/* Subtotal + discount + totals kept together so they never split across
-                  a page or orphan a label from its value. */}
-              <View wrap={false}>
-                {hasOneTime && totals.discount > 0 ? (
-                  <>
-                    <View style={styles.invSubRow}>
-                      <Text style={[styles.invSubLabel, { color: MUTED }]}>Subtotal</Text>
-                      <Text style={[styles.invSubValue, { color: INK }]}>{money(totals.subtotal, proposal.currency)}</Text>
-                    </View>
-                    <View style={styles.invSubRow}>
-                      <Text style={[styles.invSubLabel, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>Discount</Text>
-                      <Text style={[styles.invSubValue, { color: discountColor, fontFamily: "Helvetica-Bold" }]}>-{money(totals.discount, proposal.currency)}</Text>
-                    </View>
-                  </>
-                ) : null}
-
-                {hasOneTime ? (
-                  <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg }]}>
-                    <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>{hasRecurring ? "ONE-TIME TOTAL" : "TOTAL"}</Text>
-                    <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.total, proposal.currency)}</Text>
-                  </View>
-                ) : null}
-                {hasRecurring ? (
-                  <View style={[styles.invTotalRow, { backgroundColor: tableTotalBg, borderTopWidth: hasOneTime ? 0.5 : 0, borderTopColor: "rgba(255,255,255,0.2)" }]}>
-                    <Text style={[styles.invTotalLabel, { color: tableTotalFg }]}>MONTHLY TOTAL</Text>
-                    <Text style={[styles.invTotalValue, { color: tableTotalFg }]}>{money(totals.recurring, proposal.currency)}/mo</Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          </View>
-        ) : null}
+            ))}
+            {renderCombinedTotal()}
+          </>
+        ) : (
+          <>
+            {renderSections(c.sections)}
+            {renderInvestment(c.lineItems, String(c.sections.length + 1).padStart(2, "0"), "flat")}
+          </>
+        )}
 
         {c.terms ? (
           <>
